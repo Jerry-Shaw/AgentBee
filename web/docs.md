@@ -1,4 +1,4 @@
-# BeeWeb Current Protocol Notes
+# AgentBee Current Protocol Notes
 
 当前前端已经切换为 JSON 发送，不再使用纯文本发送。
 

@@ -18,7 +18,7 @@ if (lockJson.packages?.['']) {
 }
 await writeJson(lockPath, lockJson);
 
-console.log(`BeeWeb version bumped to ${nextVersion}`);
+console.log(`AgentBee version bumped to ${nextVersion}`);
 
 async function readJson(path) {
   return JSON.parse(await readFile(path, 'utf8'));

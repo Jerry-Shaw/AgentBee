@@ -7,7 +7,7 @@
 
 ## 一、现状盘点
 
-### 1.1 前端已具备的能力（BeeWeb）
+### 1.1 前端已具备的能力（AgentBee）
 
 | 模块 | 已有能力 |
 | --- | --- |
@@ -27,7 +27,7 @@
 
 **P2 — `file://` 模式在浏览器里本质不可行。**
 - 开发态页面源是 `http://127.0.0.1:5173`，浏览器**禁止 http 页面加载 `file://` 子资源**（Chrome/Safari/Edge 全禁）。
-- 生产态启动器 `AgentBee-Launcher` 是直接 `open BeeWeb-standalone.html`，页面源变成 `file://`；此时 Chrome 默认仍拦截本地文件间的 iframe/子资源加载。
+- 生产态启动器 `AgentBee-Launcher` 是直接 `open AgentBee-standalone.html`，页面源变成 `file://`；此时 Chrome 默认仍拦截本地文件间的 iframe/子资源加载。
 - 前端已经"认命"了：`FilePreviewPanel` 里 `isLocalFile` 分支只显示 `localFileUnavailable` 提示，是个死胡同。
 
 **P3 — `workspace_url` 背后没有 HTTP 文件服务。**
@@ -94,7 +94,7 @@
 | 新增 `modules/file_server/`（静态文件服务） | 极小 HTTP 服务，仅暴露 `workspace_path`，加目录穿越防护、`Content-Type` 推断、`Range` 支持（PDF 需要）、可选只监听 127.0.0.1。启动时把默认 `workspace_url` 指向它 |
 | Skills / 工具集（可选，P2） | 提供 `System-attachFile(path)` 工具，让 LLM 明确"把文件推给前端"，比依赖提示词更稳 |
 
-### 3.2 前端（BeeWeb）
+### 3.2 前端（AgentBee）
 
 | 文件 | 改动 |
 | --- | --- |

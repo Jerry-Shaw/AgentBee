@@ -2,7 +2,7 @@ import { ref } from 'vue';
 
 export type Theme = 'light' | 'dark';
 
-const STORAGE_KEY = 'beeweb.theme';
+const STORAGE_KEY = 'agentbee.theme';
 
 const theme = ref<Theme>(readTheme());
 

@@ -2,7 +2,7 @@
 
 ## 实现完成 ✅
 
-已成功为BeeWeb添加子Agent对话独立显示功能。
+已成功为AgentBee添加子Agent对话独立显示功能。
 
 ## 核心功能
 
@@ -54,7 +54,7 @@
 ## 文件结构
 
 ```
-BeeWeb/
+AgentBee/
 ├── src/
 │   ├── components/
 │   │   ├── SubAgentPanel.vue          [新增] 子Agent面板组件

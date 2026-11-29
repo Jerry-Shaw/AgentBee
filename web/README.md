@@ -1,8 +1,8 @@
-# BeeWeb
+# AgentBee
 
 ## 中文
 
-BeeWeb 是一个基于 `Vue 3 + Vite + TypeScript` 的 WebSocket Agent 聊天前端。
+AgentBee 是一个基于 `Vue 3 + Vite + TypeScript` 的 WebSocket Agent 聊天前端。
 
 它本身只负责浏览器端界面、会话管理、消息渲染和 WebSocket 通信，不负责启动或管理模型、工具、API Key、系统提示词等后端能力。
 
@@ -51,10 +51,10 @@ git tag v0.1.0
 git push origin v0.1.0
 ```
 
-Release 附件会包含 `BeeWeb-v0.1.0.zip`。解压后包含两个入口：
+Release 附件会包含 `AgentBee-v0.1.0.zip`。解压后包含两个入口：
 
 - `index.html`：推荐用于 Live Server、本地 IIS、nginx、Apache、Node 静态服务等正常部署场景。
-- `BeeWeb-standalone.html`：资源内联的单文件版本，适合双击打开或临时离线预览。
+- `AgentBee-standalone.html`：资源内联的单文件版本，适合双击打开或临时离线预览。
 
 生产包中的 `index.html` 使用 ES module 和静态资源引用，在 `file://` 场景下可能被浏览器限制。推荐使用以下任一方式运行：
 
@@ -63,13 +63,13 @@ Release 附件会包含 `BeeWeb-v0.1.0.zip`。解压后包含两个入口：
 - Node 静态服务，例如：
 
 ```bash
-npx serve BeeWeb-v0.1.0
+npx serve AgentBee-v0.1.0
 ```
 
 或：
 
 ```bash
-cd BeeWeb-v0.1.0
+cd AgentBee-v0.1.0
 python -m http.server 8080
 ```
 
@@ -89,7 +89,7 @@ python -m http.server 8080
 
 每次 WebSocket 连接成功后，页面只读取一次最新 50 条服务端 memory，不执行定时、聚焦或对话完成后的自动同步。滚动到当前最早一条消息时，每次继续向前读取 30 条；这些记录只保留在当前页面内存中。
 
-当浏览器存储空间不足时，BeeWeb 会优先裁剪当前对话中较早的本地消息，并保留较新的消息。
+当浏览器存储空间不足时，AgentBee 会优先裁剪当前对话中较早的本地消息，并保留较新的消息。
 
 ### 文件结构
 
@@ -159,7 +159,7 @@ python -m http.server 8080
 
 ## English
 
-BeeWeb is a `Vue 3 + Vite + TypeScript` WebSocket Agent chat frontend.
+AgentBee is a `Vue 3 + Vite + TypeScript` WebSocket Agent chat frontend.
 
 It only handles the browser UI, session management, message rendering, and WebSocket communication. It does not start or manage the backend, model configuration, API keys, system instructions, or tools.
 
@@ -208,10 +208,10 @@ git tag v0.1.0
 git push origin v0.1.0
 ```
 
-The release asset contains `BeeWeb-v0.1.0.zip`. After extraction, it includes two entry files:
+The release asset contains `AgentBee-v0.1.0.zip`. After extraction, it includes two entry files:
 
 - `index.html`: recommended for Live Server, local IIS, nginx, Apache, Node static servers, and normal deployments.
-- `BeeWeb-standalone.html`: a single-file build with inlined assets, suitable for double-click opening or quick offline preview.
+- `AgentBee-standalone.html`: a single-file build with inlined assets, suitable for double-click opening or quick offline preview.
 
 The regular `index.html` uses ES modules and static asset references, which may be restricted under `file://`. Recommended options:
 
@@ -220,13 +220,13 @@ The regular `index.html` uses ES modules and static asset references, which may 
 - Node static server, for example:
 
 ```bash
-npx serve BeeWeb-v0.1.0
+npx serve AgentBee-v0.1.0
 ```
 
 Or:
 
 ```bash
-cd BeeWeb-v0.1.0
+cd AgentBee-v0.1.0
 python -m http.server 8080
 ```
 
@@ -239,9 +239,9 @@ Default settings:
 
 The current conversation is stored temporarily in browser `localStorage` only while the page is open, with at most the latest 50 local messages retained. Closing or refreshing the page clears it without deleting server memory.
 
-After each successful WebSocket connection, BeeWeb reads the latest 50 server memory records once. It does not run periodic, focus-based, or post-turn synchronization. Reaching the earliest loaded message reads 30 older records at a time; those records stay only in memory for the current page.
+After each successful WebSocket connection, AgentBee reads the latest 50 server memory records once. It does not run periodic, focus-based, or post-turn synchronization. Reaching the earliest loaded message reads 30 older records at a time; those records stay only in memory for the current page.
 
-When browser storage is full, BeeWeb prunes older local messages from the current conversation first and retains newer messages.
+When browser storage is full, AgentBee prunes older local messages from the current conversation first and retains newer messages.
 
 ### Files
 

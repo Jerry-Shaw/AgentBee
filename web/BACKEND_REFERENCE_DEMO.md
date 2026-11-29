@@ -38,7 +38,7 @@ Frontend sends:
   "type": "text",
   "sessionId": "session-id-from-browser",
   "messageId": "msg-001",
-  "message": "请用 Markdown 介绍 BeeWeb",
+  "message": "请用 Markdown 介绍 AgentBee",
   "createdAt": "2026-05-11T10:00:00.000Z"
 }
 ```
@@ -61,7 +61,7 @@ Backend should stream:
   "type": "content",
   "sessionId": "session-id-from-browser",
   "messageId": "msg-001",
-  "data": "## BeeWeb\n\n"
+  "data": "## AgentBee\n\n"
 }
 ```
 

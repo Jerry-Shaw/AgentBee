@@ -165,14 +165,14 @@ export function useSessions(options: UseSessionsOptions = {}) {
 
         const pruned = pruneSessions(snapshot);
         if (pruned === snapshot) {
-          console.warn('BeeWeb local chat history is too large to save even after pruning.');
+          console.warn('AgentBee local chat history is too large to save even after pruning.');
           return;
         }
         snapshot = pruned;
       }
     }
 
-    console.warn('BeeWeb local chat history save reached the pruning retry limit.');
+    console.warn('AgentBee local chat history save reached the pruning retry limit.');
   }
 
   function scheduleCreateSession() {

@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const distDir = resolve(root, 'dist');
 const indexPath = resolve(distDir, 'index.html');
-const outputPath = resolve(distDir, 'BeeWeb-standalone.html');
+const outputPath = resolve(distDir, 'AgentBee-standalone.html');
 
 let html = await readFile(indexPath, 'utf8');
 

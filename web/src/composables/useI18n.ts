@@ -2,7 +2,7 @@ import { computed, ref } from 'vue';
 
 export type Locale = 'zh' | 'en';
 
-const STORAGE_KEY = 'beeweb.locale';
+const STORAGE_KEY = 'agentbee.locale';
 
 const messages = {
   zh: {

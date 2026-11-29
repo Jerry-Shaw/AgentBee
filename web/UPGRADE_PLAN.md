@@ -1,8 +1,8 @@
-# BeeWeb Framework Upgrade Plan
+# AgentBee Framework Upgrade Plan
 
 ## Recommendation
 
-Use `Vue 3 + Vite + TypeScript` for the main BeeWeb frontend.
+Use `Vue 3 + Vite + TypeScript` for the main AgentBee frontend.
 
 The current app is a WebSocket chat workbench. The hard parts are session state, streamed message routing, Markdown rendering, foldable tool/think blocks, and future protocol growth. Vue 3 gives us a clean component model and composables without forcing a full application framework.
 

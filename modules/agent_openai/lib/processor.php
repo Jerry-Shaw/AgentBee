@@ -21,15 +21,13 @@
 namespace modules\agent_openai\lib;
 
 use modules\agent_core\core;
-use modules\agent_core\lib\context;
 use Nervsys\Core\Factory;
 use Nervsys\Core\Lib\Error;
 use Nervsys\Ext\libOpenAI;
 
 class processor extends Factory
 {
-    public core    $core;
-    public context $context;
+    public core $core;
 
     public array $option_map = [
         'completions' => [
@@ -98,8 +96,7 @@ class processor extends Factory
      */
     public function __construct()
     {
-        $this->core    = core::new();
-        $this->context = context::new();
+        $this->core = core::new();
     }
 
     /**
@@ -154,7 +151,7 @@ class processor extends Factory
     {
         $stream_handler = function (string $key, array $data, bool $finished) use ($metadata): void
         {
-            $this->context->api_object->streamHandler($key, $data, $finished, $metadata);
+            $this->core->context->api_object->streamHandler($key, $data, $finished, $metadata);
             unset($key, $data, $finished);
         };
 
@@ -167,7 +164,7 @@ class processor extends Factory
                 $history,
                 $system,
                 $this->core->utils->config->agent_config['agent_llm']['model_id'],
-                $this->context->api_object->options,
+                $this->core->context->api_object->options,
                 $stream_handler
             );
         } catch (\Throwable $throwable) {

@@ -40,8 +40,6 @@ class utils extends Factory
     public ProcMgr   $procMgr;
     public libFileIO $libFileIO;
 
-    public string $pid_file_path;
-
     public int $main_idx   = 0;
     public int $proc_idx   = 10;
     public int $worker_idx = 1000;
@@ -66,15 +64,6 @@ class utils extends Factory
         $this->libFileIO = libFileIO::new();
 
         $this->config->get();
-
-        $this->pid_file_path = $this->config->config_dir . DIRECTORY_SEPARATOR . 'proc' . DIRECTORY_SEPARATOR;
-
-        if (!is_dir($this->pid_file_path)) {
-            try {
-                mkdir($this->pid_file_path, 777, true);
-            } catch (\Throwable) {
-            }
-        }
     }
 
     /**
@@ -125,7 +114,7 @@ class utils extends Factory
      */
     public function savePid(int $pid): void
     {
-        fclose(fopen($this->pid_file_path . $pid, 'w'));
+        fclose(fopen($this->config->proc_path . DIRECTORY_SEPARATOR . $pid, 'w'));
         unset($pid);
     }
 
@@ -136,11 +125,13 @@ class utils extends Factory
      */
     public function removePid(int $pid): void
     {
-        if (is_file($this->pid_file_path . $pid)) {
-            unlink($this->pid_file_path . $pid);
+        $pid_file = $this->config->proc_path . DIRECTORY_SEPARATOR . $pid;
+
+        if (is_file($pid_file)) {
+            unlink($pid_file);
         }
 
-        unset($pid);
+        unset($pid, $pid_file);
     }
 
     /**
@@ -150,7 +141,7 @@ class utils extends Factory
      */
     public function cleanPids(bool $kill_pid): void
     {
-        $pid_files = $this->libFileIO->getDirContents($this->pid_file_path);
+        $pid_files = $this->libFileIO->getDirContents($this->config->proc_path);
 
         if ($kill_pid) {
             foreach ($pid_files as $file) {
@@ -408,7 +399,7 @@ class utils extends Factory
             if (
                 isset($json_data['config'])
                 && '' !== $json_data['config']
-                && !is_file($this->config->config_dir . DIRECTORY_SEPARATOR . $json_data['config'])
+                && !is_file($this->config->config_path . DIRECTORY_SEPARATOR . $json_data['config'])
             ) {
                 continue;
             }

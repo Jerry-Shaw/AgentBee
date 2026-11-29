@@ -22,10 +22,7 @@ namespace modules\agent_core;
 
 use modules\agent_core\lib\context;
 use modules\agent_core\lib\utils;
-use modules\agent_toolsets\Memory\go as memory;
 use Nervsys\Core\Factory;
-use Nervsys\Core\Lib\Error;
-use Nervsys\Core\Lib\IOData;
 use Nervsys\Core\Mgr\SocketMgr;
 use Nervsys\Core\Reflect;
 use Nervsys\Core\System;
@@ -55,8 +52,6 @@ final class core extends Factory
         $this->init();
 
         $this->utils     = utils::new();
-        $this->error     = Error::new();
-        $this->IOData    = IOData::new();
         $this->context   = context::new();
         $this->socketMgr = SocketMgr::new(WORKER_MAIN);
 

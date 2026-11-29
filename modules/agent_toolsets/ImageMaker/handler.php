@@ -41,13 +41,13 @@ class handler extends Factory
      */
     private function loadConfig(agent_core $agent_core): array
     {
-        $this->message_id = $agent_core->utils->UUIDv4();
+        $this->message_id = $agent_core->core->utils->UUIDv4();
 
         if ([] !== $this->config) {
             return $this->config;
         }
 
-        $config_path = $agent_core->utils->config->config_dir . DIRECTORY_SEPARATOR . 'ImageMaker.json';
+        $config_path = $agent_core->core->utils->config->config_path . DIRECTORY_SEPARATOR . 'ImageMaker.json';
 
         if (!is_file($config_path)) {
             throw new \Exception('配置文件不存在：' . $config_path);
@@ -66,7 +66,7 @@ class handler extends Factory
         }
 
         $this->config    = $config;
-        $this->save_path = rtrim($agent_core->utils->config->agent_config['workspace_path'], '\\/') . DIRECTORY_SEPARATOR . 'ImageMaker' . DIRECTORY_SEPARATOR;
+        $this->save_path = rtrim($agent_core->core->utils->config->agent_config['workspace_path'], '\\/') . DIRECTORY_SEPARATOR . 'ImageMaker' . DIRECTORY_SEPARATOR;
 
         if (!is_dir($this->save_path)) {
             try {
@@ -156,24 +156,24 @@ class handler extends Factory
 
             foreach ($payload_data['edit_images'] as $image_path) {
                 $image_binary = file_get_contents($image_path);
-                $image_type   = $agent_core->utils->getimagetype($image_binary);
+                $image_type   = $agent_core->core->utils->getimagetype($image_binary);
 
                 if ('' === $image_type) {
                     throw new \RuntimeException('Image type is not supported: ' . $image_path);
                 }
 
-                $files['images'][] = ['image_url' => $agent_core->utils->resizeImage($image_binary, 4096, 4096)];
+                $files['images'][] = ['image_url' => $agent_core->core->utils->resizeImage($image_binary, 4096, 4096)];
             }
 
             if ('' !== $payload_data['mask_image']) {
                 $image_binary = file_get_contents($payload_data['mask_image']);
-                $image_type   = $agent_core->utils->getimagetype($image_binary);
+                $image_type   = $agent_core->core->utils->getimagetype($image_binary);
 
                 if ('' === $image_type) {
                     throw new \RuntimeException('Mask Image type is not supported: ' . $payload_data['mask_image']);
                 }
 
-                $files['mask'] = $agent_core->utils->resizeImage($image_binary, 4096, 4096);
+                $files['mask'] = $agent_core->core->utils->resizeImage($image_binary, 4096, 4096);
             }
 
             if ([] === $files) {
@@ -209,7 +209,7 @@ class handler extends Factory
             $saved_files   = [];
             $output_format = $response['output_format'] ?? $this->format;
 
-            $message = $agent_core->utils->getMarker(
+            $message = $agent_core->core->utils->getMarker(
                 WORKER_MAIN,
                 WORKER_MAIN,
                 'Assistant',

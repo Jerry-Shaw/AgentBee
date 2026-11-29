@@ -18,11 +18,11 @@ class handler extends Factory
      */
     public function invite(array $payload_data, agent_core $agent_core): string
     {
-        $worker_info = $agent_core->utils->getChildWorker(WORKER_CHILD, $payload_data['worker_name']);
+        $worker_info = $agent_core->core->utils->getChildWorker(WORKER_CHILD, $payload_data['worker_name']);
 
         if ([] !== $worker_info) {
             // Collaborator already exists, change name or talk
-            $agent_core->utils->debug('Collaborator', 'Already exists: ' . $payload_data['worker_name'] . ' | ' . $worker_info['worker_role'] . ' already exists!', 'trace');
+            $agent_core->core->utils->debug('Collaborator', 'Already exists: ' . $payload_data['worker_name'] . ' | ' . $worker_info['worker_role'] . ' already exists!', 'trace');
 
             $agent_core->core->context->addMessageQueue(
                 $payload_data['session_id'],
@@ -37,15 +37,15 @@ class handler extends Factory
         }
 
         $proc_idx = $agent_core->runWorker(
-            $agent_core->utils->getWorkerIDX(),
+            $agent_core->core->utils->getWorkerIDX(),
             WORKER_CHILD,
             $payload_data['worker_name'],
             [$agent_core, 'stdoutHandler']
         );
 
-        $agent_core->utils->debug('Collaborator', 'Started: ' . $payload_data['worker_name'] . ' (WorkerID: ' . $proc_idx . ', ' . $payload_data['worker_role'] . ')', 'trace');
+        $agent_core->core->utils->debug('Collaborator', 'Started: ' . $payload_data['worker_name'] . ' (WorkerID: ' . $proc_idx . ', ' . $payload_data['worker_role'] . ')', 'trace');
 
-        $message_id  = $agent_core->utils->UUIDv4();
+        $message_id  = $agent_core->core->utils->UUIDv4();
         $init_prompt = $payload_data['init_prompt'] . "\n" . '先阅读用户要求，用一句话介绍你的名字和角色，并回复“已就绪”。';
 
         $agent_core->memory->saveChat(
@@ -73,14 +73,14 @@ class handler extends Factory
             ['content' => $init_prompt]
         );
 
-        $agent_core->utils->addChildWorker(WORKER_CHILD, $payload_data['worker_name'], $worker_info);
+        $agent_core->core->utils->addChildWorker(WORKER_CHILD, $payload_data['worker_name'], $worker_info);
         $agent_core->core->context->addUserMessage(
             $payload_data['session_id'],
             $payload_data['worker_name'],
             [['type' => 'text', 'content' => '[用户要求] ' . $init_prompt]]
         );
 
-        $metadata = $agent_core->utils->getMarker(
+        $metadata = $agent_core->core->utils->getMarker(
             WORKER_CHILD,
             $payload_data['worker_name'],
             $payload_data['worker_role'],
@@ -94,7 +94,7 @@ class handler extends Factory
             $payload_data['worker_name'],
             $payload_data['session_id'],
             $proc_idx,
-            $agent_core->utils->getChildPrompt(
+            $agent_core->core->utils->getChildPrompt(
                 $payload_data['worker_name'],
                 $payload_data['worker_role']
             ),
@@ -119,9 +119,9 @@ class handler extends Factory
      */
     public function talk(array $payload_data, agent_core $agent_core): string
     {
-        $worker_info = $agent_core->utils->getChildWorker(WORKER_CHILD, $payload_data['worker_name']);
+        $worker_info = $agent_core->core->utils->getChildWorker(WORKER_CHILD, $payload_data['worker_name']);
 
-        if ([] === $worker_info || 0 === $agent_core->utils->procMgr->getStatus($worker_info['proc_idx'])) {
+        if ([] === $worker_info || 0 === $agent_core->core->utils->procMgr->getStatus($worker_info['proc_idx'])) {
             // Collaborator closed, notice main worker
             $agent_core->core->context->addMessageQueue(
                 $payload_data['session_id'],
@@ -135,7 +135,7 @@ class handler extends Factory
             return '[协作者] "`' . $payload_data['worker_name'] . '`" 的交流已结束，消息发送失败';
         }
 
-        $message_id = $agent_core->utils->UUIDv4();
+        $message_id = $agent_core->core->utils->UUIDv4();
 
         $agent_core->memory->saveChat(
             $payload_data['session_id'],
@@ -147,7 +147,7 @@ class handler extends Factory
         );
 
         if ('ready' !== $worker_info['status']) {
-            $agent_core->utils->debug('Collaborator', $worker_info['worker_name'] . ' is busy, new message queued.', 'trace');
+            $agent_core->core->utils->debug('Collaborator', $worker_info['worker_name'] . ' is busy, new message queued.', 'trace');
 
             $this->sendMessage(
                 $agent_core,
@@ -169,9 +169,9 @@ class handler extends Factory
             return '消息已发送。`' . $worker_info['worker_name'] . '`正忙（' . $worker_info['status'] . '），消息已入队，回复将异步送达。无需等待，禁止重发，可继续处理其他任务。';
         }
 
-        $agent_core->utils->debug('Collaborator', $worker_info['worker_name'] . ' is working on task.', 'trace');
+        $agent_core->core->utils->debug('Collaborator', $worker_info['worker_name'] . ' is working on task.', 'trace');
 
-        $agent_core->utils->setChildWorker(WORKER_CHILD, $worker_info['worker_name'], 'status', 'busy');
+        $agent_core->core->utils->setChildWorker(WORKER_CHILD, $worker_info['worker_name'], 'status', 'busy');
         $agent_core->core->context->refreshHistory($payload_data['session_id'], $worker_info['worker_name']);
 
         $this->sendMessage(
@@ -188,7 +188,7 @@ class handler extends Factory
             [['type' => 'text', 'content' => $payload_data['content']]]
         );
 
-        $metadata = $agent_core->utils->getMarker(
+        $metadata = $agent_core->core->utils->getMarker(
             WORKER_CHILD,
             $worker_info['worker_name'],
             $worker_info['worker_role'],
@@ -202,7 +202,7 @@ class handler extends Factory
             $worker_info['worker_name'],
             $payload_data['session_id'],
             $worker_info['proc_idx'],
-            $agent_core->utils->getChildPrompt(
+            $agent_core->core->utils->getChildPrompt(
                 $worker_info['worker_name'],
                 $worker_info['worker_role'],
             ),
@@ -226,24 +226,24 @@ class handler extends Factory
      */
     public function close(array $payload_data, agent_core $agent_core): string
     {
-        $worker_info = $agent_core->utils->getChildWorker(WORKER_CHILD, $payload_data['worker_name']);
+        $worker_info = $agent_core->core->utils->getChildWorker(WORKER_CHILD, $payload_data['worker_name']);
 
-        if ([] !== $worker_info && 0 < $agent_core->utils->procMgr->getStatus($worker_info['proc_idx'])) {
-            $agent_core->utils->debug('Collaborator', 'Closed: ' . $worker_info['worker_name'] . ' (WorkerID:' . $worker_info['proc_idx'] . ', ' . $worker_info['worker_role'] . ')', 'trace');
+        if ([] !== $worker_info && 0 < $agent_core->core->utils->procMgr->getStatus($worker_info['proc_idx'])) {
+            $agent_core->core->utils->debug('Collaborator', 'Closed: ' . $worker_info['worker_name'] . ' (WorkerID:' . $worker_info['proc_idx'] . ', ' . $worker_info['worker_role'] . ')', 'trace');
 
-            $agent_core->utils->procMgr->close($worker_info['proc_idx']);
+            $agent_core->core->utils->procMgr->close($worker_info['proc_idx']);
             $agent_core->core->context->removeHistory($payload_data['session_id'], $worker_info['worker_name']);
-            $agent_core->utils->removeChildWorker(WORKER_CHILD, $worker_info['worker_name']);
+            $agent_core->core->utils->removeChildWorker(WORKER_CHILD, $worker_info['worker_name']);
 
             $this->sendMessage(
                 $agent_core,
                 $payload_data['session_id'],
-                $agent_core->utils->UUIDv4(),
+                $agent_core->core->utils->UUIDv4(),
                 $worker_info,
                 ['content' => '协作者“' . $payload_data['worker_name'] . '”已结束交流。']
             );
         } else {
-            $agent_core->utils->debug('Collaborator', 'Not exist: ' . $payload_data['worker_name'], 'trace');
+            $agent_core->core->utils->debug('Collaborator', 'Not exist: ' . $payload_data['worker_name'], 'trace');
         }
 
         $message = '协作者`' . $payload_data['worker_name'] . '`的交流已结束。';
@@ -261,7 +261,7 @@ class handler extends Factory
     public function list(array $payload_data, agent_core $agent_core): array
     {
         $list    = [];
-        $workers = $agent_core->utils->getChildWorker(WORKER_CHILD);
+        $workers = $agent_core->core->utils->getChildWorker(WORKER_CHILD);
 
         foreach ($workers as $worker) {
             $list[] = [
@@ -289,7 +289,7 @@ class handler extends Factory
      */
     private function sendMessage(agent_core $agent_core, string $session_id, string $message_id, array $worker_info, array $payload_data): void
     {
-        $worker_message = $agent_core->utils->getMarker(
+        $worker_message = $agent_core->core->utils->getMarker(
             WORKER_MAIN,
             AGENT_NAME,
             'Assistant',

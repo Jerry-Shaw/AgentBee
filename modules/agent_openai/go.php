@@ -31,8 +31,7 @@ class go extends Factory
 {
     const CMD_RELOAD = '__RELOAD__';
 
-    public core  $core;
-    public utils $utils;
+    public core $core;
 
     public libOpenAI $libOpenAI;
     public processor $processor;
@@ -45,7 +44,6 @@ class go extends Factory
     public function __construct()
     {
         $this->core      = core::new();
-        $this->utils     = utils::new();
         $this->processor = processor::new();
 
         $this->init();
@@ -61,11 +59,11 @@ class go extends Factory
     {
         $this->init($reload);
 
-        if (!$this->utils->config->agent_config['sandbox_mode']) {
-            $agent_toolsets = $this->utils->fetchToolset('modules/agent_toolsets');
+        if (!$this->core->utils->config->agent_config['sandbox_mode']) {
+            $agent_toolsets = $this->core->utils->fetchToolset('modules/agent_toolsets');
             $this->core->addSkills($agent_toolsets);
         } else {
-            $agent_toolsets = $this->utils->fetchToolset(
+            $agent_toolsets = $this->core->utils->fetchToolset(
                 'modules/agent_toolsets',
                 'System',
                 [
@@ -89,12 +87,12 @@ class go extends Factory
             $this->core->addSkills($agent_toolsets);
 
             foreach (['Browser', 'Collaborator', 'HttpFetcher', 'ImageMaker', 'Memory', 'OfficeSuite'] as $core_skill) {
-                $agent_toolsets = $this->utils->fetchToolset('modules/agent_toolsets', $core_skill);
+                $agent_toolsets = $this->core->utils->fetchToolset('modules/agent_toolsets', $core_skill);
                 $this->core->addSkills($agent_toolsets);
             }
         }
 
-        $custom_skills = $this->utils->fetchToolset('skills');
+        $custom_skills = $this->core->utils->fetchToolset('skills');
         $this->core->addSkills($custom_skills);
 
         unset($reload, $agent_toolsets, $custom_skills);
@@ -109,7 +107,7 @@ class go extends Factory
     public function initChild(bool $reload = false): void
     {
         $llm_params  = [];
-        $config_file = $this->utils->config->config_dir . DIRECTORY_SEPARATOR . 'Collaborator.json';
+        $config_file = $this->core->utils->config->config_path . DIRECTORY_SEPARATOR . 'Collaborator.json';
 
         if (is_file($config_file)) {
             $llm_params = json_decode(file_get_contents($config_file), true) ?? [];
@@ -117,7 +115,7 @@ class go extends Factory
 
         $this->init($reload, $llm_params);
 
-        $agent_toolsets = $this->utils->fetchToolset(
+        $agent_toolsets = $this->core->utils->fetchToolset(
             'modules/agent_toolsets',
             'System',
             [
@@ -139,11 +137,11 @@ class go extends Factory
         $this->core->addSkills($agent_toolsets);
 
         foreach (['Browser', 'HttpFetcher', 'OfficeSuite'] as $core_skill) {
-            $agent_toolsets = $this->utils->fetchToolset('modules/agent_toolsets', $core_skill);
+            $agent_toolsets = $this->core->utils->fetchToolset('modules/agent_toolsets', $core_skill);
             $this->core->addSkills($agent_toolsets);
         }
 
-        $custom_skills = $this->utils->fetchToolset('skills');
+        $custom_skills = $this->core->utils->fetchToolset('skills');
         $this->core->addSkills($custom_skills);
 
         unset($reload, $agent_toolsets, $core_skill, $custom_skills);
@@ -159,9 +157,9 @@ class go extends Factory
         $this->init(true);
 
         try {
-            $this->utils->procMgr->writeProc($this->utils->main_idx, self::CMD_RELOAD);
+            $this->core->utils->procMgr->writeProc($this->core->utils->main_idx, self::CMD_RELOAD);
         } catch (\Throwable $throwable) {
-            $this->utils->debug('Process', 'Reloading FAILED: ' . $throwable->getMessage(), 'trace');
+            $this->core->utils->debug('Process', 'Reloading FAILED: ' . $throwable->getMessage(), 'trace');
             $this->pipe_dirty = true;
             unset($throwable);
         }
@@ -175,12 +173,12 @@ class go extends Factory
      */
     public function getModels(bool $reload = false): array
     {
-        if ($reload || [] === $this->utils->model_list) {
-            $this->utils->model_list = $this->libOpenAI->listModels();
+        if ($reload || [] === $this->core->utils->model_list) {
+            $this->core->utils->model_list = $this->libOpenAI->listModels();
         }
 
         unset($reload);
-        return $this->utils->model_list;
+        return $this->core->utils->model_list;
     }
 
     /**
@@ -208,7 +206,7 @@ class go extends Factory
         try {
             // Flush dirty content when pipe contains partial writes
             if ($this->pipe_dirty) {
-                $this->utils->procMgr->writeProc($proc_idx, '');
+                $this->core->utils->procMgr->writeProc($proc_idx, '');
                 $this->pipe_dirty = false;
             }
 
@@ -216,25 +214,25 @@ class go extends Factory
             $this->core->context->messagePending($session_id, false);
 
             if (WORKER_MAIN === $worker) {
-                $this->utils->setPipeStatus(utils::STATUS_BUSY, $session_id);
+                $this->core->utils->setPipeStatus(utils::STATUS_BUSY, $session_id);
             }
 
-            $this->utils->debug('Process', '#' . $session_id . ' sending data.', 'trace');
+            $this->core->utils->debug('Process', '#' . $session_id . ' sending data.', 'trace');
 
-            $this->utils->procMgr->writeProc(
+            $this->core->utils->procMgr->writeProc(
                 $proc_idx,
                 json_encode([
                     'cmd'        => $command,
                     'system'     => $system_prompt,
                     'history'    => $this->core->context->getHistory($session_id, $receiver),
                     'metadata'   => $metadata,
-                    'llm_params' => $this->utils->getChildWorker($worker, $receiver, 'llm_params')
+                    'llm_params' => $this->core->utils->getChildWorker($worker, $receiver, 'llm_params')
                 ], JSON_FORMAT)
             );
 
-            $this->utils->debug('Process', '#' . $session_id . ' sending completed.', 'trace');
+            $this->core->utils->debug('Process', '#' . $session_id . ' sending completed.', 'trace');
         } catch (\Throwable $throwable) {
-            $this->utils->debug('Process', '#' . $session_id . ' ERROR: ' . $throwable->getMessage(), 'trace');
+            $this->core->utils->debug('Process', '#' . $session_id . ' ERROR: ' . $throwable->getMessage(), 'trace');
             $this->core->context->messagePending($session_id, true);
 
             // Mark pipe as dirty on partial writes
@@ -255,7 +253,7 @@ class go extends Factory
      */
     public function abort(): void
     {
-        $main_pid = $this->utils->getChildWorker(WORKER_MAIN, WORKER_MAIN, 'worker_pid');
+        $main_pid = $this->core->utils->getChildWorker(WORKER_MAIN, WORKER_MAIN, 'worker_pid');
 
         if (is_int($main_pid)) {
             $this->libOpenAI->abortStream($main_pid);
@@ -271,7 +269,7 @@ class go extends Factory
      */
     public function resume(): void
     {
-        $main_pid = $this->utils->getChildWorker(WORKER_MAIN, WORKER_MAIN, 'worker_pid');
+        $main_pid = $this->core->utils->getChildWorker(WORKER_MAIN, WORKER_MAIN, 'worker_pid');
 
         if (is_int($main_pid)) {
             $this->libOpenAI->resumeStream($main_pid);
@@ -288,7 +286,7 @@ class go extends Factory
      */
     public function AgentBee(): void
     {
-        ini_set('memory_limit', $this->utils->config->agent_config['memory_limit'] ?? '4G');
+        ini_set('memory_limit', $this->core->utils->config->agent_config['memory_limit'] ?? '4G');
 
         $context = context::new();
 
@@ -297,7 +295,7 @@ class go extends Factory
         $llm_tools['tools'] = $context->buildTools($llm_tools['tools']);
 
         while (true) {
-            if (!$this->utils->procMgr->isStdinReady()) {
+            if (!$this->core->utils->procMgr->isStdinReady()) {
                 usleep(10000);
                 continue;
             }
@@ -349,7 +347,7 @@ class go extends Factory
      */
     public function Collaborator(): void
     {
-        ini_set('memory_limit', $this->utils->config->agent_config['memory_limit'] ?? '4G');
+        ini_set('memory_limit', $this->core->utils->config->agent_config['memory_limit'] ?? '4G');
 
         $context = context::new();
 
@@ -358,7 +356,7 @@ class go extends Factory
         $llm_tools['tools'] = $context->buildTools($llm_tools['tools']);
 
         while (true) {
-            if (!$this->utils->procMgr->isStdinReady()) {
+            if (!$this->core->utils->procMgr->isStdinReady()) {
                 usleep(10000);
                 continue;
             }
@@ -413,20 +411,20 @@ class go extends Factory
         }
 
         $this->libOpenAI = libOpenAI::new(
-            $llm_params['api_url'] ?? $this->utils->config->agent_config['agent_llm']['api_url'],
-            $llm_params['api_key'] ?? $this->utils->config->agent_config['agent_llm']['api_key'],
+            $llm_params['api_url'] ?? $this->core->utils->config->agent_config['agent_llm']['api_url'],
+            $llm_params['api_key'] ?? $this->core->utils->config->agent_config['agent_llm']['api_key'],
             'AgentBee'
         );
 
         $this->libOpenAI->setTimeout(
-            $llm_params['timeout'] ?? $this->utils->config->agent_config['agent_llm']['timeout'],
+            $llm_params['timeout'] ?? $this->core->utils->config->agent_config['agent_llm']['timeout'],
             10,
             1,
-            $llm_params['low_speed_time'] ?? $this->utils->config->agent_config['agent_llm']['low_speed_time']
+            $llm_params['low_speed_time'] ?? $this->core->utils->config->agent_config['agent_llm']['low_speed_time']
         );
 
-        $this->libOpenAI->setOrgId($llm_params['org_id'] ?? $this->utils->config->agent_config['agent_llm']['org_id']);
-        $this->libOpenAI->setApiModel($llm_params['model_id'] ?? $this->utils->config->agent_config['agent_llm']['model_id']);
+        $this->libOpenAI->setOrgId($llm_params['org_id'] ?? $this->core->utils->config->agent_config['agent_llm']['org_id']);
+        $this->libOpenAI->setApiModel($llm_params['model_id'] ?? $this->core->utils->config->agent_config['agent_llm']['model_id']);
 
         unset($reload, $llm_params);
     }

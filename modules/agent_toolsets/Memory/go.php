@@ -127,7 +127,7 @@ class go extends Factory
     {
         $this->utils   = utils::new();
         $this->NGram   = NGram::new();
-        $this->db_path = $this->utils->app->root_path . DIRECTORY_SEPARATOR . 'memory' . DIRECTORY_SEPARATOR;
+        $this->db_path = $this->utils->config->user_path . DIRECTORY_SEPARATOR . 'memory';
 
         if (!is_dir($this->db_path)) {
             mkdir($this->db_path, 0777, true);
@@ -1010,8 +1010,7 @@ class go extends Factory
      */
     private function initDatabase(): void
     {
-        $db_file_path = $this->db_path . 'agent_memory.db';
-        $this->libPDO = libPDO::new('sqlite', $db_file_path);
+        $this->libPDO = libPDO::new('sqlite', $this->db_path . DIRECTORY_SEPARATOR . 'memory.db');
         $this->libPDO->connect();
 
         $this->libSQLite = libSQLite::new();
@@ -1027,7 +1026,6 @@ class go extends Factory
         $this->libSQLite->exec('PRAGMA cache_size = -4000');
 
         $this->setupSchema();
-        unset($db_file_path);
     }
 
     /**
@@ -1073,29 +1071,10 @@ class go extends Factory
      */
     private function purgeExpired(): void
     {
-        $now_time = time();
-        $keep_len = (int)($this->utils->config->agent_config['misc_save_len'] ?? 100000);
-        $boundary = $this->libSQLite->table('agent_memory')
-            ->select('create_id')
-            ->where(['level', 'misc'])
-            ->order(['create_id' => 'DESC'])
-            ->limit(max(0, $keep_len - 1), 1)
-            ->fetch(\PDO::FETCH_COLUMN);
-
         $this->libSQLite->table('agent_memory')
-            ->where(['level', 'misc']);
-
-        if ([] !== $boundary) {
-            $this->libSQLite->and(
-                ['create_id', '<', $boundary[0]],
-                ['or', ['expire_at', '>', 0], ['expire_at', '<', $now_time]]
-            );
-        } else {
-            $this->libSQLite->and(['expire_at', '>', 0], ['expire_at', '<', $now_time]);
-        }
-
-        $this->libSQLite->delete()->execute();
-        unset($now_time, $keep_len, $boundary);
+            ->where(['level', 'misc'], ['expire_at', '>', 0], ['expire_at', '<', time()])
+            ->delete()
+            ->execute();
     }
 
     /**

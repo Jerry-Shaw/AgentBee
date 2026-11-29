@@ -72,7 +72,7 @@ class handler extends Factory
             return $this->config;
         }
 
-        $config_path = $agent_core->utils->config->config_dir . DIRECTORY_SEPARATOR . 'Browser.json';
+        $config_path = $agent_core->core->utils->config->config_path . DIRECTORY_SEPARATOR . 'Browser.json';
 
         if (!is_file($config_path)) {
             throw new \Exception('配置文件不存在：' . $config_path);
@@ -117,25 +117,25 @@ class handler extends Factory
         }
 
         $config       = $this->loadConfig($agent_core);
-        $data_dir     = rtrim($agent_core->utils->config->agent_config['workspace_path'], '/\\') . DIRECTORY_SEPARATOR . 'BrowserData';
+        $data_dir     = rtrim($agent_core->core->utils->config->agent_config['workspace_path'], '/\\') . DIRECTORY_SEPARATOR . 'BrowserData';
         $start_args[] = '--user-data-dir=' . $data_dir;
 
-        $browser_idx = $agent_core->utils
+        $browser_idx = $agent_core->core->utils
             ->procMgr->command(
                 [
                     $config['chrome_path'],
                     ...$start_args
                 ]
-            )->run($agent_core->utils->getProcIDX());
+            )->run($agent_core->core->utils->getProcIDX());
 
         $browser_addr = '';
-        $browser_pid  = $agent_core->utils->procMgr->getPid($browser_idx);
+        $browser_pid  = $agent_core->core->utils->procMgr->getPid($browser_idx);
 
-        $agent_core->utils->savePid($browser_pid);
-        $agent_core->utils->debug('Browser', 'Started (PID: ' . $browser_pid . ')', 'trace');
+        $agent_core->core->utils->savePid($browser_pid);
+        $agent_core->core->utils->debug('Browser', 'Started (PID: ' . $browser_pid . ')', 'trace');
 
         for ($i = 0; $i < 100; ++$i) {
-            $err_msg = trim($agent_core->utils->procMgr->readProc($browser_idx, 'stderr'));
+            $err_msg = trim($agent_core->core->utils->procMgr->readProc($browser_idx, 'stderr'));
             $marker  = '' !== $err_msg ? strpos($err_msg, 'DevTools listening on') : false;
 
             if (false !== $marker) {
@@ -151,10 +151,10 @@ class handler extends Factory
         }
 
         if ('' === $browser_addr) {
-            $agent_core->utils->debug('Browser', 'Failed to fetch address, closing (PID: ' . $browser_pid . ')', 'trace');
-            $agent_core->utils->OSMgr->killPid($browser_pid);
-            $agent_core->utils->procMgr->close($browser_idx);
-            $agent_core->utils->removePid($browser_pid);
+            $agent_core->core->utils->debug('Browser', 'Failed to fetch address, closing (PID: ' . $browser_pid . ')', 'trace');
+            $agent_core->core->utils->OSMgr->killPid($browser_pid);
+            $agent_core->core->utils->procMgr->close($browser_idx);
+            $agent_core->core->utils->removePid($browser_pid);
             return '浏览器启动失败（未获取到WebSocket通信地址），请重试。';
         }
 
@@ -187,9 +187,9 @@ class handler extends Factory
         }
 
         if ([] === $tab_list) {
-            $agent_core->utils->OSMgr->killPid($browser_pid);
-            $agent_core->utils->procMgr->close($browser_idx);
-            $agent_core->utils->removePid($browser_pid);
+            $agent_core->core->utils->OSMgr->killPid($browser_pid);
+            $agent_core->core->utils->procMgr->close($browser_idx);
+            $agent_core->core->utils->removePid($browser_pid);
             return '浏览器启动失败（未获取到页面WebSocket地址），请重试。';
         }
 
@@ -204,7 +204,7 @@ class handler extends Factory
             'data_dir'     => $data_dir,
         ];
 
-        $agent_core->utils->debug('Browser', 'Ready for connections.', 'trace');
+        $agent_core->core->utils->debug('Browser', 'Ready for connections.', 'trace');
         $message = '浏览器已就绪，当前标签页`target_id`：`' . $this->curr_id . '`，可继续操作。';
 
         unset($payload_data, $agent_core, $start_args, $data_dir, $browser_idx, $browser_pid, $browser_addr, $i, $err_msg, $marker, $ws_pos, $local_port, $debugger, $tab_list, $ws_addr);
@@ -224,9 +224,9 @@ class handler extends Factory
         }
 
         try {
-            $agent_core->utils->OSMgr->killPid($this->browser_data['browser_pid']);
-            $agent_core->utils->procMgr->close($this->browser_data['browser_idx']);
-            $agent_core->utils->removePid($this->browser_data['browser_pid']);
+            $agent_core->core->utils->OSMgr->killPid($this->browser_data['browser_pid']);
+            $agent_core->core->utils->procMgr->close($this->browser_data['browser_idx']);
+            $agent_core->core->utils->removePid($this->browser_data['browser_pid']);
         } catch (\Throwable) {
         }
 
@@ -234,7 +234,7 @@ class handler extends Factory
         $this->tab_list     = [];
         $this->browser_data = [];
 
-        $agent_core->utils->debug('Browser', 'Closed.', 'trace');
+        $agent_core->core->utils->debug('Browser', 'Closed.', 'trace');
         return '浏览器实例已关闭。';
     }
 
@@ -866,7 +866,7 @@ class handler extends Factory
         Factory::destroy($socketMgr);
 
         $this->tab_list[$target_id]['injected'] = true;
-        $agent_core->utils->debug('Browser', 'Inject scripts into ' . $target_id, 'trace');
+        $agent_core->core->utils->debug('Browser', 'Inject scripts into ' . $target_id, 'trace');
 
         unset($target_id, $agent_core, $ws_addr, $source, $socketMgr, $commands, $command, $cmd_id, $message, $write, $except, $read);
     }
@@ -931,7 +931,7 @@ class handler extends Factory
             return '';
         }
 
-        $save_path = rtrim($agent_core->utils->config->agent_config['workspace_path'], '/\\')
+        $save_path = rtrim($agent_core->core->utils->config->agent_config['workspace_path'], '/\\')
             . DIRECTORY_SEPARATOR . 'BrowserScreenshot'
             . DIRECTORY_SEPARATOR . date('Ymd');
 
@@ -940,7 +940,7 @@ class handler extends Factory
         }
 
         $save_path .= DIRECTORY_SEPARATOR . $filename;
-        $save_path = $agent_core->utils->securePath($save_path);
+        $save_path = $agent_core->core->utils->securePath($save_path);
 
         $save = file_put_contents($save_path, $image_data);
 
@@ -1445,7 +1445,7 @@ class handler extends Factory
             try {
                 $this->injectScript($target_id, $agent_core);
             } catch (\Throwable $throwable) {
-                $agent_core->utils->debug('Browser', 'Failed to inject: ' . $throwable->getMessage(), 'trace');
+                $agent_core->core->utils->debug('Browser', 'Failed to inject: ' . $throwable->getMessage(), 'trace');
                 unset($throwable);
             }
         }
@@ -1475,7 +1475,7 @@ class handler extends Factory
             : 10;
 
         try {
-            $agent_core->utils->debug('Browser', 'Working on ' . $action . '.', 'trace');
+            $agent_core->core->utils->debug('Browser', 'Working on ' . $action . '.', 'trace');
 
             $socketMgr->createWSClient($ws_addr);
 
@@ -1562,7 +1562,7 @@ class handler extends Factory
             }
 
             if (isset($msg_data['error'])) {
-                $agent_core->utils->debug('Browser', 'CDP error: ' . ($msg_data['error']['message'] ?? '未知错误'), 'debug');
+                $agent_core->core->utils->debug('Browser', 'CDP error: ' . ($msg_data['error']['message'] ?? '未知错误'), 'debug');
 
                 if (in_array($action, ['switchTab', 'closeTab'], true)) {
                     unset($this->tab_list[$target_id]);
@@ -1696,7 +1696,7 @@ class handler extends Factory
                 'message' => $this->getMessage($action),
             ];
         } catch (\Throwable $throwable) {
-            $agent_core->utils->debug('Browser', 'Closed due to communication errors. (' . $throwable->getMessage() . ')', 'trace');
+            $agent_core->core->utils->debug('Browser', 'Closed due to communication errors. (' . $throwable->getMessage() . ')', 'trace');
             $this->close($payload_data, $agent_core);
 
             unset($throwable);

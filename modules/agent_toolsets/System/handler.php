@@ -60,7 +60,7 @@ class handler extends Factory
      */
     public function readFile(array $payload_data, agent_core $agent_core): array
     {
-        $file_path = $agent_core->utils->securePath($payload_data['file_path']);
+        $file_path = $agent_core->core->utils->securePath($payload_data['file_path']);
 
         if (!is_file($file_path)) {
             return ['status' => 'error', 'error' => '文件不存在：' . $file_path];
@@ -81,7 +81,7 @@ class handler extends Factory
 
             $payload_data['file_path'] = $file_path;
 
-            if ('' !== $agent_core->utils->getImageType($file_sample)) {
+            if ('' !== $agent_core->core->utils->getImageType($file_sample)) {
                 $result = $this->readImage($payload_data, $agent_core);
             } elseif (str_contains($file_sample, "\0")) {
                 $range = $payload_data['read_range'];
@@ -174,7 +174,7 @@ class handler extends Factory
                 }
             }
 
-            $file_path = $agent_core->utils->securePath($payload_data['file_path']);
+            $file_path = $agent_core->core->utils->securePath($payload_data['file_path']);
             $file_dir  = dirname($file_path);
             $exists    = is_file($file_path);
 
@@ -471,7 +471,7 @@ class handler extends Factory
             return ['status' => 'error', 'error' => '图片读取失败：' . $file_path];
         }
 
-        $data_url = $agent_core->utils->resizeImage($binary_data);
+        $data_url = $agent_core->core->utils->resizeImage($binary_data);
 
         $agent_core->core->context->addUserMessage(
             $payload_data['session_id'],
@@ -483,7 +483,7 @@ class handler extends Factory
         );
 
         if ($payload_data['render_image']) {
-            $message = $agent_core->utils->getMarker(
+            $message = $agent_core->core->utils->getMarker(
                 WORKER_MAIN,
                 WORKER_MAIN,
                 'Assistant',
@@ -500,7 +500,7 @@ class handler extends Factory
 
             $agent_core->memory->saveChat(
                 $payload_data['session_id'],
-                $agent_core->utils->UUIDv4(),
+                $agent_core->core->utils->UUIDv4(),
                 $payload_data['process_name'],
                 0,
                 'assistant',

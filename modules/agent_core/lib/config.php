@@ -22,6 +22,7 @@ namespace modules\agent_core\lib;
 
 use Nervsys\Core\Factory;
 use Nervsys\Core\Lib\App;
+use Nervsys\Core\Lib\IOData;
 use Nervsys\Core\Mgr\OSMgr;
 use Nervsys\Ext\libCrypt;
 use Nervsys\Ext\libKeygen;
@@ -29,14 +30,19 @@ use Nervsys\Ext\libKeygen;
 class config extends Factory
 {
     public App      $app;
+    public IOData   $IOData;
     public libCrypt $libCrypt;
 
-    public array $agent_config = [];
+    public int $user_port = 0;
 
-    public string $config_dir  = '';
-    public string $conf_system = '';
-
+    public string $base_path     = '';
+    public string $user_path     = '';
+    public string $proc_path     = '';
+    public string $config_path   = '';
+    public string $config_file   = '';
     public string $hardware_hash = '';
+
+    public array $agent_config = [];
 
     /**
      * @throws \ReflectionException
@@ -45,10 +51,19 @@ class config extends Factory
     public function __construct()
     {
         $this->app      = App::new();
+        $this->IOData   = IOData::new();
         $this->libCrypt = libCrypt::new()->bindKeygen(libKeygen::new());
 
-        $this->config_dir    = $this->app->root_path . DIRECTORY_SEPARATOR . 'config';
-        $this->conf_system   = $this->config_dir . DIRECTORY_SEPARATOR . 'AgentBee.json';
+        $this->base_path   = $this->app->root_path . DIRECTORY_SEPARATOR . 'user';
+        $this->user_path   = $this->base_path . DIRECTORY_SEPARATOR . ($this->IOData->src_input['name'] ?? WORKER_MAIN);
+        $this->proc_path   = $this->user_path . DIRECTORY_SEPARATOR . '.proc';
+        $this->config_path = $this->user_path . DIRECTORY_SEPARATOR . 'config';
+        $this->config_file = $this->config_path . DIRECTORY_SEPARATOR . WORKER_MAIN . '.json';
+
+        if (isset($this->IOData->src_input['port'])) {
+            $this->user_port = $this->IOData->src_input['port'];
+        }
+
         $this->hardware_hash = OSMgr::new()->getHwHash();
     }
 
@@ -65,12 +80,16 @@ class config extends Factory
         if (!$reload && [] !== $this->agent_config) {
             $config_data = $this->agent_config;
         } else {
-            $config_data = is_file($this->conf_system)
-                ? json_decode(file_get_contents($this->conf_system), true) ?? $this->getDefault()
+            $config_data = is_file($this->config_file)
+                ? (json_decode(file_get_contents($this->config_file), true) ?? $this->getDefault())
                 : $this->getDefault();
 
+            if (0 < $this->user_port) {
+                $config_data['agent_server']['port'] = $this->user_port;
+            }
+
             if (!isset($config_data['workspace_path']) || '' === $config_data['workspace_path']) {
-                $config_data['workspace_path'] = $this->app->root_path . DIRECTORY_SEPARATOR . 'workspace';
+                $config_data['workspace_path'] = $this->user_path . DIRECTORY_SEPARATOR . 'workspace';
             }
 
             if (!isset($config_data['reset_interval']) || 0 === (int)$config_data['reset_interval']) {
@@ -143,7 +162,11 @@ class config extends Factory
         $config_json = json_encode($config_data, JSON_PRETTY);
         $config_hash = $config_data['agent_llm']['hw_hash'];
 
-        file_put_contents($this->conf_system, $config_json);
+        if (!is_dir($this->config_path)) {
+            mkdir($this->config_path, 0777, true);
+        }
+
+        file_put_contents($this->config_file, $config_json);
 
         unset($config_data, $api_key, $key_data, $config_json);
         return $config_hash;
@@ -165,9 +188,9 @@ class config extends Factory
             ],
             'agent_llm'      => [
                 'org_id'           => '',
-                'api_url'          => 'http://127.0.0.1:1234',
+                'api_url'          => 'http://127.0.0.1:8685',
                 'api_key'          => 'sk-xx-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx',
-                'api_type'         => 'completions',
+                'api_type'         => 'responses',
                 'model_id'         => '',
                 'model_ctx'        => 131072,
                 'timeout'          => 3600,
@@ -200,11 +223,10 @@ class config extends Factory
                     ],
                 ],
             ],
-            'misc_save_len'  => 100000,
             'misc_keep_days' => 365,
             'sandbox_mode'   => false,
             'workspace_url'  => '',
-            'workspace_path' => $this->app->root_path . DIRECTORY_SEPARATOR . 'workspace',
+            'workspace_path' => '',
             'reset_interval' => 21600,
             'memory_limit'   => '4G',
             'agent_debug'    => 'trace'

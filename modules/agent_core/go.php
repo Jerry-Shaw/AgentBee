@@ -30,7 +30,6 @@ use Nervsys\Core\Mgr\SocketMgr;
 class go extends Factory
 {
     public core    $core;
-    public utils   $utils;
     public openai  $openai;
     public memory  $memory;
     public message $message;
@@ -50,11 +49,10 @@ class go extends Factory
     public function __construct()
     {
         $this->core    = core::new();
-        $this->utils   = utils::new();
         $this->openai  = openai::new();
         $this->message = message::new();
 
-        $this->core->app->setLocale($this->utils->config->agent_config['agent_server']['locale'] ?? 'zh_CN.UTF-8');
+        $this->core->app->setLocale($this->core->utils->config->agent_config['agent_server']['locale'] ?? 'zh_CN.UTF-8');
     }
 
     /**
@@ -67,22 +65,21 @@ class go extends Factory
     {
         $this->core->initCore($reload);
 
-        $this->utils->debug('System', $reload ? 'Reloading...' : 'Initializing...', 'trace');
-        $this->utils->debug('SandBox', $this->utils->config->agent_config['sandbox_mode'] ? 'ON' : 'OFF', 'trace');
-        $this->utils->debug('API-URL', $this->utils->config->agent_config['agent_llm']['api_url'] ?? 'NONE', 'trace');
-        $this->utils->debug('API-Type', $this->utils->config->agent_config['agent_llm']['api_type'], 'trace');
-        $this->utils->debug('Model-ID', $this->utils->config->agent_config['agent_llm']['model_id'] ?? 'NONE', 'trace');
-        $this->utils->debug('WS-Token', $this->utils->config->agent_config['agent_server']['ws_token'] ?? 'NONE', 'trace');
+        $this->core->utils->debug('System', $reload ? 'Reloading...' : 'Initializing...', 'trace');
+        $this->core->utils->debug('SandBox', $this->core->utils->config->agent_config['sandbox_mode'] ? 'ON' : 'OFF', 'trace');
+        $this->core->utils->debug('API-URL', $this->core->utils->config->agent_config['agent_llm']['api_url'] ?? 'NONE', 'trace');
+        $this->core->utils->debug('API-Type', $this->core->utils->config->agent_config['agent_llm']['api_type'], 'trace');
+        $this->core->utils->debug('Model-ID', $this->core->utils->config->agent_config['agent_llm']['model_id'] ?? 'NONE', 'trace');
+        $this->core->utils->debug('WS-Token', $this->core->utils->config->agent_config['agent_server']['ws_token'] ?? 'NONE', 'trace');
+        $this->core->utils->debug('Workspace', $this->core->utils->config->agent_config['workspace_path'], 'trace');
 
-        $workspace_path = $this->utils->config->agent_config['workspace_path'] ?? '';
-        $this->utils->debug('Workspace', $workspace_path, 'trace');
+        if (!is_dir($this->core->utils->config->agent_config['workspace_path'])) {
+            $this->core->utils->debug('Creating', $this->core->utils->config->agent_config['workspace_path'], 'trace');
+            mkdir($this->core->utils->config->agent_config['workspace_path'], 0777, true);
+        }
 
-        if ('' !== $workspace_path && !is_dir($workspace_path)) {
-            try {
-                $this->utils->debug('Creating', $workspace_path, 'trace');
-                mkdir($workspace_path, 0777, true);
-            } catch (\Throwable) {
-            }
+        if (!is_dir($this->core->utils->config->proc_path)) {
+            mkdir($this->core->utils->config->proc_path, 777, true);
         }
     }
 
@@ -109,24 +106,26 @@ class go extends Factory
             [
                 $this->core->OSMgr->getPhpPath(),
                 $this->core->app->script_path,
-                '-c', '/modules/agent_openai/go/' . $worker_type
+                '/modules/agent_openai/go/' . $worker_type,
+                $this->core->utils->config->IOData->src_input['name'] ?? WORKER_MAIN,
+                $this->core->utils->config->IOData->src_input['port'] ?? 8686
             ]
         )->run($proc_idx);
 
         $worker_pid = $this->core->utils->procMgr->getPid($proc_idx);
 
-        $this->utils->addChildWorker(
+        $this->core->utils->addChildWorker(
             $worker_type,
             $worker_name,
             [
                 'proc_idx'   => $proc_idx,
                 'worker_pid' => $worker_pid,
-                'llm_params' => $this->utils->config->agent_config['agent_llm']['params']
+                'llm_params' => $this->core->utils->config->agent_config['agent_llm']['params']
             ]
         );
 
-        $this->utils->debug($worker_type, 'Started with pid ' . $worker_pid, 'trace');
-        $this->utils->debug('System', 'Register Output Handler', 'debug');
+        $this->core->utils->debug($worker_type, 'Started with pid ' . $worker_pid, 'trace');
+        $this->core->utils->debug('System', 'Register Output Handler', 'debug');
 
         $this->core->socketMgr->addExternalProc(
             $this->core->utils->procMgr->getProc($proc_idx, 'stdout', 'process'),
@@ -134,7 +133,7 @@ class go extends Factory
         );
 
         if (WORKER_MAIN === $worker_type) {
-            $this->utils->debug('System', 'Create shared memory for ' . $worker_type, 'debug');
+            $this->core->utils->debug('System', 'Create shared memory for ' . $worker_type, 'debug');
         }
 
         unset($worker_type, $worker_name, $output_handler, $worker_status, $worker_pid);
@@ -145,15 +144,15 @@ class go extends Factory
      * Start WebSocket server and worker process.
      *
      * @return void
-     * @throws \Exception
+     * @throws \ReflectionException
      */
     public function start(): void
     {
-        $boot_file = $this->utils->config->config_dir . DIRECTORY_SEPARATOR . '.Boot';
+        $boot_file = $this->core->utils->config->user_path . DIRECTORY_SEPARATOR . '.boot';
         $flock_fp  = fopen($boot_file, 'c+');
 
         if (!flock($flock_fp, LOCK_EX | LOCK_NB)) {
-            $this->utils->debug('System', 'AgentBee already running, exit!', 'debug');
+            $this->core->utils->debug('System', 'AgentBee already running, exit!', 'debug');
             return;
         }
 
@@ -164,14 +163,14 @@ class go extends Factory
             }
         );
 
-        $boot_time = $this->utils->OSMgr->getBootInfo();
+        $boot_time = $this->core->utils->OSMgr->getBootInfo();
 
-        $this->utils->cleanPids(fgets($flock_fp) === $boot_time);
+        $this->core->utils->cleanPids(fgets($flock_fp) === $boot_time);
 
-        $occupied_pids = $this->core->OSMgr->findPidsByPortState($this->utils->config->agent_config['agent_server']['port'], 'LISTEN');
+        $occupied_pids = $this->core->OSMgr->findPidsByPortState($this->core->utils->config->agent_config['agent_server']['port'], 'LISTEN');
 
         if ([] !== $occupied_pids) {
-            $this->utils->debug('System', 'AgentBee failed to start. Port ' . $this->utils->config->agent_config['agent_server']['port'] . ' is occupied.', 'trace');
+            $this->core->utils->debug('System', 'AgentBee failed to start. Port ' . $this->core->utils->config->agent_config['agent_server']['port'] . ' is occupied.', 'trace');
             return;
         }
 
@@ -179,17 +178,17 @@ class go extends Factory
         ftruncate($flock_fp, 0);
         fwrite($flock_fp, $boot_time);
 
-        $memory_limit = $this->utils->config->agent_config['memory_limit'] ?? '4G';
+        $memory_limit = $this->core->utils->config->agent_config['memory_limit'] ?? '4G';
 
         ini_set('memory_limit', $memory_limit);
 
-        $this->utils->debug('System', 'Set memory limit to ' . $memory_limit, 'trace');
-        $this->utils->debug('System', 'Ready to start ' . AGENT_NAME . ' v' . AGENT_VERSION, 'trace');
+        $this->core->utils->debug('System', 'Set memory limit to ' . $memory_limit, 'trace');
+        $this->core->utils->debug('System', 'Ready to start ' . AGENT_NAME . ' v' . AGENT_VERSION, 'trace');
 
         $this->init();
 
         $this->runWorker(
-            $this->utils->getMainIDX(),
+            $this->core->utils->getMainIDX(),
             WORKER_MAIN,
             WORKER_MAIN,
             [$this, 'stdoutHandler']
@@ -198,18 +197,18 @@ class go extends Factory
         $this->memory       = memory::new();
         $this->session_list = array_column($this->memory->listSessions(0)['sessions'], 'session_id');
 
-        $agent_toolsets = $this->utils->fetchToolset('modules/agent_toolsets');
+        $agent_toolsets = $this->core->utils->fetchToolset('modules/agent_toolsets');
         $this->core->addSkills($agent_toolsets);
-        $custom_skills = $this->utils->fetchToolset('skills');
+        $custom_skills = $this->core->utils->fetchToolset('skills');
         $this->core->addSkills($custom_skills);
 
         try {
-            $server_host = 'tcp://' . $this->utils->config->agent_config['agent_server']['host'] . ':' . $this->utils->config->agent_config['agent_server']['port'];
-            $this->utils->debug('Local-IP', implode(', ', $this->core->OSMgr->getIPv4()), 'trace');
-            $this->utils->debug('System', 'Ready to start server on ' . $server_host, 'trace');
+            $server_host = 'tcp://' . $this->core->utils->config->agent_config['agent_server']['host'] . ':' . $this->core->utils->config->agent_config['agent_server']['port'];
+            $this->core->utils->debug('Local-IP', implode(', ', $this->core->OSMgr->getIPv4()), 'trace');
+            $this->core->utils->debug('System', 'Ready to start server on ' . $server_host, 'trace');
             $this->core->socketMgr
                 ->setUserFuncInterval(10)
-                ->setAliveTimeout($this->utils->config->agent_config['agent_server']['ping_interval'])
+                ->setAliveTimeout($this->core->utils->config->agent_config['agent_server']['ping_interval'])
                 ->setEventListener('onUserFunc', [$this, 'scheduler'])
                 ->setEventListener('onHandshake', [$this, 'onHandshake'])
                 ->setEventListener('onMessage', [$this, 'onMessage'])
@@ -217,7 +216,7 @@ class go extends Factory
                 ->setEventListener('onClose', [$this, 'onClose'])
                 ->listenTo($server_host, true);
         } catch (\Throwable $throwable) {
-            $this->utils->debug('System', 'Failed to start server: ' . $throwable->getMessage(), 'trace');
+            $this->core->utils->debug('System', 'Failed to start server: ' . $throwable->getMessage(), 'trace');
         }
     }
 
@@ -232,7 +231,7 @@ class go extends Factory
      */
     public function getSystemPrompt(string $session_id): string
     {
-        $prompt   = $this->utils->getMainPrompt();
+        $prompt   = $this->core->utils->getMainPrompt();
         $memories = $this->memory->read('system', 0, 0, 0);
 
         if ([] !== $memories['data']) {
@@ -261,7 +260,7 @@ class go extends Factory
         }
 
         $prompt .= "\n\n" . '---' . "\n\n";
-        $prompt .= $this->utils->getNowTimePrompt();
+        $prompt .= $this->core->utils->getNowTimePrompt();
 
         unset($session_id, $memories);
         return $prompt;
@@ -313,10 +312,10 @@ class go extends Factory
         // Process buffer frames
         foreach ($message_lines as $message) {
             $payload     = $message['payload'];
-            $worker_info = $this->utils->getChildWorker($payload['sender'], $payload['workerName']);
+            $worker_info = $this->core->utils->getChildWorker($payload['sender'], $payload['workerName']);
 
             if ([] === $worker_info) {
-                $this->utils->debug($payload['sender'], $payload['workerName'] . ' already closed.', 'trace');
+                $this->core->utils->debug($payload['sender'], $payload['workerName'] . ' already closed.', 'trace');
                 continue;
             }
 
@@ -332,8 +331,8 @@ class go extends Factory
 
                 // Suspend only if there are new messages in other sessions
                 if (0 < count($session_queue)) {
-                    $this->utils->debug('System', '#' . $payload['sessionId'] . ' suspending.', 'trace');
-                    $this->utils->setPipeStatus(utils::STATUS_IDLE, $payload['sessionId']);
+                    $this->core->utils->debug('System', '#' . $payload['sessionId'] . ' suspending.', 'trace');
+                    $this->core->utils->setPipeStatus(utils::STATUS_IDLE, $payload['sessionId']);
                     $this->session_calls[$payload['sessionId']] = 0;
                     \Fiber::suspend();
                 }
@@ -362,22 +361,22 @@ class go extends Factory
             if (
                 isset($this->last_response[$session['session_id']])
                 && 0 < $this->last_response[$session['session_id']]
-                && ($this->last_response[$session['session_id']] + $this->utils->config->agent_config['reset_interval']) < $now_time
+                && ($this->last_response[$session['session_id']] + $this->core->utils->config->agent_config['reset_interval']) < $now_time
             ) {
                 $this->core->context->removeHistory($session['session_id'], WORKER_MAIN);
                 unset($this->last_response[$session['session_id']]);
             }
 
             // Reset status to IDLE when now time is newer than wait until time with message pending status
-            if (!$this->utils->isPipeIdle($session['session_id']) && $this->utils->wait_until[$session['session_id']] < $now_time) {
-                $this->utils->setPipeStatus(utils::STATUS_IDLE, $session['session_id'], true);
+            if (!$this->core->utils->isPipeIdle($session['session_id']) && $this->core->utils->wait_until[$session['session_id']] < $now_time) {
+                $this->core->utils->setPipeStatus(utils::STATUS_IDLE, $session['session_id'], true);
                 $this->core->context->messagePending($session['session_id'], true);
             }
 
             // Remove session from list when active duration is too long
             if (
                 isset($session_active[$session['session_id']])
-                && ($session_active[$session['session_id']] + $this->utils->config->agent_config['reset_interval']) < $now_time
+                && ($session_active[$session['session_id']] + $this->core->utils->config->agent_config['reset_interval']) < $now_time
             ) {
                 $this->core->context->removeSessionList($session['session_id']);
             }
@@ -399,17 +398,17 @@ class go extends Factory
 
             // Resending context
             if ($pending_message) {
-                $this->utils->debug('System', 'Resending context to #' . $session['session_id'], 'trace');
+                $this->core->utils->debug('System', 'Resending context to #' . $session['session_id'], 'trace');
             }
 
             // Sending new messages
             if (0 < $new_messages) {
-                $this->utils->debug('System', 'Sending ' . $new_messages . ' new message(s) to #' . $session['session_id'], 'trace');
+                $this->core->utils->debug('System', 'Sending ' . $new_messages . ' new message(s) to #' . $session['session_id'], 'trace');
             }
 
             // Run scheduled tasks
             if ([] !== $task_list) {
-                $this->utils->debug('Scheduler', 'Dispatching ' . count($task_list) . ' task(s) to #' . $session['session_id'], 'trace');
+                $this->core->utils->debug('Scheduler', 'Dispatching ' . count($task_list) . ' task(s) to #' . $session['session_id'], 'trace');
 
                 $task_content = '[定时任务]' . "\n"
                     . '会话ID：`' . $session['session_id'] . '`' . "\n\n"
@@ -420,7 +419,7 @@ class go extends Factory
                 $this->core->context->addUserMessage($session['session_id'], WORKER_MAIN, [['type' => 'text', 'content' => $task_content]]);
             }
 
-            if (!$this->utils->isPipeIdle()) {
+            if (!$this->core->utils->isPipeIdle()) {
                 $this->core->context->messagePending($session['session_id'], true);
                 continue;
             }
@@ -430,10 +429,10 @@ class go extends Factory
                 WORKER_MAIN,
                 WORKER_MAIN,
                 $session['session_id'],
-                $this->utils->getMainIDX(),
+                $this->core->utils->getMainIDX(),
                 $this->getSystemPrompt($session['session_id']),
                 'talk',
-                $this->utils->getMarker(
+                $this->core->utils->getMarker(
                     WORKER_MAIN,
                     WORKER_MAIN,
                     'Assistant',
@@ -459,15 +458,15 @@ class go extends Factory
     public function onHandshake(string $socket_id, string $ws_protocol): bool
     {
         if (
-            isset($this->utils->config->agent_config['agent_server']['ws_token'])
-            && !in_array($this->utils->config->agent_config['agent_server']['ws_token'], ['', $ws_protocol], true)
+            isset($this->core->utils->config->agent_config['agent_server']['ws_token'])
+            && !in_array($this->core->utils->config->agent_config['agent_server']['ws_token'], ['', $ws_protocol], true)
         ) {
-            $this->utils->debug('Socket', 'Client reject, protocol error: ' . ('' !== $ws_protocol ? $ws_protocol : 'None'), 'trace');
+            $this->core->utils->debug('Socket', 'Client reject, protocol error: ' . ('' !== $ws_protocol ? $ws_protocol : 'None'), 'trace');
             return false;
         }
 
-        $this->utils->debug('Socket', 'New client: ' . $socket_id, 'trace');
-        $this->utils->socket_session[$socket_id] = 'ready';
+        $this->core->utils->debug('Socket', 'New client: ' . $socket_id, 'trace');
+        $this->core->utils->socket_session[$socket_id] = 'ready';
 
         unset($socket_id, $ws_protocol);
         return true;
@@ -490,10 +489,10 @@ class go extends Factory
             return;
         }
 
-        $this->utils->debug('User-Act', 'Received [' . (!$is_binary ? 'TEXT' : 'BINARY') . '] message', 'debug');
+        $this->core->utils->debug('User-Act', 'Received [' . (!$is_binary ? 'TEXT' : 'BINARY') . '] message', 'debug');
 
         if ($is_binary) {
-            $this->utils->debug('System', 'Binary message is NOT supported yet', 'trace');
+            $this->core->utils->debug('System', 'Binary message is NOT supported yet', 'trace');
             return;
         }
 
@@ -501,35 +500,35 @@ class go extends Factory
         $user_msg = str_contains($message, "\n") ? explode("\n", $message) : [$message];
         $user_msg = array_filter($user_msg, 'strlen');
         $last_key = array_key_last($user_msg);
-        $main_pid = $this->utils->getMainIDX();
+        $main_pid = $this->core->utils->getMainIDX();
 
-        $other_clients = array_diff_key($this->utils->socket_session, [$socket_id => 'ready']);
+        $other_clients = array_diff_key($this->core->utils->socket_session, [$socket_id => 'ready']);
 
         foreach ($user_msg as $line) {
             $data = json_decode($line, true);
 
             if (!is_array($data) || !isset($data['type'])) {
-                $this->utils->debug('System', 'Message data ERROR: ' . $line . '.', 'debug');
+                $this->core->utils->debug('System', 'Message data ERROR: ' . $line . '.', 'debug');
                 continue;
             }
 
             if ('/abort' === $data['type']) {
                 $this->openai->abort();
-                $this->utils->debug('User-Act', 'Abort signal sent. Cancelling task.', 'trace');
-                $this->utils->setPipeStatus(utils::STATUS_IDLE, $data['sessionId'] ?? 'Unknown-Session-ID');
+                $this->core->utils->debug('User-Act', 'Abort signal sent. Cancelling task.', 'trace');
+                $this->core->utils->setPipeStatus(utils::STATUS_IDLE, $data['sessionId'] ?? 'Unknown-Session-ID');
                 continue;
             }
 
             $type_method = 'process_' . $data['type'];
 
             if (!method_exists($this->message, $type_method)) {
-                $this->utils->debug('User-Act', 'Incorrect message type "' . $data['type'] . '"', 'debug');
+                $this->core->utils->debug('User-Act', 'Incorrect message type "' . $data['type'] . '"', 'debug');
                 continue;
             }
 
             // broadcast input message to all online clients
             if ([] !== $other_clients && '' !== ($data['sessionId'] ?? '')) {
-                $marker = $this->utils->getMarker(
+                $marker = $this->core->utils->getMarker(
                     WORKER_USER,
                     WORKER_MAIN,
                     WORKER_USER,
@@ -555,7 +554,7 @@ class go extends Factory
 
             if (!$result['need_llm']) {
                 // Other actions
-                $this->utils->debug('User-Act', $data['type'] . '->' . ($result['content']['act'] ?? 'Unsupported'), 'debug');
+                $this->core->utils->debug('User-Act', $data['type'] . '->' . ($result['content']['act'] ?? 'Unsupported'), 'debug');
 
                 $response = ['type' => $result['type'] ?? $data['type']] + $result['content'];
                 $this->core->sendMessage($response);
@@ -567,24 +566,24 @@ class go extends Factory
                         $this->openai->getModels(true);
                         $this->core->context->messagePending($data['sessionId'], false);
                         $this->core->context->removeHistory($data['sessionId'], WORKER_MAIN);
-                        $this->utils->setPipeStatus(utils::STATUS_IDLE, $data['sessionId'] ?? 'Unknown-Session-ID');
+                        $this->core->utils->setPipeStatus(utils::STATUS_IDLE, $data['sessionId'] ?? 'Unknown-Session-ID');
                         break;
 
                     // Reload config
                     case 'saveConfig':
                         $this->init(true);
 
-                        $this->utils->setChildWorker(
+                        $this->core->utils->setChildWorker(
                             WORKER_MAIN,
                             WORKER_MAIN,
                             'llm_params',
-                            $this->utils->config->agent_config['agent_llm']['params']
+                            $this->core->utils->config->agent_config['agent_llm']['params']
                         );
 
                         $this->openai->reload();
                         $this->openai->getModels(true);
 
-                        $this->utils->debug('User-Act', $data['type'] . '->reloaded', 'trace');
+                        $this->core->utils->debug('User-Act', $data['type'] . '->reloaded', 'trace');
                         break;
                 }
 
@@ -625,10 +624,10 @@ class go extends Factory
             $curr_msg[$data['sessionId']] ??= [];
             $this->core->context->addSessionList($data['sessionId']);
 
-            if ($this->utils->isPipeIdle()) {
+            if ($this->core->utils->isPipeIdle()) {
                 $curr_msg[$data['sessionId']] = array_merge($curr_msg[$data['sessionId']], $result['content']);
             } else {
-                $this->utils->debug('System', 'LLM is busy, ' . count($result['content']) . ' message(s) queued for #' . $data['sessionId'], 'trace');
+                $this->core->utils->debug('System', 'LLM is busy, ' . count($result['content']) . ' message(s) queued for #' . $data['sessionId'], 'trace');
 
                 foreach ($result['content'] as $msg_line) {
                     $this->core->context->addMessageQueue($data['sessionId'], WORKER_MAIN, $msg_line);
@@ -649,7 +648,7 @@ class go extends Factory
                 continue;
             }
 
-            $this->utils->debug('User-Act', 'Sending ' . (count($message_list)) . ' message(s) to #' . $session_id, 'trace');
+            $this->core->utils->debug('User-Act', 'Sending ' . (count($message_list)) . ' message(s) to #' . $session_id, 'trace');
 
             $this->core->context->refreshHistory($session_id, WORKER_MAIN);
             $this->core->context->addUserMessage($session_id, WORKER_MAIN, $message_list);
@@ -662,7 +661,7 @@ class go extends Factory
                 $main_pid,
                 $this->getSystemPrompt($session_id),
                 'talk',
-                $this->utils->getMarker(
+                $this->core->utils->getMarker(
                     WORKER_MAIN,
                     WORKER_MAIN,
                     'Assistant',
@@ -687,11 +686,11 @@ class go extends Factory
      */
     public function onSendString(string $socket_id): array
     {
-        if ([] === $this->utils->message_buffers) {
+        if ([] === $this->core->utils->message_buffers) {
             return [];
         }
 
-        while (null !== ($buffer = array_shift($this->utils->message_buffers))) {
+        while (null !== ($buffer = array_shift($this->core->utils->message_buffers))) {
             $this->core->sendMessage($buffer);
         }
 
@@ -708,8 +707,8 @@ class go extends Factory
      */
     public function onClose(string $socket_id): void
     {
-        $this->utils->debug('Socket', 'Client closed: ' . $socket_id, 'trace');
-        unset($this->utils->socket_session[$socket_id], $socket_id);
+        $this->core->utils->debug('Socket', 'Client closed: ' . $socket_id, 'trace');
+        unset($this->core->utils->socket_session[$socket_id], $socket_id);
     }
 
     /**
@@ -729,9 +728,9 @@ class go extends Factory
             case 'stream':
                 // think/content/tool_calls/tool_result
                 if (WORKER_MAIN === $payload['sender']) {
-                    $this->utils->setPipeStatus(utils::STATUS_WAIT, $payload['sessionId']);
+                    $this->core->utils->setPipeStatus(utils::STATUS_WAIT, $payload['sessionId']);
                 } else {
-                    $this->utils->setChildWorker(WORKER_CHILD, $payload['workerName'], 'status', 'streaming');
+                    $this->core->utils->setChildWorker(WORKER_CHILD, $payload['workerName'], 'status', 'streaming');
                 }
 
                 $this->core->sendMessage($payload);
@@ -757,9 +756,9 @@ class go extends Factory
             case 'end':
                 // end/tools/length/abort/error
                 if (WORKER_MAIN === $payload['sender']) {
-                    $this->utils->setPipeStatus(utils::STATUS_IDLE, $payload['sessionId']);
+                    $this->core->utils->setPipeStatus(utils::STATUS_IDLE, $payload['sessionId']);
                 } else {
-                    $this->utils->setChildWorker(WORKER_CHILD, $payload['workerName'], 'status', 'ready');
+                    $this->core->utils->setChildWorker(WORKER_CHILD, $payload['workerName'], 'status', 'ready');
                 }
 
                 $this->handleEnd($payload, $llm_params, $worker_info);
@@ -895,11 +894,11 @@ class go extends Factory
 
         foreach ($payload['data'] as $data) {
             if (!isset($data['handler_args']['action'])) {
-                $this->utils->debug('Handler', 'Handle action NOT found!', 'debug');
+                $this->core->utils->debug('Handler', 'Handle action NOT found!', 'debug');
                 continue;
             }
 
-            $this->utils->debug('Handler', 'Calling ' . $data['tool_calls']['name'], 'trace');
+            $this->core->utils->debug('Handler', 'Calling ' . $data['tool_calls']['name'], 'trace');
 
             $tool_calls[$data['tool_calls']['id']]['response'] = [
                 'content' => $data['tool_calls']['content']
@@ -941,7 +940,7 @@ class go extends Factory
                     'content' => $throwable->getMessage()
                 ];
 
-                $this->utils->debug('Handler', $data['tool_calls']['name'] . ' => ' . $throwable->getMessage(), 'trace');
+                $this->core->utils->debug('Handler', $data['tool_calls']['name'] . ' => ' . $throwable->getMessage(), 'trace');
                 $this->core->error->exceptionHandler($throwable, false, false);
                 unset($throwable);
             }
@@ -951,7 +950,7 @@ class go extends Factory
         }
 
         if ([] !== $tool_calls) {
-            $metadata = $this->utils->getMarker(
+            $metadata = $this->core->utils->getMarker(
                 $payload['sender'],
                 $payload['workerName'],
                 $payload['workerRole'],
@@ -1056,10 +1055,10 @@ class go extends Factory
                 $this->last_response[$payload['sessionId']] = time();
 
                 if ('tools' === $payload['type']) {
-                    $this->utils->debug($payload['sender'], '#' . $payload['sessionId'] . ' ' . $payload['workerName'] . ' is calling tools.', 'trace');
+                    $this->core->utils->debug($payload['sender'], '#' . $payload['sessionId'] . ' ' . $payload['workerName'] . ' is calling tools.', 'trace');
                     $new_messages = 1;
                 } else {
-                    $this->utils->debug($payload['sender'], '#' . $payload['sessionId'] . ' ' . $payload['workerName'] . ' reply ended.', 'trace');
+                    $this->core->utils->debug($payload['sender'], '#' . $payload['sessionId'] . ' ' . $payload['workerName'] . ' reply ended.', 'trace');
                     $end_message  = $payload;
                     $new_messages = $this->core->context->refreshHistory($payload['sessionId'], $payload['workerName']);
 
@@ -1078,19 +1077,19 @@ class go extends Factory
                         break;
                     }
 
-                    if (!$this->utils->isPipeIdle()) {
+                    if (!$this->core->utils->isPipeIdle()) {
                         $this->core->context->messagePending($payload['sessionId'], true);
                         break;
                     }
                 } else {
-                    $this->utils->setChildWorker(
+                    $this->core->utils->setChildWorker(
                         WORKER_CHILD,
                         $payload['workerName'],
                         'last_talk',
                         time()
                     );
 
-                    $this->utils->setChildWorker(
+                    $this->core->utils->setChildWorker(
                         WORKER_CHILD,
                         $payload['workerName'],
                         'status',
@@ -1117,8 +1116,8 @@ class go extends Factory
                         break;
                     }
 
-                    $this->utils->debug($payload['sender'], $payload['workerName'] . ' receiving ' . $new_messages . ' message(s).', 'trace');
-                    $this->utils->setChildWorker(WORKER_CHILD, $payload['workerName'], 'status', 'busy');
+                    $this->core->utils->debug($payload['sender'], $payload['workerName'] . ' receiving ' . $new_messages . ' message(s).', 'trace');
+                    $this->core->utils->setChildWorker(WORKER_CHILD, $payload['workerName'], 'status', 'busy');
                 }
 
                 $this->openai->talkTo(
@@ -1128,7 +1127,7 @@ class go extends Factory
                     $worker_info['proc_idx'],
                     $this->getSystemPrompt($payload['sessionId']),
                     'talk',
-                    $this->utils->getMarker(
+                    $this->core->utils->getMarker(
                         $payload['sender'],
                         $payload['workerName'],
                         $payload['workerRole'],
@@ -1146,20 +1145,20 @@ class go extends Factory
                 $tool_count    = $this->core->context->countHistory($payload['sessionId'], $payload['workerName'], 'tool');
                 $history_count = $this->core->context->countHistory($payload['sessionId'], $payload['workerName']);
 
-                $this->utils->debug('System', 'Context auto-truncated to resume (length limit reached).', 'trace');
+                $this->core->utils->debug('System', 'Context auto-truncated to resume (length limit reached).', 'trace');
                 $this->core->context->cleanHistory($payload['sessionId'], $payload['workerName'], ceil($history_count * 0.6), ceil($tool_count * 0.4));
 
                 $llm_params['max_tokens'] = 12288;
 
-                $this->utils->setChildWorker($payload['sender'], $payload['workerName'], 'llm_params', $llm_params);
+                $this->core->utils->setChildWorker($payload['sender'], $payload['workerName'], 'llm_params', $llm_params);
 
                 if (WORKER_MAIN === $payload['sender']) {
-                    if (!$this->utils->isPipeIdle()) {
+                    if (!$this->core->utils->isPipeIdle()) {
                         $this->core->context->messagePending($payload['sessionId'], true);
                         break;
                     }
                 } else {
-                    $this->utils->setChildWorker(WORKER_CHILD, $payload['workerName'], 'status', 'busy');
+                    $this->core->utils->setChildWorker(WORKER_CHILD, $payload['workerName'], 'status', 'busy');
                 }
 
                 $this->openai->talkTo(
@@ -1169,7 +1168,7 @@ class go extends Factory
                     $worker_info['proc_idx'],
                     $this->getSystemPrompt($payload['sessionId']),
                     'talk',
-                    $this->utils->getMarker(
+                    $this->core->utils->getMarker(
                         $payload['sender'],
                         $payload['workerName'],
                         $payload['workerRole'],
@@ -1184,8 +1183,8 @@ class go extends Factory
                 break;
 
             case 'abort':
-                $this->utils->debug($payload['sender'], $payload['workerName'] . ' end->abort (user aborted)', 'trace');
-                $this->utils->setPipeStatus(utils::STATUS_IDLE, $payload['sessionId']);
+                $this->core->utils->debug($payload['sender'], $payload['workerName'] . ' end->abort (user aborted)', 'trace');
+                $this->core->utils->setPipeStatus(utils::STATUS_IDLE, $payload['sessionId']);
                 $this->core->sendMessage($payload);
                 break;
 
@@ -1196,12 +1195,12 @@ class go extends Factory
                     $error .= ' (' . $payload['data'] . ')';
                 }
 
-                $this->utils->debug($payload['sender'], $error, 'trace');
+                $this->core->utils->debug($payload['sender'], $error, 'trace');
 
                 if (WORKER_MAIN === $payload['sender']) {
-                    $this->utils->setPipeStatus(utils::STATUS_IDLE, $payload['sessionId']);
+                    $this->core->utils->setPipeStatus(utils::STATUS_IDLE, $payload['sessionId']);
                 } else {
-                    $this->utils->setChildWorker(WORKER_CHILD, $payload['workerName'], 'status', 'ready');
+                    $this->core->utils->setChildWorker(WORKER_CHILD, $payload['workerName'], 'status', 'ready');
                 }
 
                 if (is_array($payload['data']) && isset($payload['data']['message'])) {
@@ -1231,7 +1230,7 @@ class go extends Factory
     {
         for ($i = 0; $i < 3; ++$i) {
             $remain_tokens = $this->core->getMaxTokens($payload['sender'], $payload['sessionId'], $payload['workerName'], $llm_params);
-            $this->utils->debug($payload['sender'], '#' . $payload['sessionId'] . ' has ' . $remain_tokens . ' tokens left.', 'trace');
+            $this->core->utils->debug($payload['sender'], '#' . $payload['sessionId'] . ' has ' . $remain_tokens . ' tokens left.', 'trace');
 
             // Skip when token > 8192
             if (8192 < $remain_tokens) {
@@ -1245,7 +1244,7 @@ class go extends Factory
 
             // Send notice when token > 2048
             if (2048 < $remain_tokens) {
-                $this->utils->debug($payload['sender'], 'Remain tokens too low (' . $remain_tokens . '/' . $this->utils->config->agent_config['agent_llm']['model_ctx'] . ')', 'trace');
+                $this->core->utils->debug($payload['sender'], 'Remain tokens too low (' . $remain_tokens . '/' . $this->core->utils->config->agent_config['agent_llm']['model_ctx'] . ')', 'trace');
 
                 $content = WORKER_MAIN === $payload['sender']
                     ? '[系统提醒] 上下文已达上限。请：①调用记忆工具保存当前任务进度与关键状态 → ②调用清理工具清理上下文 → ③继续执行原有任务，清理过程不汇报。'
@@ -1278,13 +1277,13 @@ class go extends Factory
             $this->core->context->cleanHistory($payload['sessionId'], $payload['workerName'], $keep_count, $this->keep_pairs);
             $now_count = $this->core->context->countHistory($payload['sessionId'], $payload['workerName']);
 
-            $this->utils->debug($payload['sender'], 'Context truncated from ' . $history_count . ' to ' . $now_count . ' due to token overflow.', 'trace');
+            $this->core->utils->debug($payload['sender'], 'Context truncated from ' . $history_count . ' to ' . $now_count . ' due to token overflow.', 'trace');
 
             if (2 === $this->keep_pairs) {
                 $this->core->sendMessage(
                     [
                         'type'    => 'error',
-                        'message' => '抱歉，因上下文内容过长（当前模型设置: ' . ($this->utils->config->agent_config['agent_llm']['model_ctx'] ?? 131072) . '），系统已自动截断。咱两继续，别担心，我会跟上的。'
+                        'message' => '抱歉，因上下文内容过长（当前模型设置: ' . ($this->core->utils->config->agent_config['agent_llm']['model_ctx'] ?? 131072) . '），系统已自动截断。咱两继续，别担心，我会跟上的。'
                     ]
                 );
 
@@ -1302,7 +1301,7 @@ class go extends Factory
         }
 
         $llm_params['max_tokens'] = max(2048, $remain_tokens);
-        $this->utils->setChildWorker($payload['sender'], $payload['workerName'], 'llm_params', $llm_params);
+        $this->core->utils->setChildWorker($payload['sender'], $payload['workerName'], 'llm_params', $llm_params);
 
         unset($payload, $llm_params, $i, $remain_tokens, $content, $main_notice, $child_notice, $history_count, $keep_count, $now_count);
     }

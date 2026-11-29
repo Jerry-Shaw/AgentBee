@@ -206,7 +206,7 @@ class config extends Factory
                     'min_p'                => 0.05,
                     'top_p'                => 0.95,
                     'top_k'                => 20,
-                    'store'                => true,
+                    'store'                => false,
                     'frequency_penalty'    => 0,
                     'presence_penalty'     => 0,
                     'repetition_penalty'   => 1,

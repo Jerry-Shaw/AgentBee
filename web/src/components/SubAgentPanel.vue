@@ -369,6 +369,6 @@ function getAgentStatusLabel(status: string) {
 .subagent-messages :deep(.message.user) { align-self: flex-end; }
 .subagent-messages :deep(.message.assistant) { align-self: flex-start; }
 .subagent-messages :deep(.message.user .bubble) {
-  background: #3e2088;
+  background: #432540;
 }
 </style>

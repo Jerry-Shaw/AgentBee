@@ -150,6 +150,38 @@ function roundName(round: ToolRound) {
 </template>
 
 <style scoped>
+/* Prevent Safari text inflation and intrinsic grid overflow in tool rows. */
+.tool-stack {
+  min-width: 0;
+  max-width: 100%;
+  grid-template-columns: minmax(0, 1fr);
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+.tool-stack > .codex-fold-head {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+.tool-stack .codex-fold-title {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.tool-stack-body,
+.tool-round-body,
+.tool-round-content {
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  max-width: 100%;
+}
+.tool-event-name {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.tool-round-content .tool-event-data {
+  min-width: 0;
+  word-break: break-word;
+}
 .tool-round-header { display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; }
 .tool-round-header .tool-event-head { flex: 1 1 0; width: auto; min-width: 0; }
 .tool-round-delete { flex: 0 0 auto; margin-left: auto; }

@@ -224,7 +224,7 @@ class config extends Factory
                 ],
             ],
             'misc_keep_days' => 365,
-            'sandbox_mode'   => false,
+            'sandbox_mode'   => true,
             'workspace_url'  => '',
             'workspace_path' => '',
             'reset_interval' => 21600,

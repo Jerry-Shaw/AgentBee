@@ -3529,7 +3529,6 @@ opacity: 0;
 }
 
 .message.assistant .message-image {
-    width: 480px;
     max-width: 100%;
 }
 

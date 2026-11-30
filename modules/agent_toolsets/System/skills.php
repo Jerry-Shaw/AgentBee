@@ -109,20 +109,20 @@ class skills
             'type'     => 'function',
             'function' => [
                 'name'        => 'editFile',
-                'description' => '顺序编辑单个UTF-8文本文件，后项基于前项结果；整批成功才提交，失败不改目标文件。原文及输入禁NUL，LF/CRLF统一为LF，单行≤16MiB。返回bytes_written（最终字节数）、edits（逐项结果）、replacements（仅replace计数之和）。',
+                'description' => '创建、编辑或覆写文件。整文件写入：UTF-8文本用write（new为空串即清空）；二进制、非UTF-8文件或需保留原始字节时用write_base64（new传标准Base64，解码后原样写入）。局部编辑仅限UTF-8文本：replace按原文替换，insert_lines按行插入或末尾追加，replace_lines替换指定行段；两种替换均可用空串删除匹配内容。新建文件须以write或write_base64开始，自动创建缺失的父目录。每次编辑一个文件，各项按顺序作用于上一步结果；全部成功才提交。文本模式禁NUL，换行统一为LF，单行≤16MB。返回bytes_written（最终字节数）、edits（逐项结果）、replacements（仅统计 replace）。',
                 'parameters'  => [
                     'type'       => 'object',
                     'properties' => [
-                        'file_path' => ['type' => 'string', 'description' => '目标文件路径；不存在时首项须为write，自动创建缺失目录。'],
+                        'file_path' => ['type' => 'string', 'description' => '目标文件路径；不存在时首项须为write或write_base64，自动创建缺失目录。'],
                         'edits'     => [
                             'type'        => 'array', 'minItems' => 1,
                             'description' => '非空列表，每项必填op/new；由op决定生效字段，多余字段忽略，不参与校验或执行。行号从1起，按前项结果计算；空文件0行，末尾换行不另计一行。按行编辑前先读取核对。',
                             'items'       => [
                                 'type'       => 'object', 'additionalProperties' => true,
                                 'properties' => [
-                                    'op'    => ['type' => 'string', 'enum' => ['write', 'replace', 'insert_lines', 'replace_lines'], 'description' => 'write全文写入；replace字面替换，另需old、可选limit；insert_lines行前插入，另需line；replace_lines替换闭区间行，另需start/end。'],
+                                    'op'    => ['type' => 'string', 'enum' => ['write', 'write_base64', 'replace', 'insert_lines', 'replace_lines'], 'description' => 'write全文写入UTF-8文本；write_base64解码后整文件写入原始字节；replace字面替换，另需old、可选limit；insert_lines行前插入，另需line；replace_lines替换闭区间行，另需start/end。'],
                                     'old'   => ['type' => 'string', 'description' => '仅replace必填：非空原文，区分大小写的跨行字面匹配，换行归一为LF；无匹配则整批失败。'],
-                                    'new'   => ['type' => 'string', 'description' => '写入文本，字面转义不解码；按行编辑必要时补换行。空串：write清空，replace/replace_lines删除，insert_lines不插入。'],
+                                    'new'   => ['type' => 'string', 'description' => 'write_base64：传标准Base64字符串，含必要的=填充，无空白、无需data URI前缀（不得包含该前缀）；空串写入零字节文件。其他操作：写入文本，字面转义不解码；按行编辑必要时补换行。空串：write清空，replace/replace_lines删除，insert_lines不插入。'],
                                     'limit' => ['type' => 'integer', 'minimum' => 0, 'default' => 0, 'description' => '仅replace生效：从头非重叠替换上限，0=全部。'],
                                     'line'  => ['type' => 'integer', 'minimum' => 1, 'description' => '仅insert_lines必填：1≤line≤当前总行数+1，末行+1为追加。'],
                                     'start' => ['type' => 'integer', 'minimum' => 1, 'description' => '仅replace_lines必填：起始行，含本行。'],

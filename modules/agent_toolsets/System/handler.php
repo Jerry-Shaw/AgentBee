@@ -182,7 +182,7 @@ class handler extends Factory
                 return ['status' => 'error', 'error' => '目标不是文件'];
             }
 
-            if (!$exists && 'write' !== $edits[0]['op']) {
+            if (!$exists && !in_array($edits[0]['op'], ['write', 'write_base64'], true)) {
                 return ['status' => 'error', 'error' => '文件不存在，首项须为全文写入'];
             }
 
@@ -612,6 +612,10 @@ class handler extends Factory
             return 'op须为字符串';
         }
 
+        if ('write_base64' === $op) {
+            return is_string($edit['new'] ?? null) ? '' : 'new须为Base64字符串';
+        }
+
         $allowed = match ($op) {
             'write' => ['op', 'new'],
             'replace' => ['op', 'old', 'new', 'limit'],
@@ -765,7 +769,22 @@ class handler extends Factory
     private function applyEdit($source_handle, $temp_handle, array $edit): array
     {
         $edit_type = $edit['op'];
-        $content   = $this->normalizeLineEndings($edit['new']);
+
+        if ('write_base64' === $edit_type) {
+            $bytes = base64_decode($edit['new'], true);
+
+            if (false === $bytes || base64_encode($bytes) !== $edit['new']) {
+                return ['status' => 'error', 'error' => 'new须为标准Base64（含必要填充，无空白或data URI前缀）'];
+            }
+
+            if (!$this->writeAll($temp_handle, $bytes) || !fflush($temp_handle) || !rewind($temp_handle)) {
+                return ['status' => 'error', 'error' => '二进制写入失败'];
+            }
+
+            return ['status' => 'success', 'edit_type' => $edit_type, 'replacements' => 0];
+        }
+
+        $content = $this->normalizeLineEndings($edit['new']);
 
         $replacements = 0;
 

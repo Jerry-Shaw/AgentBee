@@ -1743,6 +1743,9 @@ body:has(.login-window-backdrop) {
     display: flex;
     gap: 4px;
     justify-content: flex-end;
+}
+
+.user-message-actions > .message-action-button {
     opacity: 0;
     transition: opacity 0.16s ease;
 }
@@ -1767,8 +1770,8 @@ body:has(.login-window-backdrop) {
     animation: spin 1s linear infinite;
 }
 
-.message.user:hover .user-message-actions,
-.message.user:focus-within .user-message-actions {
+.message.user:hover .user-message-actions > .message-action-button,
+.message.user:focus-within .user-message-actions > .message-action-button {
     opacity: 1;
 }
 
@@ -3521,7 +3524,7 @@ opacity: 0;
         max-width: 100%;
     }
 
-    .user-message-actions,
+    .user-message-actions > .message-action-button,
     .history-message-actions {
         opacity: 1;
     }

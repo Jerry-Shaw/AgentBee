@@ -124,6 +124,7 @@ function roundName(round: ToolRound) {
           </button>
         </div>
         <div v-if="openEvents.has(round.key)" class="tool-round-body">
+          <span v-if="round.call?.time || round.result?.time" class="tool-event-time tool-detail-time">{{ round.call?.time || round.result?.time }}</span>
           <section v-if="round.call" class="tool-round-content tool-round-call">
             <div class="tool-round-label">{{ labels.toolCalls }}</div>
             <pre class="tool-event-data">{{ callText(round) }}</pre>
@@ -206,4 +207,9 @@ function roundName(round: ToolRound) {
 .tool-round-pending { font-size: 0.8rem; color: var(--muted); padding: 0; }
 .tool-round.failed .tool-status-label { color: #d16a6a; }
 .tool-result-more { justify-self: start; margin: 0; color: var(--muted); background: transparent; border: 1px solid currentColor; border-radius: 5px; padding: 4px 9px; cursor: pointer; }
+.tool-detail-time { display: none; }
+@media (max-width: 820px) {
+  .tool-round-header .tool-event-time { display: none; }
+  .tool-detail-time { display: block; }
+}
 </style>

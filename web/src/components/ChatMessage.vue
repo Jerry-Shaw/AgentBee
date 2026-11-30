@@ -2,10 +2,12 @@
 import {computed, nextTick, onBeforeUpdate, onUpdated, ref} from 'vue';
 import {
   Check,
+  CircleAlert,
   Copy,
   Eye,
   FileText,
   LoaderCircle,
+  Send,
   Paperclip,
   Pencil,
   RotateCcw,
@@ -619,6 +621,17 @@ function splitStreamingMarkdown(markdown: string): { stable: string; tail: strin
       </div>
 
       <div v-if="message.role === 'user'" class="user-message-actions">
+        <span
+          v-if="message.sendStatus"
+          class="user-send-status"
+          :class="`is-${message.sendStatus}`"
+          :title="message.sendStatus === 'sending' ? 'Sending' : message.sendStatus === 'sent' ? 'Sent' : 'Failed to send'"
+        >
+          <LoaderCircle v-if="message.sendStatus === 'sending'" class="spin" :size="14" aria-hidden="true" />
+          <Send v-else-if="message.sendStatus === 'sent'" :size="14" aria-hidden="true" />
+          <CircleAlert v-else :size="14" aria-hidden="true" />
+          <span>{{ message.sendStatus === 'sending' ? 'Sending' : message.sendStatus === 'sent' ? 'Sent' : 'Failed' }}</span>
+        </span>
         <button
             v-if="!copyOnly && !isEditing"
             type="button"

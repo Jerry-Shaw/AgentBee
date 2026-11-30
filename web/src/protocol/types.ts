@@ -41,6 +41,8 @@ export interface ChatMessage {
   files?: ChatFile[];
   toolEvents?: ToolEvent[];
   status?: AssistantStatus;
+  /** Browser-side dispatch state for user messages; it only confirms WebSocket.send() was called. */
+  sendStatus?: 'sending' | 'sent' | 'failed';
   /** 服务端 abort 回执里的说明（如「已停止生成」），优先于本地 i18n 文案。 */
   statusMessage?: string;
   isSubTalk?: number;

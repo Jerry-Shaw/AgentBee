@@ -1747,6 +1747,26 @@ body:has(.login-window-backdrop) {
     transition: opacity 0.16s ease;
 }
 
+.user-send-status {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    min-height: 26px;
+    padding: 0 4px;
+    color: color-mix(in srgb, currentColor 78%, transparent);
+    font-size: 12px;
+    line-height: 1;
+    white-space: nowrap;
+}
+
+.user-send-status.is-failed {
+    color: #fecaca;
+}
+
+.user-send-status .spin {
+    animation: spin 1s linear infinite;
+}
+
 .message.user:hover .user-message-actions,
 .message.user:focus-within .user-message-actions {
     opacity: 1;

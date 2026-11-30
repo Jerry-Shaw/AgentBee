@@ -390,12 +390,13 @@ export function useWebSocketAgent(options: UseWebSocketAgentOptions) {
     const messageId = makeId();
     // `/reset` 是指令不是聊天内容：照常发出去、照常等后端那句确认，
     // 但不给它在聊天区留一条「/reset」的用户气泡（顺带也不会拿它给会话起标题）。
-    if (text !== RESET_COMMAND) {
-      options.addMessage('user', text, {
+    const userMessage = text !== RESET_COMMAND
+      ? options.addMessage('user', text, {
         attachments: toChatAttachments(attachments),
         messageId,
-      });
-    }
+        sendStatus: 'sending',
+      })
+      : null;
     pendingTurns.value.set(messageId, { assistantId: null, sessionId: session.id });
     ensureAssistantMessage(messageId);
     startNoResponseTimer(messageId);
@@ -403,13 +404,21 @@ export function useWebSocketAgent(options: UseWebSocketAgentOptions) {
     const transport = socket.value;
     const createdAt = new Date().toISOString();
     const transmit = () => {
-      if (transport?.readyState !== WebSocket.OPEN) return;
-      transport.send(`${JSON.stringify({
-        sessionId: session.id,
-        messageId,
-        createdAt,
-        ...createClientContentPayload(text, attachments),
-      })}\n`);
+      if (transport?.readyState !== WebSocket.OPEN) {
+        if (userMessage) userMessage.sendStatus = 'failed';
+        return;
+      }
+      try {
+        transport.send(`${JSON.stringify({
+          sessionId: session.id,
+          messageId,
+          createdAt,
+          ...createClientContentPayload(text, attachments),
+        })}\n`);
+        if (userMessage) userMessage.sendStatus = 'sent';
+      } catch {
+        if (userMessage) userMessage.sendStatus = 'failed';
+      }
     };
     // Local bubbles must paint before large attachment payloads are serialized.
     // Hidden pages have no animation frames, so they use the immediate path.

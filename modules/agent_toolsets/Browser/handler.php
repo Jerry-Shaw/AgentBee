@@ -57,6 +57,7 @@ class handler extends Factory
         '--disable-sync',
         '--no-first-run',
         '--no-default-browser-check',
+        '--remote-allow-origins=*',
         '--remote-debugging-port=0',
     ];
 

@@ -587,15 +587,22 @@ function preserveHistoryScrollAfterUpdate() {
       }
       historyRestoreHeight = null;
       restoringHistoryScroll = false;
-      if (
-        current &&
-        current.scrollHeight <= current.clientHeight + 1 &&
-        !hasOlderMessages.value
-      ) {
-        requestMemoryHistory();
-      }
+      fillShortHistoryViewport();
     });
   });
+}
+
+function fillShortHistoryViewport() {
+  const el = chatContainer.value;
+  if (!el || !el.clientHeight || el.scrollHeight > el.clientHeight + 1 ||
+      restoringHistoryScroll || memoryReadMode.value || memoryError.value ||
+      historyLoadedForSession !== sessions.activeSessionId.value) return;
+  if (hasOlderMessages.value) {
+    preserveHistoryScrollAfterUpdate();
+    visibleMessageCount.value += HISTORY_PAGE_SIZE;
+  } else if (memoryHasMore.value && memoryRecords.value.length) {
+    requestMemoryHistory();
+  }
 }
 
 function requestMemoryHistory() {
@@ -1163,6 +1170,7 @@ function handleMemoryMessage(act: string, msg: ServerMessage) {
     historyLoadedForSession = memoryRequestSessionId;
     memoryError.value = '';
     runPendingMemoryRead();
+    void nextTick(fillShortHistoryViewport);
     return;
   }
 

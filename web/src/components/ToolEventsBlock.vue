@@ -175,17 +175,17 @@ function roundName(round: ToolRound) {
   max-width: 100%;
 }
 .tool-event-name {
-  flex: 1 1 0;
+  flex: 0 1 auto;
   min-width: 0;
 }
 .tool-round-content .tool-event-data {
   min-width: 0;
   word-break: break-word;
 }
-.tool-round-header { display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; }
+.tool-round-header { display: flex; align-items: center; gap: 20px; width: 100%; min-width: 0; }
 .tool-round-header .tool-event-head { flex: 1 1 0; width: auto; min-width: 0; }
 .tool-round-delete { flex: 0 0 auto; margin-left: auto; }
-.tool-round-header .tool-event-time { flex-shrink: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tool-round-header .tool-event-time { margin-left: 8px; flex-shrink: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tool-round-list { min-width: 0; padding-block: 0; }
 .tool-round { padding: 6px 0; min-width: 0; }
 .tool-round:first-child { padding-top: 0; }

@@ -91,7 +91,7 @@ class skills
             'type'     => 'function',
             'function' => [
                 'name'        => 'readFile',
-                'description' => '读取/搜索文本、载入图片或读取二进制。文本自动转UTF-8，支持LF/CRLF，单行≤16MB。返回file_type；文本含带行号content、total_lines，搜索另含total_matches；二进制含十六进制content、total_bytes；图片载入视觉上下文。',
+                'description' => '读取/搜索文本、载入图片或读取二进制。文本自动转UTF-8，支持LF/CRLF，单行≤16MB。返回file_type；带行号的文本content、total_lines，搜索另含total_matches；二进制含十六进制content、total_bytes；图片载入视觉上下文。',
                 'parameters'  => [
                     'type'       => 'object',
                     'properties' => [

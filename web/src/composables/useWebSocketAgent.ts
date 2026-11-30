@@ -1,4 +1,4 @@
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import type {
   ChatAttachment,
   ChatMessage,
@@ -974,7 +974,8 @@ if (['content', 'assistant', 'message'].includes(type)) {
     ));
 
     if (!assistant) {
-      assistant = {
+      // Mutations in this first call must go through Vue's reactive proxy too.
+      assistant = reactive<ChatMessage>({
         id: makeId(),
         role: 'assistant',
         messageId: resolvedMessageId,
@@ -984,7 +985,7 @@ if (['content', 'assistant', 'message'].includes(type)) {
         status: 'loading',
         time: msg ? (streamReceivedTimes.get(msg) || nowTime()) : '',
         isSubTalk: isSubTalk ? 1 : 0,
-      };
+      });
       session.messages.push(assistant);
     }
 

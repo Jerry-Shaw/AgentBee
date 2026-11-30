@@ -664,10 +664,10 @@ v-if="message.content?.trim()"
           v-if="message.sendStatus === 'sending'"
           class="user-send-status is-sending"
           role="status"
+          aria-label="Sending"
           title="Sending"
         >
-          <img :src="sendingIcon" class="user-send-icon" width="32" height="4" alt="" aria-hidden="true" />
-          <span>Sending</span>
+          <img :src="sendingIcon" class="user-send-icon" width="48" height="6" alt="" aria-hidden="true" />
         </span>
       </div>
     </template>

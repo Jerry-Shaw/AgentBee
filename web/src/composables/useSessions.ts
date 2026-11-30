@@ -1,4 +1,4 @@
-import { computed, onBeforeUnmount, ref } from 'vue';
+import { computed, onBeforeUnmount, reactive, ref } from 'vue';
 import type { ChatMessage, ChatSession, MessageRole, RemoteSession } from '../protocol/types';
 
 const STORAGE_KEY = 'agentbee.sessions.v3';
@@ -222,13 +222,14 @@ export function useSessions(options: UseSessionsOptions = {}) {
       if (!sessions.value.length) createSession();
     }
     const session = activeSession.value;
-    const message: ChatMessage = {
+    // Return the same reactive message that callers mutate after async sends.
+    const message = reactive<ChatMessage>({
       id: makeId(),
       role,
       content: content || '',
       time: nowTime(),
       ...extra,
-    };
+    });
     session.messages.push(message);
     // 已经有内容了，就不该再被当作「空占位」清掉。
     if (session.keepEmpty) delete session.keepEmpty;

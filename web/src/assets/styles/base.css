@@ -1768,8 +1768,8 @@ body:has(.login-window-backdrop) {
 
 .user-send-status .user-send-icon {
     display: block;
-    width: 32px;
-    height: 4px;
+    width: 48px;
+    height: 6px;
     flex-shrink: 0;
 }
 

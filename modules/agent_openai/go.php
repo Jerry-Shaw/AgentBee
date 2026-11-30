@@ -70,17 +70,16 @@ class go extends Factory
                     'cleanContext',
                     'loadSkill',
                     'notification',
-                    'readImage',
+                    'exec',
                     'readFile',
-                    'writeFile',
+                    'editFile',
                     'copyFile',
                     'deleteFile',
-                    'getFileSize',
                     'searchFiles',
                     'listDirectory',
                     'createDirectory',
                     'copyDirectory',
-                    'deleteDirectory',
+                    'deleteDirectory'
                 ]
             );
 
@@ -120,17 +119,15 @@ class go extends Factory
             'System',
             [
                 'loadSkill',
-                'readImage',
                 'readFile',
-                'writeFile',
+                'editFile',
                 'copyFile',
                 'deleteFile',
-                'getFileSize',
                 'searchFiles',
                 'listDirectory',
                 'createDirectory',
                 'copyDirectory',
-                'deleteDirectory',
+                'deleteDirectory'
             ]
         );
 

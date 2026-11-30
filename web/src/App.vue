@@ -177,7 +177,7 @@ function handleChildHistory(msg: ServerMessage) {
 const previewFile = ref<ChatFile | null>(null);
 const subAgentPaneWidth = ref(readSubAgentPaneWidth());
 const isSubAgentResizing = ref(false);
-const visibleMessageCount = ref(50);
+const visibleMessageCount = ref(20);
 let historyRestoreHeight: number | null = null;
 let restoringHistoryScroll = false;
 const appVersion = __APP_VERSION__;

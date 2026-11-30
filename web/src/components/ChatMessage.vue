@@ -5,7 +5,6 @@ import {
   Copy,
   Eye,
   FileText,
-  LoaderCircle,
   Send,
   Paperclip,
   Pencil,
@@ -14,6 +13,7 @@ import {
   Trash2,
   X,
 } from 'lucide-vue-next';
+import sendingIcon from '../assets/images/sending.svg';
 import BeeLoader from './BeeLoader.vue';
 import FoldBlock from './FoldBlock.vue';
 import ToolEventsBlock from './ToolEventsBlock.vue';
@@ -666,7 +666,7 @@ v-if="message.content?.trim()"
           role="status"
           title="Sending"
         >
-          <LoaderCircle class="spin" :size="14" aria-hidden="true" />
+          <img :src="sendingIcon" class="user-send-icon" width="32" height="4" alt="" aria-hidden="true" />
           <span>Sending</span>
         </span>
       </div>

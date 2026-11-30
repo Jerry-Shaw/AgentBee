@@ -1766,8 +1766,11 @@ body:has(.login-window-backdrop) {
     color: #fecaca;
 }
 
-.user-send-status .spin {
-    animation: spin 1s linear infinite;
+.user-send-status .user-send-icon {
+    display: block;
+    width: 32px;
+    height: 4px;
+    flex-shrink: 0;
 }
 
 .message.user:hover .user-message-actions > .message-action-button,

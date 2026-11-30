@@ -70,7 +70,6 @@ class go extends Factory
                     'cleanContext',
                     'loadSkill',
                     'notification',
-                    'exec',
                     'readFile',
                     'editFile',
                     'copyFile',

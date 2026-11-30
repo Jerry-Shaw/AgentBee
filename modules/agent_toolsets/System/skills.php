@@ -116,14 +116,14 @@ class skills
                         'file_path' => ['type' => 'string', 'description' => '目标文件路径；不存在时首项须为write，自动创建缺失目录。'],
                         'edits'     => [
                             'type'        => 'array', 'minItems' => 1,
-                            'description' => '非空列表，每项必填op/new，禁止无关字段。行号从1起，按前项结果计算；空文件0行，末尾换行不另计一行。按行编辑前先读取核对。',
+                            'description' => '非空列表，每项必填op/new；由op决定生效字段，多余字段忽略，不参与校验或执行。行号从1起，按前项结果计算；空文件0行，末尾换行不另计一行。按行编辑前先读取核对。',
                             'items'       => [
-                                'type'       => 'object', 'additionalProperties' => false,
+                                'type'       => 'object', 'additionalProperties' => true,
                                 'properties' => [
                                     'op'    => ['type' => 'string', 'enum' => ['write', 'replace', 'insert_lines', 'replace_lines'], 'description' => 'write全文写入；replace字面替换，另需old、可选limit；insert_lines行前插入，另需line；replace_lines替换闭区间行，另需start/end。'],
                                     'old'   => ['type' => 'string', 'description' => '仅replace必填：非空原文，区分大小写的跨行字面匹配，换行归一为LF；无匹配则整批失败。'],
                                     'new'   => ['type' => 'string', 'description' => '写入文本，字面转义不解码；按行编辑必要时补换行。空串：write清空，replace/replace_lines删除，insert_lines不插入。'],
-                                    'limit' => ['type' => 'integer', 'minimum' => 0, 'default' => 0, 'description' => '仅replace可用：从头非重叠替换上限，0=全部。'],
+                                    'limit' => ['type' => 'integer', 'minimum' => 0, 'default' => 0, 'description' => '仅replace生效：从头非重叠替换上限，0=全部。'],
                                     'line'  => ['type' => 'integer', 'minimum' => 1, 'description' => '仅insert_lines必填：1≤line≤当前总行数+1，末行+1为追加。'],
                                     'start' => ['type' => 'integer', 'minimum' => 1, 'description' => '仅replace_lines必填：起始行，含本行。'],
                                     'end'   => ['type' => 'integer', 'minimum' => 1, 'description' => '仅replace_lines必填：结束行，含本行；start≤end≤当前总行数，越界整批失败。']

@@ -624,10 +624,6 @@ class handler extends Factory
             return '不支持的op';
         }
 
-        if ([] !== array_diff(array_keys($edit), $allowed)) {
-            return '包含不适用于' . $op . '的字段';
-        }
-
         $error = $this->validateEditText($edit['new'] ?? null, 'new');
 
         if ('' !== $error) {

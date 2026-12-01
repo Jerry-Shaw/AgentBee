@@ -28,7 +28,7 @@ const AUTO_CONNECT_WINDOW_MS = 60_000;
 const AUTO_CONNECT_BASE_RETRY_MS = 1000;
 const AUTO_CONNECT_MAX_RETRY_MS = 15_000;
 const FOREGROUND_RECONNECT_THRESHOLD_MS = 30_000;
-const STREAM_FLUSH_MS = 80;
+const STREAM_FLUSH_MS = 50;
 const STOP_REQUEST_TTL_MS = 15_000;
 const WS_TOKEN_STORAGE_KEY = 'agentbee.wsToken';
 /** 会话请求走哪个 type；后端目前只在 process_memory 里实现了这两个 act。 */
@@ -1454,7 +1454,8 @@ if (['content', 'assistant', 'message'].includes(type)) {
     window.removeEventListener('online', handleOnline);
     window.removeEventListener('offline', handleOffline);
     document.removeEventListener('visibilitychange', handleVisibilityChange);
-    discardPendingStreamUpdates();
+    flushPendingStreamUpdates();
+    options.registerSession();
     clearAllNoResponseTimers();
     clearAutoRetryTimer();
     rejectQueuedTextSend();
@@ -1480,6 +1481,7 @@ if (['content', 'assistant', 'message'].includes(type)) {
     deleteSession,
     autoConnectPaused,
     hasPendingTurns,
+    flushPendingStreamUpdates,
     reconnect,
     resumeConnection,
     readMemory,

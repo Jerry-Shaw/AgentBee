@@ -1801,13 +1801,24 @@ function mergeLocalAndMemoryMessages(
   records: MemoryRecord[],
   onMatch?: (record: MemoryRecord, local: AgentChatMessage) => void,
 ): AgentChatMessage[] {
-// Persisted messages own rendering once their ID matches a live message.
   // Callers supply records and live messages for the same session/window.
-  const persistedMessageIds = new Set(records.map(record => record.messageId).filter(Boolean));
+  // A user message and its assistant response share a turn ID. History owns
+  // rendering only when both the message ID and role match the local message.
+  const persistedRecordsByIdentity = new Map<string, MemoryRecord[]>();
+  records.forEach(record => {
+    if (!record.messageId) return;
+    const key = JSON.stringify([record.messageId, record.role]);
+    const matchingRecords = persistedRecordsByIdentity.get(key);
+    if (matchingRecords) matchingRecords.push(record);
+    else persistedRecordsByIdentity.set(key, [record]);
+  });
   localMessages = localMessages.filter(local => {
-    if (!local.messageId || !persistedMessageIds.has(local.messageId)) return true;
-    records.filter(record => record.messageId === local.messageId)
-      .forEach(record => onMatch?.(record, local));
+    if (!local.messageId) return true;
+    const matchingRecords = persistedRecordsByIdentity.get(
+      JSON.stringify([local.messageId, local.role]),
+    );
+    if (!matchingRecords) return true;
+    matchingRecords.forEach(record => onMatch?.(record, local));
     return false;
   });
   const memoryToLocalIndex = new Map<number, number>();
@@ -1960,9 +1971,12 @@ function reloadActiveSessionHistory() {
 }
 
 function handlePageHide(event: PageTransitionEvent) {
+  // Flush the pending stream buffer before taking the local storage snapshot.
+  // Refresh/navigation must not delete messages that history has not saved yet.
+  agent.flushPendingStreamUpdates();
+  sessions.registerSession();
   if (event.persisted) return;
   agent.clearPendingTurns();
-  sessions.clearLocalHistory();
   localStorage.removeItem(LEGACY_MEMORY_CACHE_STORAGE_KEY);
   resetMemoryHistory();
 }
@@ -1970,7 +1984,8 @@ function handlePageHide(event: PageTransitionEvent) {
 function handlePageShow(event: PageTransitionEvent) {
   agent.resumeConnection();
   if (event.persisted) {
-    sessions.loadSessions();
+    // BFCache restores the existing reactive state and turn routing together.
+    // Reloading storage here could replace newer messages with an older snapshot.
     resetMemoryHistory();
     if (agent.canSend.value) requestMemoryRead('latest');
   }

@@ -15,14 +15,17 @@ export function mergeToolOnlyMessages(messages: ChatMessage[], options: { childW
   function sameContext(left: ChatMessage, right: ChatMessage): boolean {
     if (right.role !== 'assistant') return false;
     if (left.status === 'loading' || right.status === 'loading') return false;
-    if (left.messageId && right.messageId && left.messageId !== right.messageId) return false;
+    // History rows have independent message IDs: group them by display boundaries,
+    // not transport identity. Keep the ID guard for local/streaming reconciliation.
+    const bothHistory = left.isRemoteHistory === true && right.isRemoteHistory === true;
+    if (!bothHistory && left.messageId && right.messageId && left.messageId !== right.messageId) return false;
     if (options.childWindow) return (left.WindowName || '') === (right.WindowName || '');
     if ((left.isSubTalk || 0) !== (right.isSubTalk || 0)) return false;
     if ((left.WindowName || '') !== (right.WindowName || '')) return false;
     const leftSender = left.senderName || left.sender;
     const rightSender = right.senderName || right.sender;
     if (leftSender && rightSender && leftSender !== rightSender) return false;
-    return !(left.messageId && right.messageId && left.messageId !== right.messageId);
+    return true;
   }
 
   function combine(target: ChatMessage, prefix: ChatMessage[]): ChatMessage {
@@ -39,13 +42,13 @@ export function mergeToolOnlyMessages(messages: ChatMessage[], options: { childW
   }
 
   for (const source of messages) {
-const withSource = (event: ToolEvent): ToolEvent => ({
-...event,
-memoryCreateId: event.memoryCreateId ?? source.memoryCreateId,
-calls: event.calls?.map(withSource),
-});
-const message = source.toolEvents?.length
-? { ...source, toolEvents: source.toolEvents.map(withSource) } : source;
+    const withSource = (event: ToolEvent): ToolEvent => ({
+      ...event,
+      memoryCreateId: event.memoryCreateId ?? source.memoryCreateId,
+      calls: event.calls?.map(withSource),
+    });
+    const message = source.toolEvents?.length
+      ? { ...source, toolEvents: source.toolEvents.map(withSource) } : source;
     // Main-process bubbles are not targets; keep pending child tools for the next reply.
     if (options.childWindow && message.role === 'assistant' && message.sender === 'AgentBee') {
       if (pending.length && (pending[0].WindowName || '') !== (message.WindowName || '')) flush();

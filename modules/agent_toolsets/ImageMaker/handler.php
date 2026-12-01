@@ -182,7 +182,7 @@ class handler extends Factory
 
             $payload  = ['prompt' => $payload_data['prompt'], 'model_id' => $config['model_id']];
             $payload  = array_merge($payload, $options, $files);
-            $response = $openai->sendRequest('/images/edits', $payload);
+            $response = $openai->sendRequest('/v1/images/edits', $payload);
 
             unset($files, $image_path, $image_binary, $image_type, $payload);
         }

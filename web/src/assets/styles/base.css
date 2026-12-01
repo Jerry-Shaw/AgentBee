@@ -3396,6 +3396,11 @@ opacity: 0;
         padding: 7px 8px max(8px, env(safe-area-inset-bottom));
     }
 
+    /* Keep Safari unchanged; lift only the focused Android Chrome composer. */
+    .composer:focus-within {
+        padding-bottom: calc(max(8px, env(safe-area-inset-bottom)) + var(--composer-focus-lift, 0px));
+    }
+
     .composer-panel {
         padding: 9px 10px 7px;
         border-radius: 16px;

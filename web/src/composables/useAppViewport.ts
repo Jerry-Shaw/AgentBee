@@ -22,6 +22,12 @@ export function useAppViewport() {
     if (!Number.isFinite(height) || height <= 0) return;
 
     const style = document.documentElement.style;
+    // Restrict the composer spacing adjustment to Android Chrome, not Safari
+    // or Edge (whose toolbar-sized blank area is a separate issue).
+    const ua = navigator.userAgent;
+    const isAndroidChrome = /Android/i.test(ua) && /Chrome\//i.test(ua)
+      && !/EdgA\/|OPR\/|SamsungBrowser\//i.test(ua);
+    style.setProperty('--composer-focus-lift', isAndroidChrome ? '8px' : '0px');
     style.setProperty('--app-height', `${height}px`);
     style.setProperty('--app-offset-top', `${offsetTop}px`);
   }
@@ -48,6 +54,7 @@ export function useAppViewport() {
     document.removeEventListener('focusout', scheduleUpdate);
     window.visualViewport?.removeEventListener('resize', scheduleUpdate);
     window.visualViewport?.removeEventListener('scroll', scheduleUpdate);
+    document.documentElement.style.removeProperty('--composer-focus-lift');
     document.documentElement.style.removeProperty('--app-height');
     document.documentElement.style.removeProperty('--app-offset-top');
   });

@@ -1333,6 +1333,8 @@ if (['content', 'assistant', 'message'].includes(type)) {
 
   function handleVisibilityChange() {
     if (document.visibilityState === 'hidden') {
+      flushPendingStreamUpdates();
+      options.registerSession();
       hiddenAt = Date.now();
       clearAutoRetryTimer();
       return;
@@ -1340,6 +1342,8 @@ if (['content', 'assistant', 'message'].includes(type)) {
 
     const hiddenDuration = hiddenAt === null ? 0 : Date.now() - hiddenAt;
     hiddenAt = null;
+    flushPendingStreamUpdates();
+    options.registerSession();
     if (!connectionRequested || manualDisconnect) return;
     if (
       canSend.value &&

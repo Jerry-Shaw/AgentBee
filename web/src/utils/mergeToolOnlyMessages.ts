@@ -14,6 +14,8 @@ export function mergeToolOnlyMessages(messages: ChatMessage[], options: { childW
 
   function sameContext(left: ChatMessage, right: ChatMessage): boolean {
     if (right.role !== 'assistant') return false;
+    if (left.status === 'loading' || right.status === 'loading') return false;
+    if (left.messageId && right.messageId && left.messageId !== right.messageId) return false;
     if (options.childWindow) return (left.WindowName || '') === (right.WindowName || '');
     if ((left.isSubTalk || 0) !== (right.isSubTalk || 0)) return false;
     if ((left.WindowName || '') !== (right.WindowName || '')) return false;

@@ -1801,79 +1801,71 @@ function mergeLocalAndMemoryMessages(
   records: MemoryRecord[],
   onMatch?: (record: MemoryRecord, local: AgentChatMessage) => void,
 ): AgentChatMessage[] {
-  // Callers supply records and live messages for the same session/window.
-  // A user message and its assistant response share a turn ID. History owns
-  // rendering only when both the message ID and role match the local message.
-  const persistedRecordsByIdentity = new Map<string, MemoryRecord[]>();
-  records.forEach(record => {
-    if (!record.messageId) return;
-    const key = JSON.stringify([record.messageId, record.role]);
-    const matchingRecords = persistedRecordsByIdentity.get(key);
-    if (matchingRecords) matchingRecords.push(record);
-    else persistedRecordsByIdentity.set(key, [record]);
+  // Match before removing anything: local positions are ordering anchors.
+  const matches = new Map<number, number[]>();
+  const owners = new Map<number, number>();
+  localMessages.forEach((local, localIndex) => {
+    const indices: number[] = [];
+    records.forEach((record, recordIndex) => {
+      if (owners.has(recordIndex)) return;
+      const sameIdentity = matchesHistoryIdentity(local, record);
+      const legacyMatch = (!local.messageId || !record.messageId)
+        && local.status !== 'loading' && Boolean(record.content.trim())
+        && getMessageSignature(local.role, local.content) === getMessageSignature(record.role, record.content);
+      if (!sameIdentity && !(legacyMatch && !indices.length)) return;
+      indices.push(recordIndex);
+      owners.set(recordIndex, localIndex);
+      onMatch?.(record, local);
+    });
+    if (indices.length) matches.set(localIndex, indices);
   });
-  localMessages = localMessages.filter(local => {
-    if (!local.messageId) return true;
-    const matchingRecords = persistedRecordsByIdentity.get(
-      JSON.stringify([local.messageId, local.role]),
-    );
-    if (!matchingRecords) return true;
-    matchingRecords.forEach(record => onMatch?.(record, local));
-    return false;
-  });
-  const memoryToLocalIndex = new Map<number, number>();
-  let localSearchEnd = localMessages.length;
-
-  for (let memoryIndex = records.length - 1; memoryIndex >= 0; memoryIndex -= 1) {
-    const record = records[memoryIndex];
-    const signature = getMessageSignature(record.role, record.content);
-    let localIndex = localSearchEnd - 1;
-    while (
-      localIndex >= 0 &&
-      (Boolean(record.messageId && localMessages[localIndex].messageId) ||
-        !record.content.trim() ||
-        localMessages[localIndex].status === 'loading' ||
-        getMessageSignature(localMessages[localIndex].role, localMessages[localIndex].content) !== signature)
-    ) {
-      localIndex -= 1;
-    }
-    if (localIndex < 0) continue;
-    memoryToLocalIndex.set(memoryIndex, localIndex);
-    onMatch?.(record, localMessages[localIndex]);
-    localSearchEnd = localIndex;
-  }
 
   const messages: AgentChatMessage[] = [];
-  let nextLocalIndex = 0;
-  records.forEach((record, memoryIndex) => {
-    const matchedLocalIndex = memoryToLocalIndex.get(memoryIndex);
-    if (matchedLocalIndex === undefined) {
-      messages.push(memoryRecordToChatMessage(record));
+  let recordCursor = 0;
+  const emitHistoryThrough = (end: number) => {
+    while (recordCursor <= end) {
+      const index = recordCursor++;
+      const message = memoryRecordToChatMessage(records[index]);
+      const owner = owners.get(index);
+      const group = owner === undefined ? undefined : matches.get(owner);
+      // Retain the local Vue key when one local node becomes history.
+      if (owner !== undefined && group?.length === 1) {
+        message.id = localMessages[owner].id;
+      }
+      messages.push(message);
+    }
+  };
+
+  localMessages.forEach((local, localIndex) => {
+    const indices = matches.get(localIndex);
+    if (indices) {
+      emitHistoryThrough(indices[indices.length - 1]);
+      if (local.role === 'assistant') {
+        // A saved tool step is not proof that the entire assistant turn is saved.
+        // Keep only output not covered by the snapshot, without mutating storage.
+        const remainder = remainingLiveOutput(local, indices.map(index => records[index]));
+        const hasRemainder = Boolean(remainder.content || remainder.think
+          || remainder.toolEvents?.length || remainder.images?.length || remainder.files?.length);
+        if (hasRemainder || local.status === 'loading') {
+          messages.push({ ...remainder, id: `${local.id}-live-tail`, isRemoteHistory: false });
+        }
+      }
       return;
     }
-
-    while (nextLocalIndex < matchedLocalIndex) {
-      messages.push(localMessages[nextLocalIndex]);
-      nextLocalIndex += 1;
+    // Drain older history before this local node, but do not cross a later
+    // local node's history anchor. This keeps user -> assistant order intact.
+    while (recordCursor < records.length) {
+      const owner = owners.get(recordCursor);
+      if (owner !== undefined && owner > localIndex) break;
+      emitHistoryThrough(recordCursor);
     }
-    messages.push({
-      ...localMessages[matchedLocalIndex],
-      ...(record.payload || {}),
-      // Structured history owns its image/file lists; do not duplicate local attachments.
-      attachments: record.payload ? undefined : localMessages[matchedLocalIndex].attachments,
-      isRemoteHistory: true,
-      memoryCreateId: record.create_id,
-    });
-    nextLocalIndex = matchedLocalIndex + 1;
+    // Keep local insertion order, including the user question and its loading
+    // assistant. Do not sort them independently by client/server wall clocks.
+    messages.push(local);
   });
-
-  while (nextLocalIndex < localMessages.length) {
-    messages.push(localMessages[nextLocalIndex]);
-    nextLocalIndex += 1;
-  }
-return groupToolMessages(messages);
+  emitHistoryThrough(records.length - 1);
+  return groupToolMessages(messages);
 }
-
 // Accumulate consecutive tool-only records into the next assistant response.
 function groupToolMessages(messages: AgentChatMessage[]): AgentChatMessage[] {
   const grouped: AgentChatMessage[] = [];
@@ -1888,10 +1880,15 @@ function groupToolMessages(messages: AgentChatMessage[]): AgentChatMessage[] {
   };
 
   for (const message of messages) {
+    // Never fold a tool-only history record into an in-flight live assistant:
+    // their order is temporal and a later history refresh can otherwise move
+    // the streamed tail above/below the wrong turn.
+    if (pending?.status === 'loading' || message.status === 'loading') flush();
     const compatible = pending && isAssistantOrTool(message) &&
       Boolean(pending.isRemoteHistory) === Boolean(message.isRemoteHistory) &&
       pending.WindowName === message.WindowName &&
       pending.isSubTalk === message.isSubTalk &&
+      !(pending.messageId && message.messageId && pending.messageId !== message.messageId) &&
       (!pending.sender || !message.sender || pending.sender === message.sender);
     if (pending && !compatible) flush();
 

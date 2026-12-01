@@ -93,8 +93,9 @@ class handler extends Factory
         $this->prompt = $payload_data['prompt'];
         $this->format = $payload_data['output_format'];
 
-        $config   = $this->loadConfig($agent_core);
-        $openai   = libOpenAI::new($config['api_url'], $config['api_key'], '/ImageCreator')->setOrgId($config['org_id'] ?? '');
+        $config = $this->loadConfig($agent_core);
+        $openai = libOpenAI::new($config['api_url'], $config['api_key'], '/ImageCreator')->setOrgId($config['org_id'] ?? '');
+
         $response = $openai->createImage(
             $payload_data['prompt'],
             $config['model_id'],
@@ -129,8 +130,9 @@ class handler extends Factory
         $this->prompt = $payload_data['prompt'];
         $this->format = $payload_data['output_format'];
 
-        $config  = $this->loadConfig($agent_core);
-        $openai  = libOpenAI::new($config['api_url'], $config['api_key'], '/ImageEditor')->setOrgId($config['org_id'] ?? '');
+        $config = $this->loadConfig($agent_core);
+        $openai = libOpenAI::new($config['api_url'], $config['api_key'], '/ImageEditor')->setOrgId($config['org_id'] ?? '');
+
         $options = [
             'n'               => $payload_data['n'],
             'size'            => $payload_data['size'],
@@ -205,78 +207,76 @@ class handler extends Factory
      */
     private function handleResponse(agent_core $agent_core, string $session_id, string $process_name, array $response): array
     {
-        if (isset($response['data']) && true === $response['success']) {
-            $saved_files   = [];
-            $output_format = $response['output_format'] ?? $this->format;
+        if ('success' === $response['status']) {
+            if (isset($response['data']) && [] !== $response['data']) {
+                $saved_files   = [];
+                $output_format = $response['output_format'] ?? $this->format;
 
-            $message = $agent_core->core->utils->getMarker(
-                WORKER_MAIN,
-                WORKER_MAIN,
-                'Assistant',
-                $process_name,
-                0,
-                $session_id,
-                $this->message_id
-            );
-
-            foreach ($response['data'] as $value) {
-                $image_base64 = 'data:image/' . $output_format . ';base64,' . $value['b64_json'];
-
-                $agent_core->core->sendImageMessage(
-                    $message,
-                    $image_base64,
-                    $this->prompt,
+                $message = $agent_core->core->utils->getMarker(
+                    WORKER_MAIN,
+                    WORKER_MAIN,
+                    'Assistant',
+                    $process_name,
+                    0,
+                    $session_id,
+                    $this->message_id
                 );
 
-                $image_binary = base64_decode($value['b64_json']);
-                if (false !== $image_binary) {
-                    if ('jpeg' === $output_format) {
-                        $output_format = 'jpg';
-                    }
+                foreach ($response['data'] as $value) {
+                    $image_base64 = 'data:image/' . $output_format . ';base64,' . $value['b64_json'];
 
-                    $micro_sec   = substr(microtime(), 2, 8);
-                    $filename    = date('Y-m-d') . '_' . $micro_sec . '.' . $output_format;
-                    $file_path   = $this->save_path . $filename;
-                    $save_result = file_put_contents($file_path, $image_binary);
-
-                    $saved_files[] = [
-                        'filename'   => $filename,
-                        'file_path'  => $file_path,
-                        'save_bytes' => $save_result ?: 0,
-                    ];
-
-                    $agent_core->memory->saveChat(
-                        $session_id,
-                        $this->message_id,
-                        $process_name,
-                        0,
-                        'assistant',
-                        [
-                            'content' => $this->prompt,
-                            'images'  => [
-                                'filename'   => $filename,
-                                'file_path'  => $file_path,
-                                'img_base64' => $image_base64
-                            ]
-                        ]
+                    $agent_core->core->sendImageMessage(
+                        $message,
+                        $image_base64,
+                        $this->prompt,
                     );
+
+                    $image_binary = base64_decode($value['b64_json']);
+                    if (false !== $image_binary) {
+                        if ('jpeg' === $output_format) {
+                            $output_format = 'jpg';
+                        }
+
+                        $micro_sec   = substr(microtime(), 2, 8);
+                        $filename    = date('Y-m-d') . '_' . $micro_sec . '.' . $output_format;
+                        $file_path   = $this->save_path . $filename;
+                        $save_result = file_put_contents($file_path, $image_binary);
+
+                        $saved_files[] = [
+                            'filename'   => $filename,
+                            'file_path'  => $file_path,
+                            'save_bytes' => $save_result ?: 0,
+                        ];
+
+                        $agent_core->memory->saveChat(
+                            $session_id,
+                            $this->message_id,
+                            $process_name,
+                            0,
+                            'assistant',
+                            [
+                                'content' => $this->prompt,
+                                'images'  => [
+                                    'filename'   => $filename,
+                                    'file_path'  => $file_path,
+                                    'img_base64' => $image_base64
+                                ]
+                            ]
+                        );
+                    }
                 }
 
-                unset($image_base64, $image_binary, $micro_sec, $filename, $file_path, $save_result);
+                $response = [
+                    'status'      => 'success',
+                    'message'     => '图片已生成并渲染到前端，无需再次读取展示。路径：' . $this->save_path,
+                    'saved_files' => $saved_files,
+                ];
+
+                unset($saved_files, $output_format, $message, $value, $image_base64, $image_binary, $micro_sec, $filename, $file_path, $save_result);
+            } else {
+                $response['status'] = 'error';
+                $response['error']  = '图片生成失败，原因未知。告知用户，禁止重试。';
             }
-
-            $response = [
-                'status'      => 'success',
-                'message'     => '图片已生成并渲染到前端，无需再次读取展示。路径：' . $this->save_path,
-                'saved_files' => $saved_files,
-            ];
-
-            unset($saved_files, $output_format, $message, $value);
-        } elseif (isset($response['error'])) {
-            $response['status'] = 'error';
-        } else {
-            $response['status'] = 'error';
-            $response['error']  = '图片生成失败，原因未知。告知用户，禁止重试。';
         }
 
         unset($agent_core, $session_id, $process_name);

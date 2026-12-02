@@ -35,6 +35,71 @@ describe('buildSessionTitle', () => {
 });
 
 describe('useSessions', () => {
+  it('does not persist browser diagnostics but retains conversation output', () => {
+    const sessions = useSessions();
+    sessions.createSession();
+    sessions.addMessage('user', 'question');
+    sessions.addMessage('assistant', 'partial output');
+    sessions.addMessage('error', 'missing or wrong API key');
+    sessions.addMessage('system', 'WebSocket connected.');
+    sessions.registerSession();
+    const saved = JSON.parse(storage.get('agentbee.sessions.v3')!);
+    expect(saved[0].messages.map((message: { role: string }) => message.role)).toEqual(['user', 'assistant']);
+    expect(sessions.activeSession.value.messages).toHaveLength(4);
+  });
+
+  it('filters legacy cached diagnostics on restore without dropping chat output', () => {
+    storage.set('agentbee.sessions.v3', JSON.stringify([{
+      id: 'legacy', title: 'conversation', createdAt: '', updatedAt: '',
+      messages: [
+        { id: 'u', role: 'user', content: 'question', time: '' },
+        { id: 'a', role: 'assistant', content: 'partial', time: '', status: 'loading' },
+        { id: 'e', role: 'error', content: 'authentication_error', time: '' },
+        { id: 's', role: 'system', content: 'WebSocket connected.', time: '' },
+      ],
+    }]));
+    const sessions = useSessions();
+    sessions.loadSessions();
+    expect(sessions.activeSession.value.messages.map(message => message.id)).toEqual(['u', 'a']);
+    sessions.registerSession();
+    expect(JSON.parse(storage.get('agentbee.sessions.v3')!)[0].messages).toHaveLength(2);
+  });
+
+  it('does not persist browser diagnostics and migrates old snapshots', () => {
+    const first = useSessions();
+    first.createSession();
+    first.addMessage('user', 'keep question');
+    first.addMessage('assistant', 'keep answer');
+    first.addMessage('error', 'authentication_error');
+    first.addMessage('system', 'WebSocket connected.');
+    first.registerSession();
+    const saved = JSON.parse(storage.get('agentbee.sessions.v3')!);
+    expect(saved[0].messages.map((m: { role: string }) => m.role)).toEqual(['user', 'assistant']);
+    saved[0].messages.push({ id: 'old-error', role: 'error', content: 'old error', time: '' });
+    saved[0].messages.push({ id: 'old-system', role: 'system', content: 'old log', time: '' });
+    storage.set('agentbee.sessions.v3', JSON.stringify(saved));
+    const restored = useSessions();
+    restored.loadSessions();
+    expect(restored.activeSession.value.messages.map(m => m.role)).toEqual(['user', 'assistant']);
+  });
+
+  it('does not persist browser diagnostics and migrates old snapshots', () => {
+    const sessions = useSessions();
+    sessions.addMessage('user', 'keep question');
+    sessions.addMessage('assistant', 'keep output');
+    sessions.addMessage('error', 'authentication_error');
+    sessions.addMessage('system', 'WebSocket connected.');
+    sessions.registerSession();
+    const snapshot = JSON.parse(storage.get('agentbee.sessions.v3')!);
+    expect(snapshot[0].messages.map((message: { role: string }) => message.role)).toEqual(['user', 'assistant']);
+    snapshot[0].messages.push({ id: 'old-error', role: 'error', content: 'authentication_error', time: '' });
+    snapshot[0].messages.push({ id: 'old-system', role: 'system', content: 'connected', time: '' });
+    storage.set('agentbee.sessions.v3', JSON.stringify(snapshot));
+    const restored = useSessions();
+    restored.loadSessions();
+    expect(restored.activeSession.value.messages.map(message => message.role)).toEqual(['user', 'assistant']);
+  });
+
   it('starts with an empty list but still exposes a usable active session', () => {
     const sessions = useSessions();
     // 空列表是合法状态：不再凭空造一条「新对话」。

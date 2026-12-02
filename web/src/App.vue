@@ -40,6 +40,7 @@ import { normalizeServerError } from './protocol/normalizers';
 import { decodeMemoryData } from './protocol/memoryData';
 import { matchesHistoryIdentity, remainingLiveOutput } from './utils/historyIdentity';
 import { mergeToolOnlyMessages } from './utils/mergeToolOnlyMessages';
+import { unmatchedBlockPlacement, historyPrecedesBlock } from './utils/historyPlacement';
 import { extractMessageArtifacts, isAutoOpenCandidate } from './utils/artifacts';
 import { isBrowserLoadableUrl, resolveFileUrl } from './utils/fileUrl';
 import type {
@@ -1836,6 +1837,7 @@ function mergeLocalAndMemoryMessages(
     }
   };
 
+  let unmatchedBlockEnd = 0;
   localMessages.forEach((local, localIndex) => {
     const indices = matches.get(localIndex);
     if (indices) {
@@ -1852,12 +1854,21 @@ function mergeLocalAndMemoryMessages(
       }
       return;
     }
-    // Drain older history before this local node, but do not cross a later
-    // local node's history anchor. This keeps user -> assistant order intact.
-    while (recordCursor < records.length) {
-      const owner = owners.get(recordCursor);
-      if (owner !== undefined && owner > localIndex) break;
-      emitHistoryThrough(recordCursor);
+    // Place unmatched turns as indivisible blocks: stale cached turns belong
+    // before newer history, but history must not split a user/loading pair.
+    if (localIndex >= unmatchedBlockEnd) {
+      const block = unmatchedBlockPlacement(localMessages, localIndex, index => matches.has(index));
+      unmatchedBlockEnd = block.end;
+      // A saved user/tool step may already anchor this live turn. Keep its
+      // unanchored continuation adjacent rather than draining newer history.
+      const continuesAnchoredTurn = local.role !== 'user'
+        && localIndex > 0 && matches.has(localIndex - 1);
+      while (!continuesAnchoredTurn && recordCursor < records.length) {
+        const owner = owners.get(recordCursor);
+        if (owner !== undefined && owner > localIndex) break;
+        if (!historyPrecedesBlock(records[recordCursor].create_time, block)) break;
+        emitHistoryThrough(recordCursor);
+      }
     }
     // Keep local insertion order, including the user question and its loading
     // assistant. Do not sort them independently by client/server wall clocks.

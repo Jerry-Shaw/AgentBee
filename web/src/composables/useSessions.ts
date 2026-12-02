@@ -572,9 +572,24 @@ function createStorageSnapshot(list: ChatSession[]): ChatSession[] {
     }));
 }
 
+// Empty assistant placeholders are runtime-only, regardless of their final status.
+// Keep actual assistant output (including tool events), not standalone UI/log roles.
+function isDurableChatMessage(message: ChatMessage): boolean {
+  if (message.role === 'user') return true;
+  if (message.role !== 'assistant') return false;
+  return Boolean(
+    message.content?.trim() ||
+    message.think?.trim() ||
+    message.attachments?.length ||
+    message.images?.length ||
+    message.files?.length ||
+    message.toolEvents?.length
+  );
+}
+
 function getStorableMessages(messages: ChatMessage[]): ChatMessage[] {
   return messages
-    .filter((message) => !message.isRemoteHistory)
+    .filter((message) => !message.isRemoteHistory && isDurableChatMessage(message))
     .slice(-MAX_STORED_MESSAGES)
     .map(({ memoryCreateId: _memoryCreateId, isRemoteHistory: _isRemoteHistory, ...message }) => message);
 }
@@ -602,7 +617,11 @@ function restoreSessions(): ChatSession[] {
     if (!Array.isArray(parsed)) return [];
     return parsed.filter(isRestorableSession).map((session) => ({
       ...session,
-      messages: Array.isArray(session.messages) ? session.messages : [],
+      // Diagnostics and empty assistant placeholders belong only to this browser run.
+      // Also filter old snapshots without losing actual chat/stream/tool output.
+      messages: Array.isArray(session.messages)
+        ? session.messages.filter(isDurableChatMessage)
+        : [],
     }));
   } catch {
     return [];

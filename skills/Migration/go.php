@@ -77,7 +77,7 @@ class go extends Factory
      */
     public function memoryToChat(): void
     {
-        $query = $this->libSQLite->query('SELECT create_id,session_id,role,content FROM agent_memory');
+        $query = $this->libSQLite->query('SELECT create_id,session_id,level,role,content FROM agent_memory');
 
         while ($row = $query->fetch()) {
             if ('misc' !== $row['level'] || '' === $row['session_id']) {

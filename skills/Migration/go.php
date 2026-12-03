@@ -80,7 +80,7 @@ class go extends Factory
         $query = $this->libSQLite->query('SELECT create_id,session_id,role,content FROM agent_memory');
 
         while ($row = $query->fetch()) {
-            if ('' === $row['session_id']) {
+            if ('misc' !== $row['level'] || '' === $row['session_id']) {
                 continue;
             }
 

@@ -113,8 +113,19 @@ const hasAssistantOutput = computed(() => (
     Boolean(props.message.toolEvents?.length)
 ));
 
+const isToolOnlyMessage = computed(() => (
+    Boolean(props.message.toolEvents?.length) &&
+    !props.message.content?.trim() &&
+    !props.message.think?.trim() &&
+    !props.message.images?.length &&
+    !props.message.files?.length &&
+    !props.message.attachments?.length
+));
+
 const canDeleteHistoryMessage = computed(() => (
-    props.message.isRemoteHistory === true && Boolean(props.message.memoryCreateId)
+    props.message.isRemoteHistory === true &&
+    Boolean(props.message.memoryCreateId) &&
+    !isToolOnlyMessage.value
 ));
 
 const isWaitingForResponse = computed(() => (

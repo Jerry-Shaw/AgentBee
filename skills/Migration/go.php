@@ -42,8 +42,7 @@ class go extends Factory
         $name = trim(fgets(STDIN));
 
         if ('' === $name) {
-            echo 'Username is needed!';
-            exit();
+            $name = WORKER_MAIN;
         }
 
         $this->utils = utils::new();

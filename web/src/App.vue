@@ -179,7 +179,8 @@ const previewFile = ref<ChatFile | null>(null);
 const subAgentPaneWidth = ref(readSubAgentPaneWidth());
 const isSubAgentResizing = ref(false);
 const visibleMessageCount = ref(20);
-let historyRestoreHeight: number | null = null;
+type ChatScrollAnchor = { element: HTMLElement; offset: number };
+let chatScrollAnchor: ChatScrollAnchor | null = null;
 let restoringHistoryScroll = false;
 const appVersion = __APP_VERSION__;
 
@@ -424,6 +425,7 @@ watch(() => localMainMessages.value.map(message => [message.id, message.content?
   maybeScrollAfterUpdate();
 });
 watch(() => sessions.activeSessionId.value, () => {
+  chatScrollAnchor = null;
   shouldAutoScroll.value = true;
   hasNewChatContent.value = false;
 });
@@ -535,6 +537,7 @@ function scrollToBottom() {
   if (!chatContainer.value) return;
   chatContainer.value.scrollTop = chatContainer.value.scrollHeight;
   shouldAutoScroll.value = true;
+  chatScrollAnchor = null;
   hasNewChatContent.value = false;
   lastChatScrollTop = chatContainer.value.scrollTop;
   lastChatScrollHeight = chatContainer.value.scrollHeight;
@@ -554,7 +557,7 @@ function onScroll() {
   if (!el) return;
   // Layout changes (images/tools/composer) must not change the user's follow choice.
   const layoutChanged = el.scrollHeight !== lastChatScrollHeight || el.clientHeight !== lastChatClientHeight;
-  if (!layoutChanged && !restoringHistoryScroll) {
+  if (!layoutChanged && !restoringHistoryScroll && el.scrollTop !== lastChatScrollTop) {
     if (el.scrollTop < lastChatScrollTop) pauseChatFollowing();
     else if (el.scrollHeight - el.scrollTop - el.clientHeight < 8) {
       shouldAutoScroll.value = true;
@@ -564,7 +567,9 @@ function onScroll() {
   lastChatScrollTop = el.scrollTop;
   lastChatScrollHeight = el.scrollHeight;
   lastChatClientHeight = el.clientHeight;
-  if (restoringHistoryScroll || el.scrollTop >= 80) return;
+  if (restoringHistoryScroll) return;
+  captureChatScrollAnchor();
+  if (el.scrollTop >= 80) return;
 
   if (hasOlderMessages.value) {
     preserveHistoryScrollAfterUpdate();
@@ -575,21 +580,41 @@ function onScroll() {
   requestMemoryHistory();
 }
 
+function captureChatScrollAnchor() {
+  const container = chatContainer.value;
+  if (!container) { chatScrollAnchor = null; return; }
+  const top = container.getBoundingClientRect().top;
+  const element = Array.from(container.querySelectorAll<HTMLElement>('[data-chat-anchor]'))
+    .find(item => item.getBoundingClientRect().bottom > top);
+  chatScrollAnchor = element ? { element, offset: element.getBoundingClientRect().top - top } : null;
+}
+
+function restoreChatScrollAnchor() {
+  const container = chatContainer.value;
+  const anchor = chatScrollAnchor;
+  if (!container || !anchor || !container.contains(anchor.element)) return;
+  const delta = anchor.element.getBoundingClientRect().top - container.getBoundingClientRect().top - anchor.offset;
+  if (Math.abs(delta) > 0.5) container.scrollTop += delta;
+  // A programmatic correction must not be mistaken for scrolling toward the bottom.
+  lastChatScrollTop = container.scrollTop;
+  lastChatScrollHeight = container.scrollHeight;
+  lastChatClientHeight = container.clientHeight;
+}
+
 function preserveHistoryScrollAfterUpdate() {
   const element = chatContainer.value;
   if (!element || restoringHistoryScroll) return;
-  historyRestoreHeight = element.scrollHeight;
+  pauseChatFollowing();
+  captureChatScrollAnchor();
+  const sessionId = sessions.activeSessionId.value;
   restoringHistoryScroll = true;
+  // Vue has patched the DOM here, but the browser has not painted it yet.
   nextTick(() => {
-    window.requestAnimationFrame(() => {
-      const current = chatContainer.value;
-      if (current && historyRestoreHeight !== null) {
-        current.scrollTop += current.scrollHeight - historyRestoreHeight;
-      }
-      historyRestoreHeight = null;
-      restoringHistoryScroll = false;
-      fillShortHistoryViewport();
-    });
+    if (element === chatContainer.value && sessionId === sessions.activeSessionId.value) {
+      restoreChatScrollAnchor();
+    }
+    restoringHistoryScroll = false;
+    fillShortHistoryViewport();
   });
 }
 
@@ -2001,7 +2026,9 @@ function handlePageShow(event: PageTransitionEvent) {
 
 onMounted(() => {
   contentResizeObserver = new ResizeObserver(() => {
-    if (shouldAutoScroll.value && !restoringHistoryScroll) scrollToBottom();
+    if (restoringHistoryScroll) return;
+    if (shouldAutoScroll.value) scrollToBottom();
+    else restoreChatScrollAnchor();
   });
   if (chatContents.value) contentResizeObserver.observe(chatContents.value);
   mobileMediaQuery = window.matchMedia(MOBILE_MEDIA_QUERY);
@@ -2413,7 +2440,7 @@ function redactConnectionUrl(value: string): string {
         :style="{ '--subagent-pane-width': `${subAgentPaneWidth}px` }"
       >
         <div class="chat-pane">
-          <section ref="chatContainer" class="chat-area" @scroll="onScroll"
+          <section ref="chatContainer" class="chat-area" style="overflow-anchor: none; scroll-behavior: auto" @scroll="onScroll"
             @wheel.passive="onChatWheel" @touchmove.passive="pauseChatFollowing"
             @keydown="onChatKeydown" @click.capture="onChatInteraction">
             <div ref="chatContents" class="chat-contents">
@@ -2446,11 +2473,13 @@ function redactConnectionUrl(value: string): string {
             <template v-for="item in visibleChatItems" :key="item.key">
               <SystemLogGroup
                 v-if="item.type === 'system-group'"
+                :data-chat-anchor="item.key"
                 :labels="t"
                 :messages="item.messages"
               />
               <ChatMessage
                 v-else
+                :data-chat-anchor="item.key"
                 :labels="t"
                 :message="item.message"
                 :show-debug-info="showDebugInfo"

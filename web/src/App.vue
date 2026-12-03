@@ -1979,8 +1979,8 @@ function reloadActiveSessionHistory() {
 }
 
 function handlePageHide(event: PageTransitionEvent) {
-  // Flush the pending stream buffer before taking the local storage snapshot.
-  // Refresh/navigation must not delete messages that history has not saved yet.
+  // Persist only unfinished stream checkpoints, never the local chat history.
+  // Keep the received prefix across reloads; subsequent events append by messageId.
   agent.flushPendingStreamUpdates();
   sessions.registerSession();
   if (event.persisted) return;

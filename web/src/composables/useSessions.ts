@@ -5,10 +5,9 @@ const STORAGE_KEY = 'agentbee.sessions.v3';
 const LEGACY_STORAGE_KEY = 'agentbee.sessions.v2';
 const SINGLE_SESSION_STORAGE_KEY = 'agentbee.session.v1';
 const DEFAULT_TITLE = 'New conversation';
-const MAX_SAVE_ATTEMPTS = 12;
-const MAX_STORED_MESSAGES = 50;
-const MAX_STORED_SESSIONS = 30;
-const MIN_STORED_MESSAGES = 6;
+// Not a history cache: only unfinished stream checkpoints survive a reload.
+const STREAM_STORAGE_KEY = 'agentbee.stream-recovery.v1';
+const STREAM_RECOVERY_TTL_MS = 24 * 60 * 60 * 1000;
 const SAVE_DEBOUNCE_MS = 650;
 /** 会话标题取第一句话的前 8 个字，与后端命名规则保持一致。 */
 const SESSION_TITLE_LENGTH = 8;
@@ -135,10 +134,11 @@ export function useSessions(options: UseSessionsOptions = {}) {
     initialPlacementPending = true;
     localStorage.removeItem(LEGACY_STORAGE_KEY);
     localStorage.removeItem(SINGLE_SESSION_STORAGE_KEY);
+    localStorage.removeItem(STORAGE_KEY);
     // 顺手清掉历史遗留的空壳（含早期版本存下来的兜底占位、以及没用过的「新建会话」）：
     // 不清就会每次打开都看见一条凭空多出来的空会话（连不上后端时也一样）。
     sessions.value = restoreSessions().filter((session) => !isUnusedEmptySession(session));
-    // 缓存里的顺序也按最后活动时间重排，保证离线打开时也是最新的在前。
+    // Only unfinished stream checkpoints are restored; history comes from the API.
     reorderSessions();
     activeSessionId.value = sessions.value.length ? sessions.value[0].id : '';
     // 本地一条都没有时，兜底会话必须是干净的：否则会把上一轮的残留消息渲染出来。
@@ -150,29 +150,17 @@ export function useSessions(options: UseSessionsOptions = {}) {
     if (storageDisabled) return;
     clearSaveTimer();
 
-    // 空壳永远不落盘（兜底占位、以及用户点出来但一句话都没说的「新建会话」）：
-    // 存进 localStorage 就会在刷新后「复活」成一条空会话，看起来像打开时被自动新建了。
-    let snapshot = createStorageSnapshot(
-      sessions.value.filter((session) => !isUnusedEmptySession(session)),
-    );
-
-    for (let attempt = 0; attempt < MAX_SAVE_ATTEMPTS; attempt += 1) {
-      try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(snapshot));
-        return;
-      } catch (error) {
-        if (!isStorageQuotaError(error)) throw error;
-
-        const pruned = pruneSessions(snapshot);
-        if (pruned === snapshot) {
-          console.warn('AgentBee local chat history is too large to save even after pruning.');
-          return;
-        }
-        snapshot = pruned;
-      }
+    const snapshot = createStorageSnapshot(sessions.value);
+    try {
+      if (!snapshot.length) localStorage.removeItem(STREAM_STORAGE_KEY);
+      else localStorage.setItem(STREAM_STORAGE_KEY, JSON.stringify({
+        expiresAt: Date.now() + STREAM_RECOVERY_TTL_MS,
+        sessions: snapshot,
+      }));
+    } catch (error) {
+      // Never truncate a stream prefix silently to fit the storage quota.
+      console.warn('AgentBee could not save unfinished stream recovery data.', error);
     }
-
-    console.warn('AgentBee local chat history save reached the pruning retry limit.');
   }
 
   function scheduleCreateSession() {
@@ -193,6 +181,7 @@ export function useSessions(options: UseSessionsOptions = {}) {
     localStorage.removeItem(LEGACY_STORAGE_KEY);
     localStorage.removeItem(SINGLE_SESSION_STORAGE_KEY);
     localStorage.removeItem(STORAGE_KEY);
+    localStorage.removeItem(STREAM_STORAGE_KEY);
     sessions.value = [];
     activeSessionId.value = '';
     fallbackSession.value = createEmptySession(resolveDefaultTitle());
@@ -563,77 +552,6 @@ function createEmptySession(title: string = DEFAULT_TITLE, keepEmpty = false): C
   };
 }
 
-function createStorageSnapshot(list: ChatSession[]): ChatSession[] {
-  return list
-    .slice(0, MAX_STORED_SESSIONS)
-    .map((session) => ({
-      ...session,
-      messages: getStorableMessages(session.messages),
-    }));
-}
-
-// Empty assistant placeholders are runtime-only, regardless of their final status.
-// Keep actual assistant output (including tool events), not standalone UI/log roles.
-function isDurableChatMessage(message: ChatMessage): boolean {
-  if (message.role === 'user') return true;
-  if (message.role !== 'assistant') return false;
-  return Boolean(
-    message.content?.trim() ||
-    message.think?.trim() ||
-    message.attachments?.length ||
-    message.images?.length ||
-    message.files?.length ||
-    message.toolEvents?.length
-  );
-}
-
-function getStorableMessages(messages: ChatMessage[]): ChatMessage[] {
-  return messages
-    .filter((message) => !message.isRemoteHistory && isDurableChatMessage(message))
-    .slice(-MAX_STORED_MESSAGES)
-    .map(({ memoryCreateId: _memoryCreateId, isRemoteHistory: _isRemoteHistory, ...message }) => message);
-}
-
-function pruneSessions(list: ChatSession[]): ChatSession[] {
-  const prunedMessages = list.map((session) => {
-    if (session.messages.length <= MIN_STORED_MESSAGES) return session;
-    const keepCount = Math.max(
-      MIN_STORED_MESSAGES,
-      Math.ceil(session.messages.length * 0.7),
-    );
-    return { ...session, messages: session.messages.slice(-keepCount) };
-  });
-
-  if (list.length <= 1) return prunedMessages === list ? list : prunedMessages;
-  return prunedMessages.slice(0, Math.max(1, Math.ceil(list.length * 0.7)));
-}
-
-function restoreSessions(): ChatSession[] {
-  const raw = localStorage.getItem(STORAGE_KEY);
-  if (!raw) return [];
-
-  try {
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter(isRestorableSession).map((session) => ({
-      ...session,
-      // Diagnostics and empty assistant placeholders belong only to this browser run.
-      // Also filter old snapshots without losing actual chat/stream/tool output.
-      messages: Array.isArray(session.messages)
-        ? session.messages.filter(isDurableChatMessage)
-        : [],
-    }));
-  } catch {
-    return [];
-  }
-}
-
-function isRestorableSession(value: unknown): value is ChatSession {
-  if (!value || typeof value !== 'object') return false;
-  const session = value as Partial<ChatSession>;
-  return typeof session.id === 'string' && session.id.length > 0;
-}
-
 function toIsoTime(value: string | number | undefined): string {
   if (typeof value === 'number' && Number.isFinite(value)) {
     return new Date(value * 1000).toISOString();
@@ -645,12 +563,41 @@ function toIsoTime(value: string | number | undefined): string {
   return '';
 }
 
-function isStorageQuotaError(error: unknown): boolean {
-  if (!(error instanceof DOMException)) return false;
-  return (
-    error.name === 'QuotaExceededError' ||
-    error.name === 'NS_ERROR_DOM_QUOTA_REACHED' ||
-    error.code === 22 ||
-    error.code === 1014
-  );
+function createStorageSnapshot(list: ChatSession[]): ChatSession[] {
+  return list.flatMap((session) => {
+    const pendingIds = new Set(session.messages
+      .filter((message) => !message.isRemoteHistory && message.role === 'assistant'
+        && message.status === 'loading' && message.messageId)
+      .map((message) => message.messageId!));
+    if (!pendingIds.size) return [];
+    const messages = session.messages.filter((message) => (
+      !message.isRemoteHistory && Boolean(message.messageId && pendingIds.has(message.messageId))
+      && (message.role === 'user' || message.role === 'assistant')
+    ));
+    return [{ ...session, messages }];
+  });
 }
+
+function restoreSessions(): ChatSession[] {
+  try {
+    const raw = localStorage.getItem(STREAM_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!parsed || !Number.isFinite(parsed.expiresAt) || parsed.expiresAt <= Date.now()
+      || !Array.isArray(parsed.sessions)) {
+      localStorage.removeItem(STREAM_STORAGE_KEY);
+      return [];
+    }
+    return createStorageSnapshot(parsed.sessions.filter((value: unknown): value is ChatSession => {
+      if (!value || typeof value !== 'object') return false;
+      const session = value as Partial<ChatSession>;
+      return typeof session.id === 'string' && Boolean(session.id)
+        && Array.isArray(session.messages)
+        && session.messages.every((message) => message && typeof message.id === 'string');
+    }));
+  } catch {
+    return [];
+  }
+}
+
+

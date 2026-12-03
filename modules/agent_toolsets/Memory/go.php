@@ -975,18 +975,22 @@ class go extends Factory
             ];
 
             if ($task['repeat']) {
-                // Recurring task: calculate next run time
-                $next_run = $task['run_at'] + $task['interval'];
+                $interval  = (int)$task['interval'];
+                $base_time = (int)$task['run_at'];
+                $next_time = $base_time + $interval;
 
-                // Avoid infinite backlog: if next_run still <= now, jump to now + interval
-                if ($next_run <= $now) {
-                    $next_run = $now + $task['interval'];
+                if ($next_time <= $now) {
+                    $periods   = intdiv($now - $base_time, $interval) + 1;
+                    $next_time = $base_time + $periods * $interval;
                 }
 
+                // Update next run time
                 $this->libSQLite->table('agent_task')
                     ->where(['create_id', '=', $task['create_id']])
-                    ->update(['run_at' => $next_run])
+                    ->update(['run_at' => $next_time])
                     ->execute();
+
+                unset($interval, $base_time, $next_time);
             } else {
                 // One-time task: delete it
                 $this->libSQLite->table('agent_task')
@@ -996,7 +1000,7 @@ class go extends Factory
             }
         }
 
-        unset($session_id, $now, $tasks, $key, $task, $next_run);
+        unset($session_id, $now, $tasks, $key, $task);
         return $result;
     }
 

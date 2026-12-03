@@ -28,6 +28,7 @@ use Nervsys\Ext\libSQLite;
 
 class go extends Factory
 {
+    public utils     $utils;
     public libPDO    $libPDO;
     public libSQLite $libSQLite;
 
@@ -37,7 +38,25 @@ class go extends Factory
      */
     public function __construct()
     {
-        $db_file      = utils::new()->app->root_path . DIRECTORY_SEPARATOR . 'memory' . DIRECTORY_SEPARATOR . 'agent_memory.db';
+        echo 'Your Name: ';
+        $name = trim(fgets(STDIN));
+
+        if ('' === $name) {
+            echo 'Username is needed!';
+            exit();
+        }
+
+        $this->utils = utils::new();
+
+        $db_file = $this->utils->config->base_path . DIRECTORY_SEPARATOR . $name . DIRECTORY_SEPARATOR . 'memory' . DIRECTORY_SEPARATOR . 'memory.db';
+
+        if (!is_file($db_file)) {
+            echo 'Memory file not found!';
+            exit();
+        }
+
+        echo 'Memory file found. Starting migration...' . PHP_EOL;
+
         $this->libPDO = libPDO::new('sqlite', $db_file);
         $this->libPDO->connect();
 
@@ -46,8 +65,9 @@ class go extends Factory
         $this->libSQLite->autoCleanup();
 
         $this->libSQLite->pdo->setAttribute(\PDO::ATTR_EMULATE_PREPARES, true);
-        $this->libSQLite->exec('PRAGMA strict=OFF');
-        $this->libSQLite->exec('PRAGMA journal_mode=WAL');
+        $this->libSQLite->exec('PRAGMA journal_mode = WAL');
+        $this->libSQLite->exec('PRAGMA synchronous = NORMAL');
+        $this->libSQLite->exec('PRAGMA wal_checkpoint(TRUNCATE)');
         $this->libSQLite->exec('PRAGMA busy_timeout = 5000');
         $this->libSQLite->exec('PRAGMA cache_size = -4000');
     }
@@ -58,7 +78,6 @@ class go extends Factory
      */
     public function memoryToChat(): void
     {
-        $utils = utils::new();
         $query = $this->libSQLite->query('SELECT create_id,session_id,role,content FROM agent_memory');
 
         while ($row = $query->fetch()) {
@@ -71,7 +90,7 @@ class go extends Factory
                     ->insert([
                         'create_id'   => $row['create_id'],
                         'session_id'  => $row['session_id'],
-                        'message_id'  => $utils->UUIDv4(),
+                        'message_id'  => $this->utils->UUIDv4(),
                         'worker_name' => WORKER_MAIN,
                         'type'        => 0,
                         'role'        => $row['role'],

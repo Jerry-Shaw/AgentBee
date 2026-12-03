@@ -5,9 +5,8 @@ const STORAGE_KEY = 'agentbee.sessions.v3';
 const LEGACY_STORAGE_KEY = 'agentbee.sessions.v2';
 const SINGLE_SESSION_STORAGE_KEY = 'agentbee.session.v1';
 const DEFAULT_TITLE = 'New conversation';
-// Not a history cache: only unfinished stream checkpoints survive a reload.
+// Legacy recovery data must never be restored as live messages.
 const STREAM_STORAGE_KEY = 'agentbee.stream-recovery.v1';
-const STREAM_RECOVERY_TTL_MS = 24 * 60 * 60 * 1000;
 const SAVE_DEBOUNCE_MS = 650;
 /** 会话标题取第一句话的前 8 个字，与后端命名规则保持一致。 */
 const SESSION_TITLE_LENGTH = 8;
@@ -135,10 +134,10 @@ export function useSessions(options: UseSessionsOptions = {}) {
     localStorage.removeItem(LEGACY_STORAGE_KEY);
     localStorage.removeItem(SINGLE_SESSION_STORAGE_KEY);
     localStorage.removeItem(STORAGE_KEY);
-    // 顺手清掉历史遗留的空壳（含早期版本存下来的兜底占位、以及没用过的「新建会话」）：
-    // 不清就会每次打开都看见一条凭空多出来的空会话（连不上后端时也一样）。
-    sessions.value = restoreSessions().filter((session) => !isUnusedEmptySession(session));
-    // Only unfinished stream checkpoints are restored; history comes from the API.
+    localStorage.removeItem(STREAM_STORAGE_KEY);
+    // Browser storage is not authoritative for task liveness or deleted history.
+    // Start clean; history is loaded from the server, streams stay in page memory.
+    sessions.value = [];
     reorderSessions();
     activeSessionId.value = sessions.value.length ? sessions.value[0].id : '';
     // 本地一条都没有时，兜底会话必须是干净的：否则会把上一轮的残留消息渲染出来。
@@ -150,17 +149,9 @@ export function useSessions(options: UseSessionsOptions = {}) {
     if (storageDisabled) return;
     clearSaveTimer();
 
-    const snapshot = createStorageSnapshot(sessions.value);
-    try {
-      if (!snapshot.length) localStorage.removeItem(STREAM_STORAGE_KEY);
-      else localStorage.setItem(STREAM_STORAGE_KEY, JSON.stringify({
-        expiresAt: Date.now() + STREAM_RECOVERY_TTL_MS,
-        sessions: snapshot,
-      }));
-    } catch (error) {
-      // Never truncate a stream prefix silently to fit the storage quota.
-      console.warn('AgentBee could not save unfinished stream recovery data.', error);
-    }
+    // Keep the call contract for message updates, but never persist chat data.
+    // In particular, a missed stream-end event must not survive a reload.
+
   }
 
   function scheduleCreateSession() {
@@ -563,41 +554,6 @@ function toIsoTime(value: string | number | undefined): string {
   return '';
 }
 
-function createStorageSnapshot(list: ChatSession[]): ChatSession[] {
-  return list.flatMap((session) => {
-    const pendingIds = new Set(session.messages
-      .filter((message) => !message.isRemoteHistory && message.role === 'assistant'
-        && message.status === 'loading' && message.messageId)
-      .map((message) => message.messageId!));
-    if (!pendingIds.size) return [];
-    const messages = session.messages.filter((message) => (
-      !message.isRemoteHistory && Boolean(message.messageId && pendingIds.has(message.messageId))
-      && (message.role === 'user' || message.role === 'assistant')
-    ));
-    return [{ ...session, messages }];
-  });
-}
 
-function restoreSessions(): ChatSession[] {
-  try {
-    const raw = localStorage.getItem(STREAM_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    if (!parsed || !Number.isFinite(parsed.expiresAt) || parsed.expiresAt <= Date.now()
-      || !Array.isArray(parsed.sessions)) {
-      localStorage.removeItem(STREAM_STORAGE_KEY);
-      return [];
-    }
-    return createStorageSnapshot(parsed.sessions.filter((value: unknown): value is ChatSession => {
-      if (!value || typeof value !== 'object') return false;
-      const session = value as Partial<ChatSession>;
-      return typeof session.id === 'string' && Boolean(session.id)
-        && Array.isArray(session.messages)
-        && session.messages.every((message) => message && typeof message.id === 'string');
-    }));
-  } catch {
-    return [];
-  }
-}
 
 

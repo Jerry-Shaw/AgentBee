@@ -36,7 +36,15 @@ $root = dirname(__DIR__, 1);
 $ns = new Nervsys\NS($root, 'skills', App::MODE_MODULE);
 
 if (isset($_SERVER['argv'][2]) && '' !== $_SERVER['argv'][2]) {
-    $ns->IOData->src_input['name'] = trim($_SERVER['argv'][2]);
+    $ns->IOData->src_input['user'] = trim($_SERVER['argv'][2]);
+} else {
+    $user = getenv('user');
+
+    if (false !== $user && '' !== $user) {
+        $ns->IOData->src_input['user'] = $user;
+    }
+
+    unset($user);
 }
 
 if (isset($_SERVER['argv'][3]) && is_numeric($_SERVER['argv'][3])) {

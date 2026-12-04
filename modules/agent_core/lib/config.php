@@ -55,7 +55,7 @@ class config extends Factory
         $this->IOData   = IOData::new();
         $this->libCrypt = libCrypt::new()->bindKeygen(libKeygen::new());
 
-        $this->user_name   = $this->IOData->src_input['name'] ?? WORKER_MAIN;
+        $this->user_name   = $this->IOData->src_input['user'] ?? WORKER_MAIN;
         $this->base_path   = $this->app->root_path . DIRECTORY_SEPARATOR . 'user';
         $this->user_path   = $this->base_path . DIRECTORY_SEPARATOR . $this->user_name;
         $this->proc_path   = $this->user_path . DIRECTORY_SEPARATOR . '.proc';
@@ -67,6 +67,8 @@ class config extends Factory
         }
 
         $this->hardware_hash = OSMgr::new()->getHwHash();
+
+        putenv('user=' . $this->user_name);
     }
 
     /**

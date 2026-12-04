@@ -35,6 +35,7 @@ class config extends Factory
 
     public int $user_port = 0;
 
+    public string $user_name     = '';
     public string $base_path     = '';
     public string $user_path     = '';
     public string $proc_path     = '';
@@ -54,8 +55,9 @@ class config extends Factory
         $this->IOData   = IOData::new();
         $this->libCrypt = libCrypt::new()->bindKeygen(libKeygen::new());
 
+        $this->user_name   = $this->IOData->src_input['name'] ?? WORKER_MAIN;
         $this->base_path   = $this->app->root_path . DIRECTORY_SEPARATOR . 'user';
-        $this->user_path   = $this->base_path . DIRECTORY_SEPARATOR . ($this->IOData->src_input['name'] ?? WORKER_MAIN);
+        $this->user_path   = $this->base_path . DIRECTORY_SEPARATOR . $this->user_name;
         $this->proc_path   = $this->user_path . DIRECTORY_SEPARATOR . '.proc';
         $this->config_path = $this->user_path . DIRECTORY_SEPARATOR . 'config';
         $this->config_file = $this->config_path . DIRECTORY_SEPARATOR . WORKER_MAIN . '.json';

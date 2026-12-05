@@ -143,8 +143,8 @@ final class core extends Factory
      */
     public function execTools(string $call_id, string $call_name, array $tool_call_args): array
     {
-        $this->IOData->src_cmd  = $call_name;
-        $this->IOData->src_argv = $tool_call_args;
+        $this->IOData->src_cmd   = $call_name;
+        $this->IOData->src_input = $tool_call_args;
 
         [$module_name, $method_name] = explode('-', $call_name);
 
@@ -157,8 +157,8 @@ final class core extends Factory
             throw new \RuntimeException(json_last_error_msg());
         }
 
-        $this->IOData->src_cmd  = '';
-        $this->IOData->src_argv = [];
+        $this->IOData->src_cmd   = '';
+        $this->IOData->src_input = [];
 
         $results = [
             'id'      => $call_id,

@@ -55,15 +55,24 @@ class config extends Factory
         $this->IOData   = IOData::new();
         $this->libCrypt = libCrypt::new()->bindKeygen(libKeygen::new());
 
-        $this->user_name   = $this->IOData->src_input['user'] ?? WORKER_MAIN;
+        $this->user_name   = getenv('user') ?: ($this->IOData->src_argv[0] ?? WORKER_MAIN);
         $this->base_path   = $this->app->root_path . DIRECTORY_SEPARATOR . 'user';
         $this->user_path   = $this->base_path . DIRECTORY_SEPARATOR . $this->user_name;
         $this->proc_path   = $this->user_path . DIRECTORY_SEPARATOR . '.proc';
         $this->config_path = $this->user_path . DIRECTORY_SEPARATOR . 'config';
         $this->config_file = $this->config_path . DIRECTORY_SEPARATOR . WORKER_MAIN . '.json';
 
-        if (isset($this->IOData->src_input['port'])) {
-            $this->user_port = $this->IOData->src_input['port'];
+        if (isset($this->IOData->src_argv[1]) && is_numeric($this->IOData->src_argv[1])) {
+            $user_port = (int)$this->IOData->src_argv[1];
+
+            if (0 < $user_port && 65536 > $user_port) {
+                $this->user_port = $user_port;
+            } else {
+                echo 'PORT ERROR! MUST between 1 and 65535.';
+                exit;
+            }
+
+            unset($user_port);
         }
 
         $this->hardware_hash = OSMgr::new()->getHwHash();

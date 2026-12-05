@@ -96,7 +96,7 @@ class skills
                     'type'       => 'object',
                     'properties' => [
                         'file_path'     => ['type' => 'string', 'description' => '本地文件路径。'],
-                        'read_range'    => ['type' => 'array', 'items' => ['type' => 'integer'], 'default' => [1, 200], 'description' => '文本：[起始行,结束行]，从1开始，含首尾。二进制：[偏移,字节数]，非负；偏移从0开始，字节数省略或0=至末尾，默认值跳过首字节。[]=全文，越界截至EOF；图片忽略。'],
+                        'read_range'    => ['type' => 'array', 'items' => ['type' => 'integer'], 'default' => [1, 200], 'description' => '文本：[起始行,结束行]，1起含首尾；或[负偏移,行数]，-1为末行，行数省略/0读至末尾，起点越界取首行，按原序读取。二进制：[偏移,字节数]，非负；偏移从0开始，字节数省略或0=至末尾，默认值跳过首字节。[]=全文，越界截至EOF；图片忽略。'],
                         'pattern'       => ['type' => 'string', 'default' => '', 'description' => '范围内逐行字面搜索，忽略大小写，禁止换行/NUL；空=读取。二进制须为空，图片忽略。'],
                         'context_lines' => ['type' => 'array', 'items' => ['type' => 'integer'], 'default' => [3, 3], 'description' => '搜索上下文[前行数,后行数]，须为两个非负整数；限于read_range，重叠去重。普通文本读取仍校验；图片、二进制忽略。'],
                         'render_image'  => ['type' => 'boolean', 'default' => false, 'description' => '图片是否同时展示给用户；不影响模型载入，其他文件忽略。']

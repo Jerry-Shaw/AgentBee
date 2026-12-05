@@ -109,14 +109,15 @@ class handler extends Factory
                     [] !== $range
                     && (
                         !array_is_list($range)
-                        || 2 !== count($range)
+                        || 2 < count($range)
                         || !is_int($range[0])
-                        || !is_int($range[1])
-                        || 1 > $range[0]
-                        || $range[1] < $range[0]
+                        || 0 === $range[0]
+                        || (2 === count($range) && !is_int($range[1]))
+                        || (0 < $range[0] && (2 !== count($range) || $range[1] < $range[0]))
+                        || (0 > $range[0] && 2 === count($range) && 0 > $range[1])
                     )
                 ) {
-                    return ['status' => 'error', 'error' => 'read_range为[]或[起始行,结束行]，1≤起始行≤结束行'];
+                    return ['status' => 'error', 'error' => 'read_range为[]、[起始行,结束行](1≤起始≤结束)或[负偏移,行数]；行数非负，省略或0=至末尾'];
                 }
 
                 if (
@@ -137,7 +138,9 @@ class handler extends Factory
                     return ['status' => 'error', 'error' => '文件定位失败：' . $file_path];
                 }
 
-                $result = $this->readTextFile($handle, $file_path, $range, $pattern, $context);
+                $result = isset($range[0]) && 0 > $range[0]
+                    ? $this->readTextFileFromEnd($handle, $file_path, $range, $pattern, $context)
+                    : $this->readTextFile($handle, $file_path, $range, $pattern, $context);
             }
         } finally {
             fclose($handle);
@@ -393,12 +396,161 @@ class handler extends Factory
     }
 
     /**
+     * @param        $handle
+     * @param string $file_path
+     * @param array  $range
+     * @param string $pattern
+     * @param array  $context
+     *
+     * @return array|string[]
+     */
+    private function readTextFileFromEnd($handle, string $file_path, array $range, string $pattern, array $context): array
+    {
+        $offsets = [];
+
+        while (true) {
+            $offset = ftell($handle);
+
+            if (false === $offset) {
+                return ['status' => 'error', 'error' => '文件定位失败：' . $file_path];
+            }
+
+            $result = $this->readTextLine($handle, false, true);
+
+            if (false === $result['line']) {
+                if ('' !== $result['error']) {
+                    return ['status' => 'error', 'error' => '第' . (count($offsets) + 1) . '行：' . $result['error']];
+                }
+
+                break;
+            }
+
+            $offsets[] = $offset;
+        }
+
+        $total_lines = count($offsets);
+        $start       = max(1, $total_lines + $range[0] + 1);
+        $limit       = $range[1] ?? 0;
+        $end         = 0 === $limit ? $total_lines : $start + min($limit, max(0, $total_lines - $start + 1)) - 1;
+
+        if (0 < $total_lines && 0 !== fseek($handle, $offsets[$start - 1])) {
+            return ['status' => 'error', 'error' => '文件定位失败：' . $file_path];
+        }
+
+        unset($offsets, $offset, $limit);
+
+        $total     = $start - 1;
+        $matches   = 0;
+        $remaining = 0;
+        $previous  = [];
+        $output    = [];
+        $matched   = [];
+
+        while ($total < $end) {
+            $result = $this->readTextLine($handle, true);
+
+            if (false === $result['line']) {
+                if ('' !== $result['error']) {
+                    return ['status' => 'error', 'error' => '第' . ($total + 1) . '行：' . $result['error']];
+                }
+
+                break;
+            }
+
+            ++$total;
+
+            $line = $result['line'];
+
+            if (1 === $total && str_starts_with($line, "\xEF\xBB\xBF")) {
+                $line = substr($line, 3);
+            }
+
+            if (str_ends_with($line, "\n")) {
+                $line = substr($line, 0, -1);
+            }
+
+            if ($total < $start || $total > $end) {
+                continue;
+            }
+
+            if ('' === $pattern) {
+                $output[$total] = $line;
+                continue;
+            }
+
+            if (false !== mb_stripos($line, $pattern, 0, 'UTF-8')) {
+                ++$matches;
+
+                foreach ($previous as $number => $text) {
+                    $output[$number] ??= $text;
+                }
+
+                $output[$total]  = $line;
+                $matched[$total] = true;
+
+                $remaining = $context[1];
+            } elseif (0 < $remaining) {
+                $output[$total] = $line;
+                --$remaining;
+            }
+
+            if (0 < $context[0]) {
+                $previous[$total] = $line;
+
+                if (count($previous) > $context[0]) {
+                    unset($previous[array_key_first($previous)]);
+                }
+            }
+        }
+
+        $result = [
+            'status'      => 'success',
+            'file_type'   => 'text',
+            'file_path'   => $file_path,
+            'total_lines' => $total_lines,
+            'content'     => ''
+        ];
+
+        if ('' !== $pattern) {
+            $result['total_matches'] = $matches;
+        }
+
+        if ([] === $output) {
+            if (0 < $total && $start > $total) {
+                $result['message'] = '起始行超出总行数';
+            } elseif ('' !== $pattern) {
+                $result['message'] = '范围内无匹配行';
+            }
+
+            return $result;
+        }
+
+        $formatted = [];
+        $last      = 0;
+
+        foreach ($output as $number => $text) {
+            if (0 < $last && $number > $last + 1) {
+                $formatted[] = '...';
+            }
+
+            $formatted[] = (isset($matched[$number]) ? 'MATCH ' : '') . 'LINE ' . $number . ': ' . $text;
+            $last        = $number;
+        }
+
+        $result['content'] = implode("\n", $formatted);
+
+        unset($handle, $file_path, $range, $pattern, $context, $start, $end, $total, $matches, $remaining, $previous, $output, $matched, $line, $number, $text, $formatted, $last);
+        return $result;
+    }
+
+    /**
      * @param      $handle
      * @param bool $tolerant
+     * @param bool $raw //Skip encoding checks when indexing byte offsets.
      *
      * @return array
      */
-    private function readTextLine($handle, bool $tolerant = false): array
+    private function readTextLine($handle, bool $tolerant = false, bool $raw = false): array
     {
         $bytes = 16777216; // max line bytes 16MB
         $line  = fgets($handle, $bytes + 3);
@@ -425,7 +577,7 @@ class handler extends Factory
             } catch (\Throwable) {
                 return ['line' => false, 'error' => '文本编码转换失败'];
             }
-        } elseif (!mb_check_encoding($line, 'UTF-8') || str_contains($line, "\0")) {
+        } elseif (!$raw && (!mb_check_encoding($line, 'UTF-8') || str_contains($line, "\0"))) {
             return ['line' => false, 'error' => '仅支持不含NUL的UTF-8文本'];
         }
 

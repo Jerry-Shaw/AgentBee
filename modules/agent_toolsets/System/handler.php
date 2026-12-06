@@ -117,7 +117,7 @@ class handler extends Factory
                         || (0 > $range[0] && 2 === count($range) && 0 > $range[1])
                     )
                 ) {
-                    return ['status' => 'error', 'error' => 'read_range为[]、[起始行,结束行](1≤起始≤结束)或[负偏移,行数]；行数非负，省略或0=至末尾'];
+                    return ['status' => 'error', 'error' => 'read_range格式错误。支持：1、[起始行，结束行](1≤起始≤结束)；2、[倒数行号，读取行数](首项为负数，为从末尾往前数的行号；行数传0为读至末尾)。'];
                 }
 
                 if (

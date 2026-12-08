@@ -82,7 +82,7 @@ class handler extends Factory
             $payload_data['file_path'] = $file_path;
 
             if ('' !== $agent_core->core->utils->getImageType($file_sample)) {
-                $result = $this->readImage($payload_data, $agent_core);
+                $result = $this->readImage($payload_data, $agent_core, $handle);
             } elseif (str_contains($file_sample, "\0")) {
                 $range = $payload_data['read_range'];
 
@@ -130,7 +130,7 @@ class handler extends Factory
                     return ['status' => 'error', 'error' => 'context_lines为[上文行数,下文行数]，须为两个非负整数'];
                 }
 
-                if (false !== strpbrk($pattern, "\r\n\0")) {
+                if (!mb_check_encoding($pattern, 'UTF-8') || false !== strpbrk($pattern, "\r\n\0")) {
                     return ['status' => 'error', 'error' => 'pattern须为不含换行和NUL的UTF-8文本'];
                 }
 
@@ -193,7 +193,7 @@ class handler extends Factory
                 try {
                     $mkdir = mkdir($file_dir, 0777, true);
                 } catch (\Throwable) {
-                    $mkdir = true;
+                    $mkdir = is_dir($file_dir);
                 }
 
                 if (!$mkdir) {
@@ -240,10 +240,22 @@ class handler extends Factory
 
             $bytes_written = ftell($temp_handle);
 
+            if ($exists) {
+                try {
+                    $file_perms = fileperms($file_path);
+                } catch (\Throwable) {
+                    $file_perms = false;
+                }
+            } else {
+                $file_perms = false;
+            }
+
             fclose($temp_handle);
             $temp_handle = false;
             fclose($source_handle);
             $source_handle = false;
+
+            $this->applyFilePerms($temp_path, $file_perms);
 
             if (false === $bytes_written || !@rename($temp_path, $file_path)) {
                 return ['status' => 'error', 'error' => '无法提交编辑文件，目标文件未改'];
@@ -274,7 +286,7 @@ class handler extends Factory
                 unlink($temp_path);
             }
 
-            unset($payload_data, $agent_core, $source_handle, $temp_handle, $temp_path, $edits, $index, $edit, $error, $file_path, $file_dir, $exists, $results, $result, $bytes_written);
+            unset($payload_data, $agent_core, $source_handle, $temp_handle, $temp_path, $edits, $index, $edit, $error, $file_path, $file_path, $file_dir, $exists, $results, $result, $bytes_written, $file_perms);
         }
     }
 
@@ -568,10 +580,10 @@ class handler extends Factory
 
         if ($tolerant) {
             try {
-                $detected = mb_detect_encoding($line, ['GB18030', 'UTF-8', 'BIG-5', 'ASCII'], true);
-                $line     = iconv($detected ?: 'UTF-8', 'UTF-8//IGNORE', $line) ?: '';
+                $detected = mb_check_encoding($line, 'UTF-8') ? 'UTF-8' : mb_detect_encoding($line, ['GB18030', 'BIG-5', 'ASCII'], true);
+                $line     = iconv($detected ?: 'UTF-8', 'UTF-8//IGNORE', $line);
 
-                if ('' === $line) {
+                if (false === $line || '' === $line) {
                     throw new \RuntimeException('文本编码转换失败');
                 }
             } catch (\Throwable) {
@@ -598,15 +610,19 @@ class handler extends Factory
     /**
      * @param array      $payload_data
      * @param agent_core $agent_core
+     * @param            $handle
      *
      * @return array|string[]
      * @throws \Random\RandomException
      * @throws \ReflectionException
      */
-    private function readImage(array $payload_data, agent_core $agent_core): array
+    private function readImage(array $payload_data, agent_core $agent_core, $handle): array
     {
-        $file_path  = $payload_data['file_path'];
-        $image_info = getimagesize($file_path);
+        if (!rewind($handle) || false === ($binary_data = stream_get_contents($handle))) {
+            return ['status' => 'error', 'error' => '图片读取失败'];
+        }
+
+        $image_info = getimagesizefromstring($binary_data);
 
         if (false === $image_info) {
             return ['status' => 'error', 'error' => '图片无法识别或格式不支持'];
@@ -616,14 +632,9 @@ class handler extends Factory
             return ['status' => 'error', 'error' => '图片格式不支持：' . $image_info['mime']];
         }
 
-        $filename    = basename($file_path);
-        $binary_data = file_get_contents($file_path);
-
-        if (false === $binary_data) {
-            return ['status' => 'error', 'error' => '图片读取失败：' . $file_path];
-        }
-
-        $data_url = $agent_core->core->utils->resizeImage($binary_data);
+        $file_path = $payload_data['file_path'];
+        $filename  = basename($file_path);
+        $data_url  = $agent_core->core->utils->resizeImage($binary_data);
 
         $agent_core->core->context->addUserMessage(
             $payload_data['session_id'],
@@ -665,6 +676,8 @@ class handler extends Factory
                     ]
                 ]
             );
+
+            unset($message);
         }
 
         $result = [
@@ -677,7 +690,7 @@ class handler extends Factory
             'message'   => '图片已载入上下文'
         ];
 
-        unset($payload_data, $agent_core, $file_path, $image_info, $filename, $binary_data, $data_url, $message);
+        unset($payload_data, $agent_core, $handle, $binary_data, $image_info, $file_path, $filename, $data_url);
         return $result;
     }
 
@@ -768,16 +781,10 @@ class handler extends Factory
             return is_string($edit['new'] ?? null) ? '' : 'new须为Base64字符串';
         }
 
-        $allowed = match ($op) {
-            'write' => ['op', 'new'],
-            'replace' => ['op', 'old', 'new', 'limit'],
-            'insert_lines' => ['op', 'line', 'new'],
-            'replace_lines' => ['op', 'start', 'end', 'new'],
-            default => []
-        };
+        $ops = ['write', 'replace', 'insert_lines', 'replace_lines'];
 
-        if ([] === $allowed) {
-            return '不支持的op';
+        if (!in_array($op, $ops, true)) {
+            return 'op仅支持：' . implode('/', $ops);
         }
 
         $error = $this->validateEditText($edit['new'] ?? null, 'new');
@@ -792,7 +799,7 @@ class handler extends Factory
             'insert_lines', 'replace_lines' => $this->validateLineEdit($edit)
         };
 
-        unset($edit, $op, $allowed, $error);
+        unset($edit, $op, $ops, $error);
         return $result;
     }
 
@@ -816,6 +823,10 @@ class handler extends Factory
 
         if (str_contains($text, "\0")) {
             return $field . '不能包含NUL';
+        }
+
+        if (str_contains(str_replace("\r\n", '', $text), "\r")) {
+            return $field . '换行仅支持LF或CRLF';
         }
 
         unset($text, $field);
@@ -868,16 +879,6 @@ class handler extends Factory
 
         if ('' === $edit['old']) {
             return 'old不能为空';
-        }
-
-        if (array_key_exists('limit', $edit)) {
-            if (!is_int($edit['limit'])) {
-                return 'limit须为整数';
-            }
-
-            if (0 > $edit['limit']) {
-                return 'limit不能为负数';
-            }
         }
 
         unset($edit, $error);
@@ -954,7 +955,7 @@ class handler extends Factory
 
         $error = match ($edit_type) {
             'write' => $this->overwriteTextFile($source_handle, $temp_handle, $content),
-            'replace' => $this->replaceTextFile($source_handle, $temp_handle, $content, $this->normalizeLineEndings($edit['old']), $edit['limit'] ?? 0, $replacements),
+            'replace' => $this->replaceTextFile($source_handle, $temp_handle, $content, $this->normalizeLineEndings($edit['old']), $replacements),
             'insert_lines' => $this->editTextLines($source_handle, $temp_handle, $content, [$edit['line']], 'insert'),
             'replace_lines' => $this->editTextLines($source_handle, $temp_handle, $content, [$edit['start'], $edit['end']], 'lines')
         };
@@ -990,6 +991,24 @@ class handler extends Factory
     }
 
     /**
+     * Keep the original file mode; a brand-new file stays private at 0600.
+     *
+     * @param string    $temp_path
+     * @param int|false $file_perms
+     *
+     * @return void
+     */
+    private function applyFilePerms(string $temp_path, int|false $file_perms): void
+    {
+        try {
+            chmod($temp_path, false === $file_perms ? 0600 : $file_perms & 07777);
+        } catch (\Throwable) {
+        }
+
+        unset($temp_path, $file_perms);
+    }
+
+    /**
      * @param        $source_handle
      * @param        $temp_handle
      * @param string $content
@@ -1000,115 +1019,59 @@ class handler extends Factory
      */
     private function editTextLines($source_handle, $temp_handle, string $content, array $line_range, string $edit_type): string
     {
-        $line_number         = 0;
-        $start_line          = $line_range[0];
-        $end_line            = $line_range[1] ?? 0;
-        $write_failed        = false;
-        $last_had_newline    = false;
-        $inserted            = false;
-        $replacement_written = false;
+        $number  = 0;
+        $start   = $line_range[0];
+        $end     = $line_range[1] ?? 0;
+        $insert  = 'insert' === $edit_type;
+        $middle  = '' !== $content && !str_ends_with($content, "\n") ? $content . "\n" : $content;
+        $newline = false;
 
         while (true) {
-            $line_result = $this->readTextLine($source_handle);
+            $result = $this->readTextLine($source_handle);
+            if ('' !== $result['error']) {
+                return $result['error'];
+            }
 
-            if (false === $line_result['line']) {
-                if ('' !== $line_result['error']) {
-                    return $line_result['error'];
-                }
-
+            if (false === $result['line']) {
                 break;
             }
 
-            $line = $line_result['line'];
+            ++$number;
 
-            ++$line_number;
+            $line    = $result['line'];
+            $newline = str_ends_with($line, "\n");
 
-            $last_had_newline = str_ends_with($line, "\n");
-
-            if ('insert' === $edit_type) {
-                if (!$inserted && $line_number === $start_line) {
-                    $insert_content = $content;
-
-                    if ('' !== $insert_content && !str_ends_with($insert_content, "\n")) {
-                        $insert_content .= "\n";
-                    }
-
-                    if (!$this->writeAll($temp_handle, $insert_content)) {
-                        $write_failed = true;
-                        break;
-                    }
-
-                    $inserted = true;
+            if (($insert && $number === $start) || (!$insert && $number === $end + 1)) {
+                if (!$this->writeAll($temp_handle, $middle)) {
+                    return '临时文件写入失败';
                 }
-
-                if (!$this->writeAll($temp_handle, $line)) {
-                    $write_failed = true;
-                    break;
-                }
-
-                continue;
             }
 
-            if ($line_number < $start_line) {
-                if (!$this->writeAll($temp_handle, $line)) {
-                    $write_failed = true;
-                    break;
-                }
-
-                continue;
-            }
-
-            if ($line_number <= $end_line) {
-                continue;
-            }
-
-            if (!$replacement_written) {
-                $replace_content = $content;
-
-                if ('' !== $replace_content && !str_ends_with($replace_content, "\n")) {
-                    $replace_content .= "\n";
-                }
-
-                if (!$this->writeAll($temp_handle, $replace_content)) {
-                    $write_failed = true;
-                    break;
-                }
-
-                $replacement_written = true;
-            }
-
-            if (!$this->writeAll($temp_handle, $line)) {
-                $write_failed = true;
-                break;
+            if (($insert || $number < $start || $number > $end) && !$this->writeAll($temp_handle, $line)) {
+                return '临时文件写入失败';
             }
         }
 
-        if (!$write_failed && 'insert' === $edit_type && !$inserted) {
-            if ($start_line !== $line_number + 1) {
-                return '插入行须在1–' . ($line_number + 1) . '内';
+        if ($insert) {
+            if ($start > $number + 1) {
+                return '插入行须在1–' . ($number + 1) . '内';
             }
 
-            $append_content = $content;
-            $separator      = '' !== $append_content && 0 < $line_number && !$last_had_newline ? "\n" : '';
-            $write_failed   = !$this->writeAll($temp_handle, $separator . $append_content);
-        } elseif (!$write_failed && 'lines' === $edit_type) {
-            if ($end_line > $line_number) {
-                return '结束行' . $end_line . '超出总行数' . $line_number;
+            $tail = $start === $number + 1
+                ? ('' !== $content && 0 < $number && !$newline ? "\n" : '') . $content
+                : '';
+        } else {
+            if ($end > $number) {
+                return '结束行' . $end . '超出总行数' . $number;
             }
 
-            if (!$replacement_written) {
-                $replace_content = $content;
-
-                if ('' !== $replace_content && $last_had_newline && !str_ends_with($replace_content, "\n")) {
-                    $replace_content .= "\n";
-                }
-
-                $write_failed = !$this->writeAll($temp_handle, $replace_content);
-            }
+            $tail = $end === $number ? ($newline ? $middle : $content) : '';
         }
 
-        unset($source_handle, $temp_handle, $content, $line_range, $edit_type, $line_number, $start_line, $end_line, $last_had_newline, $inserted, $replacement_written, $line_result, $line, $insert_content, $replace_content, $append_content, $separator);
-        return $write_failed ? '临时文件写入失败' : '';
+        $result = $this->writeAll($temp_handle, $tail) ? '' : '临时文件写入失败';
+
+        unset($source_handle, $temp_handle, $content, $line_range, $edit_type, $number, $start, $end, $insert, $middle, $newline, $line, $tail);
+        return $result;
     }
 
     /**
@@ -1116,12 +1079,11 @@ class handler extends Factory
      * @param        $temp_handle
      * @param string $content
      * @param string $matched_text
-     * @param int    $replace_limit
      * @param int    $replacements
      *
      * @return string
      */
-    private function replaceTextFile($source_handle, $temp_handle, string $content, string $matched_text, int $replace_limit, int &$replacements): string
+    private function replaceTextFile($source_handle, $temp_handle, string $content, string $matched_text, int &$replacements): string
     {
         $carry        = '';
         $write_failed = false;
@@ -1141,7 +1103,7 @@ class handler extends Factory
             $line   = $line_result['line'];
             $buffer = $carry . $line;
 
-            while ((0 === $replace_limit || $replacements < $replace_limit) && false !== ($match_position = strpos($buffer, $matched_text))) {
+            while (false !== ($match_position = strpos($buffer, $matched_text))) {
                 if (!$this->writeAll($temp_handle, substr($buffer, 0, $match_position)) || !$this->writeAll($temp_handle, $content)) {
                     $write_failed = true;
                     break 2;
@@ -1152,10 +1114,7 @@ class handler extends Factory
                 $buffer = substr($buffer, $match_position + $match_length);
             }
 
-            $keep_length = 0 < $replace_limit && $replacements >= $replace_limit
-                ? 0
-                : min(strlen($buffer), $match_length - 1);
-
+            $keep_length  = min(strlen($buffer), $match_length - 1);
             $flush_length = strlen($buffer) - $keep_length;
 
             if (0 < $flush_length && !$this->writeAll($temp_handle, substr($buffer, 0, $flush_length))) {
@@ -1170,7 +1129,7 @@ class handler extends Factory
             $write_failed = true;
         }
 
-        unset($source_handle, $temp_handle, $content, $matched_text, $replace_limit, $replacements, $carry, $match_length, $line_result, $line, $buffer, $match_position, $keep_length, $flush_length);
+        unset($source_handle, $temp_handle, $content, $matched_text, $replacements, $carry, $match_length, $line_result, $line, $buffer, $match_position, $keep_length, $flush_length);
         return $write_failed ? '临时文件写入失败' : '';
     }
 
@@ -1208,6 +1167,6 @@ class handler extends Factory
      */
     private function normalizeLineEndings(string $text): string
     {
-        return str_replace(["\r\n", "\r"], "\n", $text);
+        return str_replace("\r\n", "\n", $text);
     }
 }

@@ -109,24 +109,23 @@ class skills
             'type'     => 'function',
             'function' => [
                 'name'        => 'editFile',
-                'description' => '创建、编辑或覆写文件。整文件写入：UTF-8文本用write（new为空串即清空）；二进制、非UTF-8文件或需保留原始字节时用write_base64（new传标准Base64，解码后原样写入）。局部编辑仅限UTF-8文本：replace按原文替换，insert_lines按行插入或末尾追加，replace_lines替换指定行段；两种替换均可用空串删除匹配内容。新建文件须以write或write_base64开始，自动创建缺失的父目录。每次编辑一个文件，各项按顺序作用于上一步结果；全部成功才提交。文本模式禁NUL，换行统一为LF，单行≤16MB。返回bytes_written（最终字节数）、edits（逐项结果）、replacements（仅统计 replace）。',
+                'description' => '创建、覆写或编辑文件，支持全文写入、原文替换和按行增删改。按行编辑前先用readFile核对行号。返回最终字节数bytes_written、逐项结果edits及替换次数replacements（仅replace计数）。',
                 'parameters'  => [
                     'type'       => 'object',
                     'properties' => [
-                        'file_path' => ['type' => 'string', 'description' => '目标文件路径；不存在时首项须为write或write_base64，自动创建缺失目录。'],
+                        'file_path' => ['type' => 'string', 'description' => '目标路径；新建文件首项须为write或write_base64，自动创建父目录；保留符号链接，修改其目标文件。'],
                         'edits'     => [
                             'type'        => 'array', 'minItems' => 1,
-                            'description' => '非空列表，每项必填op/new；由op决定生效字段，多余字段忽略，不参与校验或执行。行号从1起，按前项结果计算；空文件0行，末尾换行不另计一行。按行编辑前先读取核对。',
+                            'description' => '依次执行的编辑列表，多余字段忽略；任一项失败均不提交文件。除write_base64外，原文件及文本输入须为无NUL的UTF-8，仅支持LF/CRLF，结果单行≤16MB，换行统一LF。行号按上一步结果计算，从1起；空文件0行，末尾换行不另计行。行操作保留BOM，全文写入以new为准。',
                             'items'       => [
                                 'type'       => 'object', 'additionalProperties' => true,
                                 'properties' => [
-                                    'op'    => ['type' => 'string', 'enum' => ['write', 'write_base64', 'replace', 'insert_lines', 'replace_lines'], 'description' => 'write全文写入UTF-8文本；write_base64解码后整文件写入原始字节；replace字面替换，另需old、可选limit；insert_lines行前插入，另需line；replace_lines替换闭区间行，另需start/end。'],
-                                    'old'   => ['type' => 'string', 'description' => '仅replace必填：非空原文，区分大小写的跨行字面匹配，换行归一为LF；无匹配则整批失败。'],
-                                    'new'   => ['type' => 'string', 'description' => 'write_base64：传标准Base64字符串，含必要的=填充，无空白、无需data URI前缀（不得包含该前缀）；空串写入零字节文件。其他操作：写入文本，字面转义不解码；按行编辑必要时补换行。空串：write清空，replace/replace_lines删除，insert_lines不插入。'],
-                                    'limit' => ['type' => 'integer', 'minimum' => 0, 'default' => 0, 'description' => '仅replace生效：从头非重叠替换上限，0=全部。'],
-                                    'line'  => ['type' => 'integer', 'minimum' => 1, 'description' => '仅insert_lines必填：1≤line≤当前总行数+1，末行+1为追加。'],
-                                    'start' => ['type' => 'integer', 'minimum' => 1, 'description' => '仅replace_lines必填：起始行，含本行。'],
-                                    'end'   => ['type' => 'integer', 'minimum' => 1, 'description' => '仅replace_lines必填：结束行，含本行；start≤end≤当前总行数，越界整批失败。']
+                                    'op'    => ['type' => 'string', 'enum' => ['write', 'write_base64', 'replace', 'insert_lines', 'replace_lines'], 'description' => 'write：全文重写；write_base64：Base64解码后原样覆写字节，不校验编码；replace：替换所有非重叠匹配；insert_lines：在指定行前插入；replace_lines：替换指定行段。'],
+                                    'old'   => ['type' => 'string', 'description' => 'replace必填：非空原文，区分大小写，可跨行或匹配BOM，换行按LF比对；未命中则失败。'],
+                                    'new'   => ['type' => 'string', 'description' => '写入内容，不额外解码转义；write_base64须用标准Base64，含必要填充，无空白或data URI前缀。空串：全文写入为清空文件，替换为删除匹配文本或指定行段，插入为不添加内容。行操作自动补齐必要的分隔LF；末尾追加不补尾LF，替换至末尾仅在原文件有尾LF且new非空时补齐。'],
+                                    'line'  => ['type' => 'integer', 'minimum' => 1, 'description' => 'insert_lines必填：插入位置，范围1至总行数+1；总行数+1表示追加。'],
+                                    'start' => ['type' => 'integer', 'minimum' => 1, 'description' => 'replace_lines必填：起始行，包含本行。'],
+                                    'end'   => ['type' => 'integer', 'minimum' => 1, 'description' => 'replace_lines必填：结束行，包含本行；start≤end≤总行数。']
                                 ],
                                 'required'   => ['op', 'new']
                             ]

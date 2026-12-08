@@ -1,6 +1,6 @@
 {
   "name": "System",
-  "version": "4.0.0",
+  "version": "4.0.2",
   "description": "System-level tools: execute commands, file/dir operations (read/edit/copy/delete/directory), clean context, load skill, etc.",
   "author": "秋水之冰",
   "email": "27206617@qq.com",

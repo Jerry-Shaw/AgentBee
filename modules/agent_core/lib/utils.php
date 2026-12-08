@@ -282,37 +282,118 @@ class utils extends Factory
      */
     public function securePath(string $input_path): string
     {
-        $sandbox_mode = $this->config->agent_config['sandbox_mode'] ?? true;
-        $input_path   = strtr($input_path, ['\\' => DIRECTORY_SEPARATOR, '/' => DIRECTORY_SEPARATOR]);
-        $work_path    = rtrim($this->config->agent_config['workspace_path'], '\\/');
-        $work_path    = strtr($work_path, ['\\' => DIRECTORY_SEPARATOR, '/' => DIRECTORY_SEPARATOR]);
+        $input_path = strtr($input_path, ['\\' => DIRECTORY_SEPARATOR, '/' => DIRECTORY_SEPARATOR]);
 
-        if ($sandbox_mode) {
-            if (str_starts_with($input_path, $work_path)) {
-                $input_path = substr($input_path, strlen($work_path) + 1);
-            }
-
-            $safe_parts = [];
-            $path_parts = explode(DIRECTORY_SEPARATOR, $input_path);
-
-            foreach ($path_parts as $segment) {
-                $segment = trim($segment, '. ');
-
-                if ('' === $segment || str_contains($segment, ':')) {
-                    continue;
-                }
-
-                $safe_parts[] = $segment;
-            }
-
-            $input_path = implode(DIRECTORY_SEPARATOR, $safe_parts);
-            $input_path = $work_path . DIRECTORY_SEPARATOR . $input_path;
-
-            unset($safe_parts, $path_parts, $segment);
+        if (!($this->config->agent_config['sandbox_mode'] ?? true)) {
+            return $input_path;
         }
 
-        unset($sandbox_mode, $work_path);
-        return $input_path;
+        clearstatcache(true);
+
+        $work_path = strtr($this->config->agent_config['workspace_path'], ['\\' => DIRECTORY_SEPARATOR, '/' => DIRECTORY_SEPARATOR]);
+        $workspace = realpath($work_path);
+
+        if (false === $workspace || !is_dir($workspace)) {
+            throw new \RuntimeException('沙箱工作区不可用，请检查工作区目录及权限');
+        }
+
+        $compare = fn(string $value): string => 'WINNT' === PHP_OS ? strtolower($value) : $value;
+
+        foreach ([$work_path, $workspace] as $base) {
+            $base = rtrim($base, DIRECTORY_SEPARATOR);
+
+            if ($compare($input_path) === $compare($base)) {
+                $input_path = '';
+                break;
+            }
+
+            if (str_starts_with($compare($input_path), $compare($base . DIRECTORY_SEPARATOR))) {
+                $input_path = substr($input_path, strlen($base) + 1);
+                break;
+            }
+        }
+
+        $parts = [];
+        foreach (explode(DIRECTORY_SEPARATOR, $input_path) as $segment) {
+            $segment = trim($segment, '. ');
+            if ('' === $segment || str_contains($segment, ':')) {
+                continue;
+            }
+
+            if (
+                str_contains($segment, "\0")
+                || (
+                    'WINNT' === PHP_OS
+                    && (
+                        0 !== preg_match('/[\x00-\x1F<>\"|?*]/', $segment)
+                        || 0 !== preg_match('/^(?:CON|PRN|AUX|NUL|CONIN\\$|CONOUT\\$|COM[1-9¹²³]|LPT[1-9¹²³])(?:[ .]|$)/iu', $segment)
+                    )
+                )
+            ) {
+                throw new \RuntimeException('路径含非法字符或系统保留名称，请修改名称');
+            }
+
+            $parts[] = $segment;
+        }
+
+        $path    = rtrim($workspace, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR . implode(DIRECTORY_SEPARATOR, $parts);
+        $probe   = $path;
+        $missing = [];
+
+        while (false === ($resolved = realpath($probe))) {
+            $missing[] = basename($probe);
+            $parent    = dirname($probe);
+
+            if ($parent === $probe) {
+                throw new \RuntimeException('无法确认路径安全，已拒绝访问');
+            }
+
+            $probe = $parent;
+        }
+
+        $root      = rtrim($compare($workspace), DIRECTORY_SEPARATOR);
+        $candidate = $compare($resolved);
+
+        if ($candidate !== $root && !str_starts_with($candidate, $root . DIRECTORY_SEPARATOR)) {
+            throw new \RuntimeException('实际路径在工作区外，沙箱禁止访问');
+        }
+
+        if ([] !== $missing) {
+            if (!is_dir($resolved)) {
+                throw new \RuntimeException('父级路径不是目录，无法创建下级文件或目录');
+            }
+
+            try {
+                $entries = scandir($resolved);
+            } catch (\Throwable) {
+                throw new \RuntimeException('无法读取父级目录，请检查权限');
+            }
+
+            if (false === $entries) {
+                throw new \RuntimeException('无法读取父级目录，请检查权限');
+            }
+
+            $name = $compare($missing[count($missing) - 1]);
+
+            foreach ($entries as $entry) {
+                if ($compare($entry) === $name) {
+                    throw new \RuntimeException('路径已存在但无法解析，请检查链接及权限');
+                }
+            }
+        } else {
+            $stat = stat($resolved);
+
+            if (false === $stat) {
+                throw new \RuntimeException('无法读取文件属性，请检查权限');
+            }
+
+            if (0100000 === ($stat['mode'] & 0170000) && 1 !== ($stat['nlink'] ?? 0)) {
+                throw new \RuntimeException('文件硬链接数异常，沙箱禁止访问');
+            }
+        }
+
+        unset($input_path, $work_path, $workspace, $compare, $base, $parts, $segment, $probe, $missing, $resolved, $parent, $root, $candidate, $entries, $name, $entry, $stat);
+        return $path;
     }
 
     /**

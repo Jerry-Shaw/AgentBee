@@ -109,14 +109,14 @@ class skills
             'type'     => 'function',
             'function' => [
                 'name'        => 'editFile',
-                'description' => '创建、覆写或编辑文件，支持全文写入、原文替换和按行增删改。按行编辑前先用readFile核对行号。返回最终字节数bytes_written、逐项结果edits及替换次数replacements（仅replace计数）。',
+                'description' => '创建、覆写或编辑文件，支持全文写入、原文替换和按行增删改。按行编辑前先用readFile核对行号。返回最终字节数bytes_written及逐项结果edits，含replace时另返回替换次数replacements。',
                 'parameters'  => [
                     'type'       => 'object',
                     'properties' => [
-                        'file_path' => ['type' => 'string', 'description' => '目标路径；新建文件首项须为write或write_base64，自动创建父目录；保留符号链接，修改其目标文件。'],
+                        'file_path' => ['type' => 'string', 'description' => '目标路径；新建文件首项须为write或write_base64，自动创建父目录。'],
                         'edits'     => [
                             'type'        => 'array', 'minItems' => 1,
-                            'description' => '依次执行的编辑列表，多余字段忽略；任一项失败均不提交文件。除write_base64外，原文件及文本输入须为无NUL的UTF-8，仅支持LF/CRLF，结果单行≤16MB，换行统一LF。行号按上一步结果计算，从1起；空文件0行，末尾换行不另计行。行操作保留BOM，全文写入以new为准。',
+                            'description' => '依次执行的编辑列表，多余字段忽略；任一项失败均不提交文件。除write_base64外，原文件及文本输入须为无NUL的UTF-8，仅支持LF/CRLF，结果单行≤16MB，换行统一LF。行号按上一步结果计算，从1起；空文件0行，末尾换行不另计行。行操作保留BOM；全文写入以new为准。编辑符号链接将替换链接本身，不写穿目标。',
                             'items'       => [
                                 'type'       => 'object', 'additionalProperties' => true,
                                 'properties' => [

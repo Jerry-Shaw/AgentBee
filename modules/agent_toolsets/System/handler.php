@@ -63,7 +63,7 @@ class handler extends Factory
         $file_path = $agent_core->core->utils->securePath($payload_data['file_path']);
 
         if (!is_file($file_path)) {
-            return ['status' => 'error', 'error' => '文件不存在：' . $file_path];
+            return ['status' => 'error', 'error' => (file_exists($file_path) ? '目标不是文件：' : '文件不存在：') . $file_path];
         }
 
         $handle = fopen($file_path, 'rb');
@@ -209,9 +209,11 @@ class handler extends Factory
                 return ['status' => 'error', 'error' => '无法打开输入文件'];
             }
 
-            $results = [];
+            $results     = [];
+            $has_replace = false;
 
             foreach ($edits as $index => $edit) {
+                $has_replace = $has_replace || ('replace' === $edit['op']);
                 $temp_handle = tmpfile();
 
                 if (false === $temp_handle) {
@@ -257,22 +259,33 @@ class handler extends Factory
 
             $this->applyFilePerms($temp_path, $file_perms);
 
-            if (false === $bytes_written || !@rename($temp_path, $file_path)) {
+            try {
+                $renamed = rename($temp_path, $file_path);
+            } catch (\Throwable) {
+                $renamed = false;
+            }
+
+            if (false === $bytes_written || !$renamed) {
                 return ['status' => 'error', 'error' => '无法提交编辑文件，目标文件未改'];
             }
 
             clearstatcache(true, $file_path);
 
-            return [
+            $payload_data = [
                 'status'        => 'success',
                 'file_path'     => $file_path,
                 'edit_type'     => 'batch',
                 'bytes_written' => $bytes_written,
-                'edits'         => $results,
-                'replacements'  => array_sum(array_column($results, 'replacements'))
+                'edits'         => $results
             ];
-        } catch (\Throwable) {
-            return ['status' => 'error', 'error' => '文件编辑失败，请检查文件权限及输入'];
+
+            if ($has_replace) {
+                $payload_data['replacements'] = array_sum(array_column($results, 'replacements'));
+            }
+
+            return $payload_data;
+        } catch (\Throwable $throwable) {
+            return ['status' => 'error', 'error' => '文件编辑失败：' . $throwable->getMessage()];
         } finally {
             if (is_resource($source_handle)) {
                 fclose($source_handle);
@@ -286,7 +299,7 @@ class handler extends Factory
                 unlink($temp_path);
             }
 
-            unset($payload_data, $agent_core, $source_handle, $temp_handle, $temp_path, $edits, $index, $edit, $error, $file_path, $file_path, $file_dir, $exists, $results, $result, $bytes_written, $file_perms);
+            unset($payload_data, $agent_core, $source_handle, $has_replace, $temp_handle, $temp_path, $edits, $index, $edit, $error, $file_path, $file_dir, $exists, $results, $result, $bytes_written, $file_perms, $renamed);
         }
     }
 
@@ -781,7 +794,7 @@ class handler extends Factory
             return is_string($edit['new'] ?? null) ? '' : 'new须为Base64字符串';
         }
 
-        $ops = ['write', 'replace', 'insert_lines', 'replace_lines'];
+        $ops = ['write', 'write_base64', 'insert_lines', 'replace', 'replace_lines'];
 
         if (!in_array($op, $ops, true)) {
             return 'op仅支持：' . implode('/', $ops);
@@ -934,7 +947,7 @@ class handler extends Factory
                 return ['status' => 'error', 'error' => '二进制写入失败'];
             }
 
-            return ['status' => 'success', 'edit_type' => $edit_type, 'replacements' => 0];
+            return ['status' => 'success', 'edit_type' => $edit_type];
         }
 
         $content = $this->normalizeLineEndings($edit['new']);
@@ -984,7 +997,11 @@ class handler extends Factory
             return ['status' => 'error', 'error' => '临时流定位失败'];
         }
 
-        $result = ['status' => 'success', 'edit_type' => $edit_type, 'replacements' => $replacements];
+        $result = ['status' => 'success', 'edit_type' => $edit_type];
+
+        if ('replace' === $edit_type) {
+            $result['replacements'] = $replacements;
+        }
 
         unset($source_handle, $temp_handle, $edit, $edit_type, $content, $replacements, $sample, $error, $line_result);
         return $result;

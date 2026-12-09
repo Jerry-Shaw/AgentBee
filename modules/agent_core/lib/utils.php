@@ -283,14 +283,18 @@ class utils extends Factory
     public function securePath(string $input_path): string
     {
         $input_path = strtr($input_path, ['\\' => DIRECTORY_SEPARATOR, '/' => DIRECTORY_SEPARATOR]);
+        $work_path  = strtr($this->config->agent_config['workspace_path'], ['\\' => DIRECTORY_SEPARATOR, '/' => DIRECTORY_SEPARATOR]);
 
         if (!($this->config->agent_config['sandbox_mode'] ?? true)) {
-            return $input_path;
+            $work_path = rtrim($work_path, DIRECTORY_SEPARATOR);
+
+            return '' === $work_path || 1 === preg_match('#^(?:[a-zA-Z]:)?[\\\\/]#', $input_path)
+                ? $input_path
+                : $work_path . DIRECTORY_SEPARATOR . $input_path;
         }
 
         clearstatcache(true);
 
-        $work_path = strtr($this->config->agent_config['workspace_path'], ['\\' => DIRECTORY_SEPARATOR, '/' => DIRECTORY_SEPARATOR]);
         $workspace = realpath($work_path);
 
         if (false === $workspace || !is_dir($workspace)) {

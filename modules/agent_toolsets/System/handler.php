@@ -794,7 +794,7 @@ class handler extends Factory
             return is_string($edit['new'] ?? null) ? '' : 'new须为Base64字符串';
         }
 
-        $ops = ['write', 'write_base64', 'insert_lines', 'replace', 'replace_lines'];
+        $ops = ['write', 'write_base64', 'replace', 'insert_lines', 'replace_lines'];
 
         if (!in_array($op, $ops, true)) {
             return 'op仅支持：' . implode('/', $ops);

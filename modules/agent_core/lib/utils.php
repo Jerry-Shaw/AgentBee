@@ -983,8 +983,8 @@ class utils extends Factory
         $this->wait_until[$session_id]  ??= 0;
         $this->wait_status[$session_id] ??= self::STATUS_IDLE;
 
-        if (self::STATUS_IDLE === $status) {
-            if ($this->wait_status[$session_id] !== $status) {
+        if ($status === self::STATUS_IDLE) {
+            if ($status !== $this->wait_status[$session_id]) {
                 $this->debug('Status', '#' . $session_id . ' IDLE (' . (!$timeout ? 'stream ended' : 'response timeout') . ')', 'trace');
             }
 
@@ -993,6 +993,10 @@ class utils extends Factory
         }
 
         $this->wait_until[$session_id] = time() + ($this->config->agent_config['agent_llm']['wait_timeout'] ?? 600);
+
+        if (($this->wait_status[$session_id] & self::STATUS_IDLE) === self::STATUS_IDLE) {
+            $this->wait_status[$session_id] ^= self::STATUS_IDLE;
+        }
 
         if (($this->wait_status[$session_id] & $status) !== $status) {
             switch ($status) {

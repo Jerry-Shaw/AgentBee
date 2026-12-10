@@ -740,10 +740,10 @@ class utils extends Factory
         $prompts[] = '## 运行环境';
         $prompts[] = '- 系统：' . PHP_OS . ' ' . php_uname('r');
         $prompts[] = '- 架构：' . AGENT_NAME . ' v' . AGENT_VERSION . '（' . NS_NAMESPACE . '/' . NS_VER . '）';
-        $prompts[] = '- 用户：`' . $this->config->user_name . '`';
         $prompts[] = '- 工作区：`' . $work_path . '`；根目录：`' . $this->app->root_path . '`';
-        $prompts[] = '- 框架目录：`' . NS_ROOT . '`；技能目录：`' . $this->app->root_path . DIRECTORY_SEPARATOR . 'skills' . DIRECTORY_SEPARATOR . '`';
-        $prompts[] = '- 日志目录：`' . $this->app->log_path . '`；入口脚本：`' . $this->app->script_path . '`';
+        $prompts[] = '- 配置目录：`' . $this->config->config_path . '`';
+        $prompts[] = '- 技能目录：`' . $this->app->root_path . DIRECTORY_SEPARATOR . 'skills' . DIRECTORY_SEPARATOR . '`';
+        $prompts[] = '- 入口脚本：`' . $this->app->script_path . '`';
         $prompts[] = '- PHP：' . PHP_VERSION . '（`' . $php_path . '`）';
 
         $prompts[] = '';
@@ -849,8 +849,11 @@ class utils extends Factory
         $prompts[] = '';
         $prompts[] = '## 运行环境';
         $prompts[] = '- 系统：' . PHP_OS . ' ' . php_uname('r');
-        $prompts[] = '- 用户：`' . $this->config->user_name . '`';
-        $prompts[] = '- 工作区：`' . $work_path . '`；根目录：`' . $this->app->root_path . '`；技能目录：`' . $this->app->root_path . DIRECTORY_SEPARATOR . 'skills' . DIRECTORY_SEPARATOR . '`';
+        $prompts[] = '- 工作区：`' . $work_path . '`；根目录：`' . $this->app->root_path . '`';
+        $prompts[] = '- 配置目录：`' . $this->config->config_path . '`';
+        $prompts[] = '- 技能目录：`' . $this->app->root_path . DIRECTORY_SEPARATOR . 'skills' . DIRECTORY_SEPARATOR . '`';
+        $prompts[] = '- 入口脚本：`' . $this->app->script_path . '`';
+        $prompts[] = '- PHP：' . PHP_VERSION . '（`' . $this->OSMgr->getPhpPath() . '`）';
 
         $prompts[] = '';
         $prompts[] = '## 工作原则';

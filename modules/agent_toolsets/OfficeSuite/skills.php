@@ -31,7 +31,7 @@ class skills
             'type'     => 'function',
             'function' => [
                 'name'        => 'readDocx',
-                'description' => '读取DOCX文件，提取文本和图片。返回：{status, file, content, images, images_temp_dir}或{error}。',
+                'description' => '读取DOCX文件，按段落提取文本（保留换行和制表符）及图片。返回：{status, file, content, images, images_temp_dir}或{error}。',
                 'parameters'  => [
                     'type'       => 'object',
                     'properties' => [
@@ -134,7 +134,7 @@ class skills
             'type'     => 'function',
             'function' => [
                 'name'        => 'appendDocx',
-                'description' => '向现有DOCX文件追加内容（保留原有内容）。items数组每个元素必须是：{"type":"heading","level":N,"text":"..."}或{"type":"paragraph","text":"...","bold":true,...}或{"type":"image","path":"...","width":N,"height":N,"align":"..."}。示例：{"path":"/out.docx","items":[{"type":"heading","level":1,"text":"新章节"},{"type":"image","path":"/a.png"}]}。返回：{status, path, message}或{error}。',
+                'description' => '向现有DOCX文件就地追加内容，保留原文档全部格式（粗体/颜色/字体/表格/列表编号等）与已有图片、样式，仅新增段落/图片。items每个元素须为：{"type":"heading","level":N,"text":"..."}或{"type":"paragraph","text":"...","bold":true,...}或{"type":"image","path":"...","width":N,"height":N,"align":"..."}。示例：{"path":"/out.docx","items":[{"type":"heading","level":1,"text":"新章节"},{"type":"image","path":"/a.png"}]}。返回：{status, path, message}或{error}。',
                 'parameters'  => [
                     'type'       => 'object',
                     'properties' => [

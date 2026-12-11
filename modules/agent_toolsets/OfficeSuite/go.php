@@ -140,7 +140,7 @@ class go extends Factory
         if (!in_array($align, ['left', 'center', 'right', 'justify'], true)) {
             $align = 'left';
         }
-        if (null !== $font_size && (6 > $font_size || 72 < $font_size)) {
+        if (null !== $font_size && (8 > $font_size || 72 < $font_size)) {
             $font_size = 12;
         }
         if (null !== $first_line_indent && 0 > $first_line_indent) {

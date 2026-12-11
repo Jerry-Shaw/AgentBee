@@ -52,23 +52,39 @@ class docxHandler extends Factory
             return ['error' => 'Could not find document.xml'];
         }
 
-        // Extract plain text
+        // Extract plain text with paragraph structure (w:p -> line; w:br -> newline; w:tab -> tab).
         $text_parts = [];
-        $reader     = new \XMLReader();
-        if (true === $reader->XML($xml_content)) {
-            while ($reader->read()) {
-                if (\XMLReader::ELEMENT === $reader->nodeType && 'w:t' === $reader->name) {
-                    $text = $reader->readString() ?? '';
-                    if ('' !== trim($text)) {
-                        $text_parts[] = trim($text);
+        $dom        = new \DOMDocument();
+        if (false !== $dom->loadXML($xml_content)) {
+            $xp = new \DOMXPath($dom);
+            $xp->registerNamespace('w', 'http://schemas.openxmlformats.org/wordprocessingml/2006/main');
+            $paras = $xp->query('//w:p');
+            if (false !== $paras) {
+                foreach ($paras as $para) {
+                    $nodes = $xp->query('.//w:t | .//w:br | .//w:tab', $para);
+                    $line  = '';
+                    if (false !== $nodes) {
+                        foreach ($nodes as $node) {
+                            if ('w:t' === $node->localName) {
+                                $line .= $node->nodeValue;
+                            } elseif ('w:br' === $node->localName) {
+                                $line .= "\n";
+                            } elseif ('w:tab' === $node->localName) {
+                                $line .= "\t";
+                            }
+                        }
                     }
-                    unset($text);
+                    $line = trim($line);
+                    if ('' !== $line) {
+                        $text_parts[] = $line;
+                    }
+                    unset($nodes, $line);
                 }
             }
+            unset($xp, $paras, $para, $dom);
         }
-        $reader->close();
-        $plain_text = implode(' ', $text_parts);
-        unset($text_parts, $reader);
+        $plain_text = implode("\n", $text_parts);
+        unset($text_parts);
 
         // Extract images
         $temp_dir = rtrim($this->utils->config->agent_config['workspace_path'], '\\/') . '/OfficeTemp/docx_read_' . uniqid('', true);
@@ -105,10 +121,198 @@ class docxHandler extends Factory
      */
     public function appendStructured(string $path, array $structured_items): array
     {
-        if (!file_exists($path)) {
+        if (!file_exists($path) || 0 >= filesize($path)) {
             return $this->writeStructured($path, $structured_items);
         }
-        return $this->writeStructuredInternal($path, $structured_items, true);
+        return $this->appendStructuredInPlace($path, $structured_items);
+    }
+
+
+    /**
+     * Append structured items into an existing DOCX in place, so the original document's
+     * formatting, styles and existing content/images are preserved (no full package rebuild).
+     */
+    private function appendStructuredInPlace(string $path, array $structured_items): array
+    {
+        try {
+            if ([] === $structured_items) {
+                return ['error' => 'No content to write.'];
+            }
+
+            $zip = new \ZipArchive();
+            if (true !== $zip->open($path)) {
+                return ['error' => 'Failed to open DOCX file for append.'];
+            }
+
+            $document_xml = $zip->getFromName('word/document.xml');
+            if (false === $document_xml) {
+                $zip->close();
+                return ['error' => 'Could not find document.xml in existing file'];
+            }
+
+            $rels_xml = $zip->getFromName('word/_rels/document.xml.rels');
+
+            $max_rid   = 0;
+            $max_media = 0;
+            if (false !== $rels_xml) {
+                if (preg_match_all('/\bId="rId(\d+)"/', $rels_xml, $rm) && [] !== $rm[1]) {
+                    $max_rid = (int)max($rm[1]);
+                }
+                if (preg_match_all('#media/image(\d+)\.#', $rels_xml, $mm) && [] !== $mm[1]) {
+                    $max_media = (int)max($mm[1]);
+                }
+            }
+
+            $max_docpr = 0;
+            if (preg_match_all('/<wp:docPr[^>]*\bid="(\d+)"/', $document_xml, $dm) && [] !== $dm[1]) {
+                $max_docpr = (int)max($dm[1]);
+            }
+
+            $rid        = $max_rid;
+            $media_idx  = $max_media;
+            $docpr      = $max_docpr;
+            $new_rels   = '';
+            $new_media  = [];
+            $image_exts = [];
+            $body_xml   = '';
+
+            foreach ($structured_items as $item) {
+                $type = $item['type'] ?? '';
+                if ('heading' === $type) {
+                    $body_xml .= $this->generateHeadingXml($item['text'], $item['level']);
+                } elseif ('paragraph' === $type) {
+                    $body_xml .= $this->generateParagraphXml(
+                        $item['text'],
+                        $item['bold'] ?? false,
+                        $item['italic'] ?? false,
+                        $item['fontSize'] ?? null,
+                        $item['align'] ?? 'left',
+                        $item['firstLineIndent'] ?? null,
+                        $item['lineSpacing'] ?? null,
+                        $item['beforeSpacing'] ?? null,
+                        $item['afterSpacing'] ?? null,
+                        $item['fontFamily'] ?? null,
+                        $item['fontFamilyEastAsia'] ?? null,
+                        $item['color'] ?? null,
+                        $item['underline'] ?? null
+                    );
+                } elseif ('image' === $type) {
+                    $src = $item['path'];
+                    if (!file_exists($src)) {
+                        $zip->close();
+                        return ['error' => 'Image not found: ' . $src];
+                    }
+
+                    $ext     = strtolower(pathinfo($src, PATHINFO_EXTENSION));
+                    $allowed = ['png', 'jpg', 'jpeg', 'gif', 'bmp'];
+                    if (!in_array($ext, $allowed, true)) {
+                        $ext = 'png';
+                    }
+
+                    $width_px = $item['width'] ?? 200;
+                    if ($width_px <= 0) {
+                        $width_px = 200;
+                    }
+                    $height_px = $item['height'] ?? null;
+                    if (null === $height_px || $height_px <= 0) {
+                        $info = getimagesize($src);
+                        if (false !== $info) {
+                            $height_px = (int)round($width_px * $info[1] / $info[0]);
+                        } else {
+                            $height_px = $width_px;
+                        }
+                        unset($info);
+                    }
+                    if ($height_px <= 0) {
+                        $height_px = $width_px;
+                    }
+
+                    $rid++;
+                    $media_idx++;
+                    $docpr++;
+                    $rel_id    = 'rId' . $rid;
+                    $dest_name = 'image' . $media_idx . '.' . $ext;
+
+                    $new_rels                              .= '  <Relationship Id="' . $rel_id . '" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/' . $dest_name . '"/>' . "\n";
+                    $new_media['word/media/' . $dest_name] = file_get_contents($src);
+
+                    if ('jpg' === $ext || 'jpeg' === $ext) {
+                        $image_exts['jpg']  = 'image/jpeg';
+                        $image_exts['jpeg'] = 'image/jpeg';
+                    } else {
+                        $image_exts[$ext] = 'image/' . $ext;
+                    }
+
+                    $body_xml .= $this->generateImageXml($src, $width_px, $height_px, $rel_id, $item['align'] ?? 'center', $docpr);
+
+                    unset($src, $ext, $allowed, $width_px, $height_px, $rel_id, $dest_name);
+                }
+                unset($item, $type);
+            }
+
+            if ('' === $body_xml) {
+                $zip->close();
+                return ['error' => 'No valid content to append.'];
+            }
+
+            // Insert new paragraphs before the trailing sectPr (keep sectPr last); else before </w:body>.
+            $sect_pos = strpos($document_xml, '<w:sectPr');
+            if (false !== $sect_pos) {
+                $document_new = substr($document_xml, 0, $sect_pos) . $body_xml . substr($document_xml, $sect_pos);
+            } else {
+                $body_end = strrpos($document_xml, '</w:body>');
+                if (false === $body_end) {
+                    $zip->close();
+                    return ['error' => 'Malformed document.xml: body not found'];
+                }
+                $document_new = substr($document_xml, 0, $body_end) . $body_xml . substr($document_xml, $body_end);
+            }
+            $zip->addFromString('word/document.xml', $document_new);
+
+            if ('' !== $new_rels) {
+                if (false === $rels_xml) {
+                    $rels_xml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' . "\n" . '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' . "\n";
+                    $rels_new = $rels_xml . $new_rels . '</Relationships>';
+                } else {
+                    $rels_new = str_replace('</Relationships>', $new_rels . '</Relationships>', $rels_xml);
+                }
+                $zip->addFromString('word/_rels/document.xml.rels', $rels_new);
+
+                foreach ($new_media as $entry => $data) {
+                    $zip->addFromString($entry, $data);
+                }
+
+                if ([] !== $image_exts) {
+                    $ct_xml = $zip->getFromName('[Content_Types].xml');
+                    if (false !== $ct_xml && false !== strpos($ct_xml, '</Types>')) {
+                        $ct_add = '';
+                        foreach ($image_exts as $ext => $mime) {
+                            if (false === strpos($ct_xml, 'Extension="' . $ext . '"')) {
+                                $ct_add .= '  <Default Extension="' . $ext . '" ContentType="' . $mime . '"/>' . "\n";
+                            }
+                        }
+                        if ('' !== $ct_add) {
+                            $zip->addFromString('[Content_Types].xml', str_replace('</Types>', $ct_add . '</Types>', $ct_xml));
+                        }
+                        unset($ct_xml, $ct_add, $mime);
+                    }
+                }
+                unset($rels_new, $entry, $data);
+            }
+
+            $zip->close();
+            $result = ['status' => 'success', 'path' => $path, 'message' => 'DOCX appended in place (original formatting preserved)'];
+
+            unset($zip, $document_xml, $document_new, $rels_xml, $body_xml, $new_rels, $new_media, $image_exts, $path, $structured_items);
+            return $result;
+        } catch (\Exception $e) {
+            if (isset($zip) && $zip instanceof \ZipArchive) {
+                $zip->close();
+            }
+            $error = ['error' => 'Append failed: ' . $e->getMessage()];
+            unset($e);
+            return $error;
+        }
     }
 
     /**
@@ -149,6 +353,7 @@ class docxHandler extends Factory
             $rels_entries  = [];
             $image_counter = 1;
             $body_xml      = '';
+            $image_exts    = [];
 
             foreach ($structured_items as $item) {
                 switch ($item['type']) {
@@ -186,6 +391,14 @@ class docxHandler extends Factory
                         $dest_path = $media_dir . '/' . $dest_name;
                         copy($src, $dest_path);
 
+                        // Register MIME by the extension actually written into word/media.
+                        if ('jpg' === $ext || 'jpeg' === $ext) {
+                            $image_exts['jpg']  = 'image/jpeg';
+                            $image_exts['jpeg'] = 'image/jpeg';
+                        } else {
+                            $image_exts[$ext] = 'image/' . $ext;
+                        }
+
                         $width_px = $item['width'] ?? 200;
                         if ($width_px <= 0) {
                             $width_px = 200;
@@ -212,7 +425,7 @@ class docxHandler extends Factory
                             'Target' => 'media/' . $dest_name,
                             'Type'   => 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/image'
                         ];
-                        $body_xml       .= $this->generateImageXml($dest_path, $width_px, $height_px, $rel_id, $align);
+                        $body_xml       .= $this->generateImageXml($dest_path, $width_px, $height_px, $rel_id, $align, $image_counter);
                         $image_counter++;
                         unset($src, $ext, $allowed, $dest_name, $dest_path, $width_px, $height_px, $align, $rel_id);
                         break;
@@ -233,28 +446,10 @@ class docxHandler extends Factory
             $this->writeStyles($temp_dir);
 
             // Write [Content_Types].xml
-            $ct         = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' . "\n";
-            $ct         .= '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' . "\n";
-            $ct         .= '  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' . "\n";
-            $ct         .= '  <Default Extension="xml" ContentType="application/xml"/>' . "\n";
-            $image_exts = [];
-            foreach ($structured_items as $item) {
-                if ('image' === $item['type']) {
-                    $e = pathinfo($item['path'], PATHINFO_EXTENSION);
-                    if ('jpg' === $e) {
-                        $image_exts['jpg'] = 'image/jpeg';
-                    } elseif ('jpeg' === $e) {
-                        $image_exts['jpeg'] = 'image/jpeg';
-                    } elseif ('png' === $e) {
-                        $image_exts['png'] = 'image/png';
-                    } elseif ('gif' === $e) {
-                        $image_exts['gif'] = 'image/gif';
-                    } elseif ('bmp' === $e) {
-                        $image_exts['bmp'] = 'image/bmp';
-                    }
-                    unset($e);
-                }
-            }
+            $ct = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' . "\n";
+            $ct .= '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' . "\n";
+            $ct .= '  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' . "\n";
+            $ct .= '  <Default Extension="xml" ContentType="application/xml"/>' . "\n";
             foreach ($image_exts as $ext => $mime) {
                 $ct .= '  <Default Extension="' . $ext . '" ContentType="' . $mime . '"/>' . "\n";
             }
@@ -617,11 +812,24 @@ class docxHandler extends Factory
     }
 
     /**
+     * Strip characters that are illegal in XML 1.0 (keep only tab, LF, CR and valid ranges).
+     */
+    private function sanitizeText(string $text): string
+    {
+        $clean = preg_replace('/[^\x{9}\x{A}\x{D}\x{20}-\x{D7FF}\x{E000}-\x{FFFD}\x{10000}-\x{10FFFF}]/u', '', $text);
+        $clean = null !== $clean ? $clean : $text;
+
+        unset($text);
+        return $clean;
+    }
+
+
+    /**
      * Generate heading XML.
      */
     private function generateHeadingXml(string $text, int $level): string
     {
-        $esc = htmlspecialchars($text, ENT_XML1, 'UTF-8');
+        $esc = htmlspecialchars($this->sanitizeText($text), ENT_XML1, 'UTF-8');
         $xml = '    <w:p>' . "\n";
         $xml .= '      <w:pPr>' . "\n";
         $xml .= '        <w:pStyle w:val="Heading' . $level . '"/>' . "\n";
@@ -654,7 +862,7 @@ class docxHandler extends Factory
         ?string $underline = null
     ): string
     {
-        $esc = htmlspecialchars($text, ENT_XML1, 'UTF-8');
+        $esc = htmlspecialchars($this->sanitizeText($text), ENT_XML1, 'UTF-8');
 
         $align_map = [
             'left'    => 'left',
@@ -725,7 +933,7 @@ class docxHandler extends Factory
     /**
      * Generate image XML.
      */
-    private function generateImageXml(string $image_path, int $width_px, int $height_px, string $rel_id, string $align): string
+    private function generateImageXml(string $image_path, int $width_px, int $height_px, string $rel_id, string $align, int $doc_id = 1): string
     {
         $width_emu  = $width_px * 9525;
         $height_emu = $height_px * 9525;
@@ -741,12 +949,12 @@ class docxHandler extends Factory
         $xml        .= '        <w:drawing>' . "\n";
         $xml        .= '          <wp:inline distT="0" distB="0" distL="0" distR="0">' . "\n";
         $xml        .= '            <wp:extent cx="' . $width_emu . '" cy="' . $height_emu . '"/>' . "\n";
-        $xml        .= '            <wp:docPr id="1" name="Picture"/>' . "\n";
+        $xml        .= '          <wp:docPr id="' . $doc_id . '" name="Picture' . $doc_id . '"/>' . "\n";
         $xml        .= '            <a:graphic>' . "\n";
         $xml        .= '              <a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">' . "\n";
         $xml        .= '                <pic:pic>' . "\n";
         $xml        .= '                  <pic:nvPicPr>' . "\n";
-        $xml        .= '                    <pic:cNvPr id="0" name="Picture"/>' . "\n";
+        $xml        .= '                    <pic:cNvPr id="' . $doc_id . '" name="Picture' . $doc_id . '"/>' . "\n";
         $xml        .= '                    <pic:cNvPicPr/>' . "\n";
         $xml        .= '                  </pic:nvPicPr>' . "\n";
         $xml        .= '                  <pic:blipFill>' . "\n";
@@ -767,7 +975,7 @@ class docxHandler extends Factory
         $xml        .= '        </w:drawing>' . "\n";
         $xml        .= '      </w:r>' . "\n";
         $xml        .= '    </w:p>' . "\n";
-        unset($image_path, $width_px, $height_px, $rel_id, $align, $width_emu, $height_emu, $align_val);
+        unset($image_path, $width_px, $height_px, $rel_id, $align, $width_emu, $height_emu, $align_val, $doc_id);
         return $xml;
     }
 

@@ -101,12 +101,17 @@ class pptxHandler extends Factory
 
         // Fallback: scan all slide*.xml files
         if ([] === $slide_rels) {
-            for ($i = 1; $i <= 100; $i++) {
-                $file = "ppt/slides/slide{$i}.xml";
-                if (false !== $zip->locateName($file)) {
-                    $slide_rels[] = $file;
+            $found = [];
+            for ($i = 0; $i < $zip->numFiles; $i++) {
+                $name = $zip->getNameIndex($i);
+                if (false !== $name && preg_match('#^ppt/slides/slide(\d+)\.xml$#', $name, $m)) {
+                    $found[(int)$m[1]] = $name;
                 }
+                unset($name);
             }
+            ksort($found);
+            $slide_rels = array_values($found);
+            unset($found, $m);
         }
 
         // Create temp directory for extracted images
@@ -144,7 +149,7 @@ class pptxHandler extends Factory
                         $ph_nodes = $xp_s->query('p:ph', $nv_pr_list->item(0));
                         if (false !== $ph_nodes && $ph_nodes->length > 0) {
                             $ph_type = $ph_nodes->item(0)->getAttribute('type');
-                            if ('title' === $ph_type || '0' === $ph_nodes->item(0)->getAttribute('idx')) {
+                            if ('title' === $ph_type || 'ctrTitle' === $ph_type) {
                                 $is_title = true;
                             }
                         }
@@ -165,11 +170,28 @@ class pptxHandler extends Factory
                 }
             }
 
+
+            // Extract text from tables / charts / SmartArt (p:graphicFrame) so page content is not empty.
+            $frames = $xp_s->query('//p:graphicFrame');
+            if (false !== $frames) {
+                foreach ($frames as $frame) {
+                    $ftext_nodes = $xp_s->query('.//a:t', $frame);
+                    if (false !== $ftext_nodes) {
+                        foreach ($ftext_nodes as $ft) {
+                            $ftext = trim($ft->nodeValue);
+                            if ('' !== $ftext) {
+                                $content_texts[] = $ftext;
+                            }
+                        }
+                    }
+                }
+            }
+            unset($frames, $frame, $ftext_nodes, $ft, $ftext);
             $title   = implode(' ', array_unique($title_texts));
             $content = implode("\n", array_filter(array_map('trim', $content_texts)));
 
-            if (strlen($title) > 500) {
-                $title = substr($title, 0, 500);
+            if (mb_strlen($title, 'UTF-8') > 500) {
+                $title = mb_substr($title, 0, 500, 'UTF-8');
             }
 
             // Extract images
@@ -245,8 +267,8 @@ class pptxHandler extends Factory
                         if (false !== $xfrm_nodes && $xfrm_nodes->length > 0) {
                             $off_nodes = $xfrm_nodes->item(0)->getElementsByTagName('off');
                             if ($off_nodes->length > 0) {
-                                $off_x = (int)$off_nodes->item(0)->getAttribute('x');
-                                $off_y = (int)$off_nodes->item(0)->getAttribute('y');
+                                $off_x = (int)round(((int)$off_nodes->item(0)->getAttribute('x')) / 9525); // EMU -> px
+                                $off_y = (int)round(((int)$off_nodes->item(0)->getAttribute('y')) / 9525); // EMU -> px
                             }
                         }
 
@@ -295,7 +317,9 @@ class pptxHandler extends Factory
 
         foreach ($rel_parts as $part) {
             if ('..' === $part) {
-                array_pop($base_parts);
+                if ([] !== $base_parts) {
+                    array_pop($base_parts);
+                }
             } elseif ('.' !== $part && '' !== $part) {
                 $base_parts[] = $part;
             }

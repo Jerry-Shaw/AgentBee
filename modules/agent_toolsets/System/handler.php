@@ -314,21 +314,22 @@ class handler extends Factory
      */
     private function readTextFile($handle, string $file_path, array $range, string $pattern, array $context): array
     {
-        $start     = $range[0] ?? 1;
-        $end       = $range[1] ?? PHP_INT_MAX;
-        $total     = 0;
-        $matches   = 0;
-        $remaining = 0;
-        $previous  = [];
-        $output    = [];
-        $matched   = [];
+        $start       = $range[0] ?? 1;
+        $end         = $range[1] ?? PHP_INT_MAX;
+        $total       = 0;
+        $matches     = 0;
+        $remaining   = 0;
+        $previous    = [];
+        $output      = [];
+        $matched     = [];
+        $fatal_error = '';
 
         while (true) {
             $result = $this->readTextLine($handle, true);
 
             if (false === $result['line']) {
                 if ('' !== $result['error']) {
-                    return ['status' => 'error', 'error' => '第' . ($total + 1) . '行：' . $result['error']];
+                    $fatal_error = '第' . ($total + 1) . '行：' . $result['error'];
                 }
 
                 break;
@@ -380,6 +381,10 @@ class handler extends Factory
             }
         }
 
+        if ('' !== $fatal_error && [] === $output) {
+            return ['status' => 'error', 'error' => $fatal_error];
+        }
+
         $result = [
             'status'      => 'success',
             'file_type'   => 'text',
@@ -410,13 +415,18 @@ class handler extends Factory
                 $formatted[] = '...';
             }
 
-            $formatted[] = (isset($matched[$number]) ? 'MATCH ' : '') . 'LINE ' . $number . ': ' . $text;
-            $last        = $number;
+            if (isset($matched[$number])) {
+                $formatted[] = '>> ' . $number;
+            } else {
+                $formatted[] = $number . ': ' . $text;
+            }
+
+            $last = $number;
         }
 
         $result['content'] = implode("\n", $formatted);
 
-        unset($handle, $file_path, $range, $pattern, $context, $start, $end, $total, $matches, $remaining, $previous, $output, $matched, $line, $number, $text, $formatted, $last);
+        unset($handle, $file_path, $range, $pattern, $context, $start, $end, $total, $matches, $remaining, $previous, $output, $matched, $fatal_error, $line, $number, $text, $formatted, $last);
         return $result;
     }
 
@@ -464,19 +474,20 @@ class handler extends Factory
 
         unset($offsets, $offset, $limit);
 
-        $total     = $start - 1;
-        $matches   = 0;
-        $remaining = 0;
-        $previous  = [];
-        $output    = [];
-        $matched   = [];
+        $total       = $start - 1;
+        $matches     = 0;
+        $remaining   = 0;
+        $previous    = [];
+        $output      = [];
+        $matched     = [];
+        $fatal_error = '';
 
         while ($total < $end) {
             $result = $this->readTextLine($handle, true);
 
             if (false === $result['line']) {
                 if ('' !== $result['error']) {
-                    return ['status' => 'error', 'error' => '第' . ($total + 1) . '行：' . $result['error']];
+                    $fatal_error = '第' . ($total + 1) . '行：' . $result['error'];
                 }
 
                 break;
@@ -528,6 +539,10 @@ class handler extends Factory
             }
         }
 
+        if ('' !== $fatal_error && [] === $output) {
+            return ['status' => 'error', 'error' => $fatal_error];
+        }
+
         $result = [
             'status'      => 'success',
             'file_type'   => 'text',
@@ -558,13 +573,18 @@ class handler extends Factory
                 $formatted[] = '...';
             }
 
-            $formatted[] = (isset($matched[$number]) ? 'MATCH ' : '') . 'LINE ' . $number . ': ' . $text;
-            $last        = $number;
+            if (isset($matched[$number])) {
+                $formatted[] = '>> ' . $number;
+            } else {
+                $formatted[] = $number . ': ' . $text;
+            }
+
+            $last = $number;
         }
 
         $result['content'] = implode("\n", $formatted);
 
-        unset($handle, $file_path, $range, $pattern, $context, $start, $end, $total, $matches, $remaining, $previous, $output, $matched, $line, $number, $text, $formatted, $last);
+        unset($handle, $file_path, $range, $pattern, $context, $start, $end, $total, $matches, $remaining, $previous, $output, $matched, $fatal_error, $line, $number, $text, $formatted, $last);
         return $result;
     }
 
@@ -587,7 +607,7 @@ class handler extends Factory
         $line_length   = strlen($line);
         $ending_length = str_ends_with($line, "\r\n") ? 2 : (str_ends_with($line, "\n") ? 1 : 0);
 
-        if ($bytes < $line_length - $ending_length || (0 === $ending_length && !feof($handle))) {
+        if ($bytes < $line_length - $ending_length || (0 === $ending_length && $bytes + 2 === $line_length)) {
             return ['line' => false, 'error' => '单行长度超过16MB限制'];
         }
 
@@ -608,11 +628,12 @@ class handler extends Factory
 
         $body = 0 < $ending_length ? substr($line, 0, -$ending_length) : $line;
 
-        if (str_contains($body, "\r")) {
+        if ($tolerant && str_contains($body, "\r")) {
+            $body = str_replace("\r", ' ', $body);
+            $line = $body . "\n";
+        } elseif (!$raw && str_contains($body, "\r")) {
             return ['line' => false, 'error' => '换行仅支持LF或CRLF'];
-        }
-
-        if (2 === $ending_length) {
+        } elseif (2 === $ending_length) {
             $line = $body . "\n";
         }
 

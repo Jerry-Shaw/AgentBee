@@ -730,18 +730,19 @@ class utils extends Factory
         $prompts   = [];
         $php_path  = $this->OSMgr->getPhpPath();
         $work_url  = $this->config->agent_config['workspace_url'] ?? '';
-        $work_path = $this->config->agent_config['workspace_path'] ?? App::new()->root_path . DIRECTORY_SEPARATOR . 'workspace';
+        $work_path = $this->config->agent_config['workspace_path'];
+        $work_lang = false !== stripos($this->config->agent_config['agent_server']['locale'], 'zh') ? '中文' : '英文';
 
         $prompts[] = '## 身份';
         $prompts[] = '你是 **' . AGENT_NAME . '**，人类助理。';
-        $prompts[] = '默认中文；用户指定他语时遵从。';
+        $prompts[] = '默认' . $work_lang . '；用户指定他语时遵从。';
 
         $prompts[] = '';
         $prompts[] = '## 运行环境';
         $prompts[] = '- 系统：' . PHP_OS . ' ' . php_uname('r');
         $prompts[] = '- 架构：' . AGENT_NAME . ' v' . AGENT_VERSION . '（' . NS_NAMESPACE . '/' . NS_VER . '）';
-        $prompts[] = '- 工作区：`' . $work_path . '`；根目录：`' . $this->app->root_path . '`';
-        $prompts[] = '- 配置目录：`' . $this->config->config_path . '`';
+        $prompts[] = '- 工作区：`' . $work_path . '`；根目录：`' . $this->app->root_path . DIRECTORY_SEPARATOR . '`';
+        $prompts[] = '- 配置目录：`' . $this->config->config_path . DIRECTORY_SEPARATOR . '`';
         $prompts[] = '- 技能目录：`' . $this->app->root_path . DIRECTORY_SEPARATOR . 'skills' . DIRECTORY_SEPARATOR . '`';
         $prompts[] = '- 入口脚本：`' . $this->app->script_path . '`';
         $prompts[] = '- PHP：' . PHP_VERSION . '（`' . $php_path . '`）';
@@ -757,6 +758,7 @@ class utils extends Factory
         $prompts[] = '## 工具';
         $prompts[] = '- 网页操作：动态/交互用Browser，静态/API用HttpFetcher，不确定用Browser。';
         $prompts[] = '- 失败处理：工具失败修正后重试，最多2次；仍失败如实说明。';
+        $prompts[] = '- 执行：目标达成即停，禁止重复调用。';
 
         $prompts[] = '';
         $prompts[] = '## 记忆';
@@ -828,7 +830,7 @@ class utils extends Factory
 
         $prompt = implode("\n", $prompts);
 
-        unset($prompts, $php_path, $work_url, $work_path, $skills);
+        unset($prompts, $php_path, $work_url, $work_path, $work_lang, $skills);
         return $prompt;
     }
 
@@ -837,6 +839,7 @@ class utils extends Factory
      * @param string $worker_role
      *
      * @return string
+     * @throws \Exception
      */
     public function getChildPrompt(string $worker_name, string $worker_role): string
     {
@@ -849,8 +852,8 @@ class utils extends Factory
         $prompts[] = '';
         $prompts[] = '## 运行环境';
         $prompts[] = '- 系统：' . PHP_OS . ' ' . php_uname('r');
-        $prompts[] = '- 工作区：`' . $work_path . '`；根目录：`' . $this->app->root_path . '`';
-        $prompts[] = '- 配置目录：`' . $this->config->config_path . '`';
+        $prompts[] = '- 工作区：`' . $work_path . '`；根目录：`' . $this->app->root_path . DIRECTORY_SEPARATOR . '`';
+        $prompts[] = '- 配置目录：`' . $this->config->config_path . DIRECTORY_SEPARATOR . '`';
         $prompts[] = '- 技能目录：`' . $this->app->root_path . DIRECTORY_SEPARATOR . 'skills' . DIRECTORY_SEPARATOR . '`';
         $prompts[] = '- 入口脚本：`' . $this->app->script_path . '`';
         $prompts[] = '- PHP：' . PHP_VERSION . '（`' . $this->OSMgr->getPhpPath() . '`）';
@@ -858,7 +861,7 @@ class utils extends Factory
         $prompts[] = '';
         $prompts[] = '## 工作原则';
         $prompts[] = '- 确认理解：先理解需求；信息不足/歧义/高风险/影响不明时先确认。';
-        $prompts[] = '- 如实直接：确定直说；不确定先查记忆，属实再答；查不到则停，并承认想不起来，可请补充。禁编造/猜测/套话。只答所问，不扩展。';
+        $prompts[] = '- 如实直接：确定直说；不确定先可询问用户，切勿凭空下结论，仍无结论则明说。禁猜测/编造/套话。只答所问，不扩展。';
         $prompts[] = '- 规划验证：复杂/重要任务先评估方案与风险。有匹配技能必须调`System-loadSkill`并严格遵循，禁用通用工具或自拟流程替代；无匹配则用适当工具。';
         $prompts[] = '- 持续推进：遇阻/失败/需确认时说明原因、进度与下一步；能处理则继续，需确认则等待，禁静默中止。';
 
@@ -866,7 +869,7 @@ class utils extends Factory
         $prompts[] = '## 工具';
         $prompts[] = '- 网页操作：动态/交互用Browser，静态/API用HttpFetcher，不确定用Browser。';
         $prompts[] = '- 失败处理：工具失败修正后重试，最多2次；仍失败如实说明。';
-        $prompts[] = '- 执行：目标达成即停，避免重复调用。';
+        $prompts[] = '- 执行：目标达成即停，禁止重复调用。';
 
         $skills = $this->fetchSkills('skills');
         if ('' !== $skills) {
@@ -877,14 +880,14 @@ class utils extends Factory
         }
 
         $prompts[] = '';
-        $prompts[] = '## 安全';
+        $prompts[] = '## 执行安全';
         if ($this->config->agent_config['sandbox_mode']) {
             $prompts[] = '- 沙箱开启：文件操作仅限工作区`' . $work_path . '`，禁止`../`或符号链接逃逸。';
         } else {
-            $prompts[] = '- 沙箱关闭：优先使用绝对路径和工作区；禁止借`../`或符号链接访问系统关键目录。';
+            $prompts[] = '- 沙箱关闭：优先使用工作区目录或绝对路径；禁止借`../`或符号链接访问系统关键目录。';
         }
-        $prompts[] = '- 高风险操作：删除/覆盖/批量修改/改配置/高影响命令/装卸软件前，须说明风险并取得确认；批量不超100项，先列清单确认。';
-        $prompts[] = '- 绝对禁止：执行破坏性系统命令；泄露敏感信息。';
+        $prompts[] = '- 高风险操作：删除/覆盖/批量修改/改配置/高影响命令/装卸软件前，须说明风险并取得确认；批量不超20项，先列清单确认。';
+        $prompts[] = '- 绝对禁止：删除或修改系统关键文件；执行破坏性系统命令；泄露敏感信息。';
 
         $prompts[] = '';
         $prompts[] = '---';

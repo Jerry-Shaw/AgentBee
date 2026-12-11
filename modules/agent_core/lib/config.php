@@ -102,14 +102,15 @@ class config extends Factory
             }
 
             if (!isset($config_data['workspace_path']) || '' === $config_data['workspace_path']) {
-                $config_data['workspace_path'] = $this->user_path . DIRECTORY_SEPARATOR . 'workspace';
+                $config_data['workspace_path'] = $this->user_path . DIRECTORY_SEPARATOR . 'workspace' . DIRECTORY_SEPARATOR;
             }
 
             if (!isset($config_data['reset_interval']) || 0 === (int)$config_data['reset_interval']) {
                 $config_data['reset_interval'] = 21600;
             }
 
-            $config_data['agent_llm']['hw_hash'] ??= '';
+            $config_data['agent_llm']['hw_hash']   ??= '';
+            $config_data['agent_server']['locale'] ??= 'zh_CN.UTF-8';
 
             if ('' !== $config_data['agent_llm']['hw_hash']) {
                 $api_key = $this->decryptKey($config_data['agent_llm']['api_key'], $config_data['agent_llm']['hw_hash']);

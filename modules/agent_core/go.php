@@ -52,7 +52,7 @@ class go extends Factory
         $this->openai  = openai::new();
         $this->message = message::new();
 
-        $this->core->app->setLocale($this->core->utils->config->agent_config['agent_server']['locale'] ?? 'zh_CN.UTF-8');
+        $this->core->app->setLocale($this->core->utils->config->agent_config['agent_server']['locale']);
     }
 
     /**

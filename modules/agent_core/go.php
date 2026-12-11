@@ -471,6 +471,7 @@ class go extends Factory
 
         $this->core->utils->debug('Socket', 'New client: ' . $socket_id, 'trace');
         $this->core->utils->socket_session[$socket_id] = 'ready';
+        $this->openai->reload();
 
         unset($socket_id, $ws_protocol);
         return true;

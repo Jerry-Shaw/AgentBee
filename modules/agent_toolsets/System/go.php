@@ -361,7 +361,7 @@ class go extends Factory
      *
      * @return array
      */
-    public function readFile(string $file_path, array $read_range = [1, 200], string $pattern = '', array $context_lines = [3, 3], bool $render_image = false): array
+    public function readFile(string $file_path, array $read_range, string $pattern = '', array $context_lines = [3, 3], bool $render_image = false): array
     {
         $result = [
             'action'        => __FUNCTION__,

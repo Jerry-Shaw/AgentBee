@@ -416,7 +416,7 @@ class handler extends Factory
             }
 
             if (isset($matched[$number])) {
-                $formatted[] = '>> ' . $number;
+                $formatted[] = '>> ' . $number . ': ' . $text;
             } else {
                 $formatted[] = $number . ': ' . $text;
             }
@@ -574,7 +574,7 @@ class handler extends Factory
             }
 
             if (isset($matched[$number])) {
-                $formatted[] = '>> ' . $number;
+                $formatted[] = '>> ' . $number . ': ' . $text;
             } else {
                 $formatted[] = $number . ': ' . $text;
             }

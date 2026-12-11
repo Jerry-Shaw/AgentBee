@@ -41,6 +41,8 @@ class handler extends Factory
 
     public const START_ARGS = [
         '--lang=zh-CN',
+        '--accept-lang=zh-CN,zh;q=0.9,en;q=0.8',
+        '--disable-blink-features=AutomationControlled',
         '--window-size=' . self::VIEWPORT_WIDTH . ',' . self::VIEWPORT_HEIGHT,
         '--disable-background-timer-throttling',
         '--disable-backgrounding-occluded-windows',
@@ -815,7 +817,7 @@ class handler extends Factory
             throw new \RuntimeException('无法注入脚本：标签页WebSocket地址无效。');
         }
 
-        $source = '(function(){"use strict";try{var w=function(){return (navigator.userAgentData&&navigator.userAgentData.platform)?"Win32":"Linux x86_64";};var g=function(){return false;};try{Object.defineProperty(g,"toString",{value:function(){return "function get webdriver() { [native code] }";},configurable:true});}catch(e){}try{Object.defineProperty(Navigator.prototype,"webdriver",{configurable:true,enumerable:true,get:g});}catch(e){}try{Object.defineProperty(Navigator.prototype,"platform",{configurable:true,enumerable:true,get:w});}catch(e){}try{Object.defineProperty(window.navigator,"webdriver",{configurable:true,enumerable:true,get:g});}catch(e){}try{Object.defineProperty(window.navigator,"platform",{configurable:true,enumerable:true,get:w});}catch(e){}try{if(!window.chrome){window.chrome={};}if(!window.chrome.runtime){window.chrome.runtime={connect:function(){},sendMessage:function(){}};}}catch(e){}try{if(0===navigator.plugins.length){var seeds=[["Chrome PDF Plugin","internal-pdf-viewer"],["Chrome PDF Viewer","mhjfbmdgcfjbbpaeojofohoefgiehjai"],["Native Client","internal-nacl-plugin"]];var fp=Object.create(PluginArray.prototype);fp.item=function(i){return this[i]||null;};fp.namedItem=function(n){return Array.prototype.find.call(this,function(p){return p.name===n;})||null;};seeds.forEach(function(s,i){var pl=Object.create(Plugin.prototype);Object.defineProperty(pl,"name",{value:s[0]});Object.defineProperty(pl,"filename",{value:s[1]});Object.defineProperty(pl,"description",{value:"Portable Document Format"});Object.defineProperty(pl,"length",{value:0});fp[i]=pl;});Object.defineProperty(fp,"length",{value:seeds.length});Object.defineProperty(Navigator.prototype,"plugins",{get:function(){return fp;}});}}catch(e){}try{if(window.Notification&&"denied"===Notification.permission){Object.defineProperty(Notification,"permission",{get:function(){return "default";}});}if(navigator.permissions&&navigator.permissions.query){var oq=navigator.permissions.query.bind(navigator.permissions);navigator.permissions.query=function(p){if(p&&"notifications"===p.name){return Promise.resolve({state:Notification.permission,onchange:null});}return oq(p);};}}catch(e){}try{if(window.outerHeight===window.innerHeight&&window.innerHeight>0){Object.defineProperty(window,"outerHeight",{get:function(){return window.innerHeight+85;}});}}catch(e){}})();';
+        $source = '(function(){"use strict";try{var L=function(){return ["zh-CN","zh"];};var w=function(){return (navigator.userAgentData&&navigator.userAgentData.platform)?"Win32":"Linux x86_64";};var g=function(){return false;};try{Object.defineProperty(g,"toString",{value:function(){return "function get webdriver() { [native code] }";},configurable:true});}catch(e){}try{Object.defineProperty(Navigator.prototype,"webdriver",{configurable:true,enumerable:true,get:g});}catch(e){}try{Object.defineProperty(Navigator.prototype,"platform",{configurable:true,enumerable:true,get:w});}catch(e){}try{Object.defineProperty(window.navigator,"webdriver",{configurable:true,enumerable:true,get:g});}catch(e){}try{Object.defineProperty(window.navigator,"platform",{configurable:true,enumerable:true,get:w});}catch(e){}try{Object.defineProperty(Navigator.prototype,"languages",{configurable:true,enumerable:true,get:L});}catch(e){}try{Object.defineProperty(window.navigator,"languages",{configurable:true,enumerable:true,get:L});}catch(e){}try{Object.defineProperty(window.navigator,"language",{configurable:true,enumerable:true,get:function(){return "zh-CN";}});}catch(e){}try{if(!window.chrome){window.chrome={};}if(!window.chrome.runtime){window.chrome.runtime={connect:function(){},sendMessage:function(){}};}}catch(e){}try{if(0===navigator.plugins.length){var seeds=[["Chrome PDF Plugin","internal-pdf-viewer"],["Chrome PDF Viewer","mhjfbmdgcfjbbpaeojofohoefgiehjai"],["Native Client","internal-nacl-plugin"]];var fp=Object.create(PluginArray.prototype);fp.item=function(i){return this[i]||null;};fp.namedItem=function(n){return Array.prototype.find.call(this,function(p){return p.name===n;})||null;};seeds.forEach(function(s,i){var pl=Object.create(Plugin.prototype);Object.defineProperty(pl,"name",{value:s[0]});Object.defineProperty(pl,"filename",{value:s[1]});Object.defineProperty(pl,"description",{value:"Portable Document Format"});Object.defineProperty(pl,"length",{value:0});fp[i]=pl;});Object.defineProperty(fp,"length",{value:seeds.length});Object.defineProperty(Navigator.prototype,"plugins",{get:function(){return fp;}});}}catch(e){}try{if(window.Notification&&"denied"===Notification.permission){Object.defineProperty(Notification,"permission",{get:function(){return "default";}});}if(navigator.permissions&&navigator.permissions.query){var oq=navigator.permissions.query.bind(navigator.permissions);navigator.permissions.query=function(p){if(p&&"notifications"===p.name){return Promise.resolve({state:Notification.permission,onchange:null});}return oq(p);};}}catch(e){}try{if(window.outerHeight===window.innerHeight&&window.innerHeight>0){Object.defineProperty(window,"outerHeight",{get:function(){return window.innerHeight+85;}});}}catch(e){}})();';
 
         $socketMgr = SocketMgr::new('injector');
         $socketMgr->createWSClient($ws_addr);
@@ -840,9 +842,12 @@ class handler extends Factory
             ],
         ];
 
+        $pending = [];
+
         foreach ($commands as $command) {
-            $cmd_id  = $this->cmd_id++;
-            $message = json_encode(
+            $cmd_id           = $this->cmd_id++;
+            $pending[$cmd_id] = true;
+            $message          = json_encode(
                 [
                     'id'     => $cmd_id,
                     'method' => $command['method'],
@@ -854,16 +859,45 @@ class handler extends Factory
             $socketMgr->sendMessage($socketMgr->master_id, $socketMgr->wsEncode($message, false, true));
         }
 
-        $write = $except = null;
-        $read  = $socketMgr->master_sock;
+        $deadline = microtime(true) + 3;
 
-        stream_select($read, $write, $except, 3);
+        while ($pending && microtime(true) < $deadline) {
+            $remaining = $deadline - microtime(true);
+
+            if (0 >= $remaining) {
+                break;
+            }
+
+            $seconds      = (int)$remaining;
+            $microseconds = (int)(($remaining - $seconds) * 1000000);
+
+            $read   = $socketMgr->master_sock;
+            $write  = [];
+            $except = [];
+
+            $selected = stream_select($read, $write, $except, $seconds, $microseconds);
+
+            if (0 >= $selected) {
+                break;
+            }
+
+            $response_data = json_decode($socketMgr->readMessage($socketMgr->master_id, true), true);
+
+            if (is_array($response_data) && isset($pending[(int)$response_data['id']])) {
+                unset($pending[(int)$response_data['id']]);
+            }
+        }
+
         Factory::destroy($socketMgr);
+
+        if ([] !== $pending) {
+            $agent_core->core->utils->debug('Browser', 'Inject ack missing on ' . $target_id, 'trace');
+        }
 
         $this->tab_list[$target_id]['injected'] = true;
         $agent_core->core->utils->debug('Browser', 'Inject scripts into ' . $target_id, 'trace');
 
-        unset($target_id, $agent_core, $ws_addr, $source, $socketMgr, $commands, $command, $cmd_id, $message, $write, $except, $read);
+        unset($target_id, $agent_core, $ws_addr, $source, $socketMgr, $commands, $command, $cmd_id, $pending, $deadline, $remaining, $seconds, $microseconds, $message, $write, $except, $read, $selected, $response_data);
     }
 
     /**

@@ -55,6 +55,7 @@ class handler extends Factory
         '--disable-renderer-backgrounding',
         '--disable-suggestions-ui',
         '--disable-sync',
+        '--disable-quic',
         '--no-first-run',
         '--no-default-browser-check',
         '--remote-allow-origins=*',
@@ -814,22 +815,15 @@ class handler extends Factory
             throw new \RuntimeException('无法注入脚本：标签页WebSocket地址无效。');
         }
 
-        $source = '(function(){"use strict";try{var g=function(){return false;};Object.defineProperty(g,"toString",{value:function(){return "function get webdriver() { [native code] }";},configurable:true});Object.defineProperty(Navigator.prototype,"webdriver",{configurable:true,enumerable:true,get:g});}catch(e){}try{if(!window.chrome){window.chrome={};}if(!window.chrome.runtime){window.chrome.runtime={connect:function(){},sendMessage:function(){}};}}catch(e){}try{if(0===navigator.plugins.length){var seeds=[["Chrome PDF Plugin","internal-pdf-viewer"],["Chrome PDF Viewer","mhjfbmdgcfjbbpaeojofohoefgiehjai"],["Native Client","internal-nacl-plugin"]];var fp=Object.create(PluginArray.prototype);fp.item=function(i){return this[i]||null;};fp.namedItem=function(n){return Array.prototype.find.call(this,function(p){return p.name===n;})||null;};seeds.forEach(function(s,i){var pl=Object.create(Plugin.prototype);Object.defineProperty(pl,"name",{value:s[0]});Object.defineProperty(pl,"filename",{value:s[1]});Object.defineProperty(pl,"description",{value:"Portable Document Format"});Object.defineProperty(pl,"length",{value:0});fp[i]=pl;});Object.defineProperty(fp,"length",{value:seeds.length});Object.defineProperty(Navigator.prototype,"plugins",{get:function(){return fp;}});}}catch(e){}try{if(window.Notification&&"denied"===Notification.permission){Object.defineProperty(Notification,"permission",{get:function(){return "default";}});}if(navigator.permissions&&navigator.permissions.query){var oq=navigator.permissions.query.bind(navigator.permissions);navigator.permissions.query=function(p){if(p&&"notifications"===p.name){return Promise.resolve({state:Notification.permission,onchange:null});}return oq(p);};}}catch(e){}try{if(window.outerHeight===window.innerHeight&&window.innerHeight>0){Object.defineProperty(window,"outerHeight",{get:function(){return window.innerHeight+85;}});}}catch(e){}})();';
+        $source = '(function(){"use strict";try{var w=function(){return (navigator.userAgentData&&navigator.userAgentData.platform)?"Win32":"Linux x86_64";};var g=function(){return false;};try{Object.defineProperty(g,"toString",{value:function(){return "function get webdriver() { [native code] }";},configurable:true});}catch(e){}try{Object.defineProperty(Navigator.prototype,"webdriver",{configurable:true,enumerable:true,get:g});}catch(e){}try{Object.defineProperty(Navigator.prototype,"platform",{configurable:true,enumerable:true,get:w});}catch(e){}try{Object.defineProperty(window.navigator,"webdriver",{configurable:true,enumerable:true,get:g});}catch(e){}try{Object.defineProperty(window.navigator,"platform",{configurable:true,enumerable:true,get:w});}catch(e){}try{if(!window.chrome){window.chrome={};}if(!window.chrome.runtime){window.chrome.runtime={connect:function(){},sendMessage:function(){}};}}catch(e){}try{if(0===navigator.plugins.length){var seeds=[["Chrome PDF Plugin","internal-pdf-viewer"],["Chrome PDF Viewer","mhjfbmdgcfjbbpaeojofohoefgiehjai"],["Native Client","internal-nacl-plugin"]];var fp=Object.create(PluginArray.prototype);fp.item=function(i){return this[i]||null;};fp.namedItem=function(n){return Array.prototype.find.call(this,function(p){return p.name===n;})||null;};seeds.forEach(function(s,i){var pl=Object.create(Plugin.prototype);Object.defineProperty(pl,"name",{value:s[0]});Object.defineProperty(pl,"filename",{value:s[1]});Object.defineProperty(pl,"description",{value:"Portable Document Format"});Object.defineProperty(pl,"length",{value:0});fp[i]=pl;});Object.defineProperty(fp,"length",{value:seeds.length});Object.defineProperty(Navigator.prototype,"plugins",{get:function(){return fp;}});}}catch(e){}try{if(window.Notification&&"denied"===Notification.permission){Object.defineProperty(Notification,"permission",{get:function(){return "default";}});}if(navigator.permissions&&navigator.permissions.query){var oq=navigator.permissions.query.bind(navigator.permissions);navigator.permissions.query=function(p){if(p&&"notifications"===p.name){return Promise.resolve({state:Notification.permission,onchange:null});}return oq(p);};}}catch(e){}try{if(window.outerHeight===window.innerHeight&&window.innerHeight>0){Object.defineProperty(window,"outerHeight",{get:function(){return window.innerHeight+85;}});}}catch(e){}})();';
 
         $socketMgr = SocketMgr::new('injector');
         $socketMgr->createWSClient($ws_addr);
 
         $commands = [
             [
-                'method' => 'Emulation.setDeviceMetricsOverride',
-                'params' => [
-                    'width'             => self::VIEWPORT_WIDTH,
-                    'height'            => self::VIEWPORT_HEIGHT,
-                    'deviceScaleFactor' => 1,
-                    'mobile'            => false,
-                    'screenWidth'       => self::VIEWPORT_WIDTH,
-                    'screenHeight'      => self::VIEWPORT_HEIGHT,
-                ],
+                'method' => 'Page.enable',
+                'params' => [],
             ],
             [
                 'method' => 'Page.addScriptToEvaluateOnNewDocument',

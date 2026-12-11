@@ -57,6 +57,7 @@ class go extends Factory
     {
         $this->http->resetOptions();
         $this->http->setTimeout($timeout);
+        $this->http->setMaxFollow(3);
         $this->http->setHttpMethod($method);
 
         if ('' !== $content_type) {

@@ -842,12 +842,9 @@ class handler extends Factory
             ],
         ];
 
-        $pending = [];
-
         foreach ($commands as $command) {
-            $cmd_id           = $this->cmd_id++;
-            $pending[$cmd_id] = true;
-            $message          = json_encode(
+            $cmd_id  = $this->cmd_id++;
+            $message = json_encode(
                 [
                     'id'     => $cmd_id,
                     'method' => $command['method'],
@@ -859,45 +856,16 @@ class handler extends Factory
             $socketMgr->sendMessage($socketMgr->master_id, $socketMgr->wsEncode($message, false, true));
         }
 
-        $deadline = microtime(true) + 3;
+        $write = $except = null;
+        $read  = $socketMgr->master_sock;
 
-        while ($pending && microtime(true) < $deadline) {
-            $remaining = $deadline - microtime(true);
-
-            if (0 >= $remaining) {
-                break;
-            }
-
-            $seconds      = (int)$remaining;
-            $microseconds = (int)(($remaining - $seconds) * 1000000);
-
-            $read   = $socketMgr->master_sock;
-            $write  = [];
-            $except = [];
-
-            $selected = stream_select($read, $write, $except, $seconds, $microseconds);
-
-            if (0 >= $selected) {
-                break;
-            }
-
-            $response_data = json_decode($socketMgr->readMessage($socketMgr->master_id, true), true);
-
-            if (is_array($response_data) && isset($pending[(int)$response_data['id']])) {
-                unset($pending[(int)$response_data['id']]);
-            }
-        }
-
+        stream_select($read, $write, $except, 3);
         Factory::destroy($socketMgr);
-
-        if ([] !== $pending) {
-            $agent_core->core->utils->debug('Browser', 'Inject ack missing on ' . $target_id, 'trace');
-        }
 
         $this->tab_list[$target_id]['injected'] = true;
         $agent_core->core->utils->debug('Browser', 'Inject scripts into ' . $target_id, 'trace');
 
-        unset($target_id, $agent_core, $ws_addr, $source, $socketMgr, $commands, $command, $cmd_id, $pending, $deadline, $remaining, $seconds, $microseconds, $message, $write, $except, $read, $selected, $response_data);
+        unset($target_id, $agent_core, $ws_addr, $source, $socketMgr, $commands, $command, $cmd_id, $message, $write, $except, $read);
     }
 
     /**

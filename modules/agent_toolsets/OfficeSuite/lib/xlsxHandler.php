@@ -45,15 +45,29 @@ class xlsxHandler extends Factory
             return ['error' => 'Failed to open XLSX file as a zip archive.'];
         }
 
-        // shared strings
+        // shared strings: 以 <si> 为单位解析（富文本一个 <si> 含多个 <t>，需拼接）
         $shared_strings = [];
         $sst_content    = $zip->getFromName('xl/sharedStrings.xml');
         if (false !== $sst_content && '' !== $sst_content) {
             $reader = new \XMLReader();
             if (true === $reader->XML($sst_content)) {
                 while ($reader->read()) {
-                    if (\XMLReader::ELEMENT === $reader->nodeType && 't' === $reader->name) {
-                        $shared_strings[] = $reader->readString() ?? '';
+                    if (\XMLReader::ELEMENT === $reader->nodeType && 'si' === $reader->name) {
+                        // 自闭合空 <si/>：占位一条空串，避免后续 t="s" 索引整体错位
+                        if (true === $reader->isEmptyElement) {
+                            $shared_strings[] = '';
+                            continue;
+                        }
+
+                        $text = '';
+                        while ($reader->read()) {
+                            if (\XMLReader::ELEMENT === $reader->nodeType && 't' === $reader->name) {
+                                $text .= $reader->readString() ?? '';
+                            } elseif (\XMLReader::END_ELEMENT === $reader->nodeType && 'si' === $reader->name) {
+                                break;
+                            }
+                        }
+                        $shared_strings[] = $text;
                     }
                 }
             }
@@ -102,29 +116,46 @@ class xlsxHandler extends Factory
                             continue;
                         }
 
+                        // 自闭合空单元格（无 <v>/<is>，仅样式）：跳过，不产生 null
+                        if (true === $reader->isEmptyElement) {
+                            continue;
+                        }
+
                         $value = null;
                         while ($reader->read()) {
                             if (\XMLReader::ELEMENT === $reader->nodeType && 'v' === $reader->name) {
                                 $raw_value = $reader->readString() ?? '';
                                 if ('s' === $type) {
-                                    $raw_value = $reader->readString() ?? '';
-                                    if ('' === $raw_value) {
-                                        $value = '';
-                                    } else {
-                                        $idx   = (int)$raw_value;
-                                        $value = $shared_strings[$idx] ?? '';
-                                    }
-                                } elseif ('inlineStr' === $type) {
-                                    $value = '';
+                                    $idx   = (int)$raw_value;
+                                    $value = $shared_strings[$idx] ?? '';
+                                } elseif ('str' === $type) {
+                                    // 公式缓存的字符串结果
+                                    $value = $raw_value;
                                 } else {
-                                    $value = is_numeric($raw_value) ? ((strpos($raw_value, '.') !== false) ? (float)$raw_value : (int)$raw_value) : $raw_value;
+                                    // #1 科学计数法/小数统一按 float；#2 前导零或超长整数按字符串保留，避免精度丢失
+                                    if (1 === preg_match('/^[+-]?(\d+\.\d*|\.\d+|\d+)([eE][+-]?\d+)?$/', $raw_value)) {
+                                        $is_plain_int = (false === stripos($raw_value, 'e') && false === strpos($raw_value, '.'));
+                                        $digits       = ltrim($raw_value, '+-');
+                                        $is_text_num  = $is_plain_int && ('' !== $digits && ('0' === $digits[0] && 1 < strlen($digits) || 10 < strlen($digits)));
+                                        $value        = !$is_plain_int ? (float)$raw_value : ($is_text_num ? $raw_value : (int)$raw_value);
+                                        unset($is_plain_int, $digits, $is_text_num);
+                                    } else {
+                                        $value = $raw_value;
+                                    }
                                 }
                                 unset($raw_value);
+                            } elseif (\XMLReader::ELEMENT === $reader->nodeType && 't' === $reader->name && 'inlineStr' === $type) {
+                                // inlineStr 正文在 <is><t>...</t></is>
+                                $value = ($value ?? '') . ($reader->readString() ?? '');
                             } elseif (\XMLReader::END_ELEMENT === $reader->nodeType && 'c' === $reader->name) {
                                 break;
                             }
                         }
-                        $cells[] = ['ref' => $ref, 'value' => $value];
+
+                        // 仅收集真正有内容的单元格，空/无值单元格不入表
+                        if (null !== $value && '' !== $value) {
+                            $cells[] = ['ref' => $ref, 'value' => $value];
+                        }
                         unset($ref, $type, $value);
                     }
                 }
@@ -132,48 +163,33 @@ class xlsxHandler extends Factory
             $reader->close();
             unset($reader, $xml_content);
 
-            // convert to grid
-            $grid = [];
+            // convert to grid，并记录出现过的列
+            $grid     = [];
+            $col_used = [];
+            $max_row  = -1;
+            $max_col  = -1;
             foreach ($cells as $cell) {
                 if (false === preg_match('/^([A-Z]+)(\d+)$/', $cell['ref'], $match)) {
                     continue;
                 }
                 $col = $this->columnToIndex($match[1]);
                 $row = (int)$match[2] - 1;
-                if ($row < 0 || $col < 0) {
+                if (0 > $row || 0 > $col) {
                     continue;
                 }
                 $grid[$row][$col] = $cell['value'];
+                $col_used[$col]   = true;
+                $max_row          = max($max_row, $row);
+                $max_col          = max($max_col, $col);
                 unset($match);
             }
             unset($cells);
 
-            // fill missing cells with null
-            if ([] !== $grid) {
-                $max_row = max(array_keys($grid));
-                $max_col = 0;
-                foreach ($grid as $row_cells) {
-                    $cols = array_keys($row_cells);
-                    if ([] !== $cols) {
-                        $max_col = max($max_col, max($cols));
-                    }
-                }
-                for ($r = 0; $r <= $max_row; $r++) {
-                    if (!isset($grid[$r])) {
-                        $grid[$r] = [];
-                    }
-                    for ($c = 0; $c <= $max_col; $c++) {
-                        if (!array_key_exists($c, $grid[$r])) {
-                            $grid[$r][$c] = null;
-                        }
-                    }
-                    ksort($grid[$r]);
-                }
-                ksort($grid);
-            }
+            // 矩形对齐：缺失单元格填 ''（不再填 null），并裁剪全空行 / 全空列
+            $grid = $this->compactGrid($grid, $col_used, $max_row, $max_col);
 
             $sheets_data[$sheet_num] = $grid;
-            unset($grid);
+            unset($grid, $col_used, $max_row, $max_col);
         }
         $zip->close();
         unset($zip);
@@ -193,6 +209,50 @@ class xlsxHandler extends Factory
         ];
 
         unset($shared_strings, $sheets_data, $sheet_names, $result_sheets);
+        return $result;
+    }
+
+    /**
+     * 对齐矩形并裁剪空行空列：仅保留至少含有一个内容的行与列，
+     * 区间内的缺失单元格用空字符串占位（彻底去除 null 噪声）。
+     */
+    private function compactGrid(array $grid, array $col_used, int $max_row, int $max_col): array
+    {
+        if (0 > $max_row || 0 > $max_col) {
+            return [];
+        }
+
+        // 仅保留出现过内容的列，按序重建列集合
+        $kept_cols = [];
+        for ($c = 0; $c <= $max_col; $c++) {
+            if (isset($col_used[$c])) {
+                $kept_cols[] = $c;
+            }
+        }
+        if ([] === $kept_cols) {
+            return [];
+        }
+
+        $result = [];
+        for ($r = 0; $r <= $max_row; $r++) {
+            $row_in = $grid[$r] ?? [];
+            $row    = [];
+            $has    = false;
+            foreach ($kept_cols as $c) {
+                if (array_key_exists($c, $row_in) && null !== $row_in[$c] && '' !== $row_in[$c]) {
+                    $row[] = $row_in[$c];
+                    $has   = true;
+                } else {
+                    $row[] = '';
+                }
+            }
+            // 跳过整行皆空（裁剪空行）
+            if (true === $has) {
+                $result[] = $row;
+            }
+        }
+
+        unset($grid, $col_used, $max_row, $max_col, $kept_cols, $row, $row_in, $has, $c, $r);
         return $result;
     }
 
@@ -228,7 +288,8 @@ class xlsxHandler extends Factory
                         if (null === $cell || '' === $cell) {
                             continue;
                         }
-                        if (is_numeric($cell)) {
+                        // #7 仅真正的字符串进共享表；数字/布尔按原生类型写，不再被 is_numeric 误判为数值
+                        if (!is_string($cell)) {
                             continue;
                         }
                         $str = (string)$cell;
@@ -475,7 +536,8 @@ class xlsxHandler extends Factory
                     $xml->startElement('v');
                     $xml->text($cell ? '1' : '0');
                     $xml->endElement();
-                } elseif (is_numeric($cell)) {
+                } elseif (is_int($cell) || is_float($cell)) {
+                    // #7 只有原生 int/float 才写数值；字符串型数字（手机号/身份证/前导零编号）走共享字符串
                     $xml->writeAttribute('t', 'n');
                     $xml->startElement('v');
                     $xml->text((string)$cell);

@@ -81,15 +81,15 @@ final class core extends Factory
 
         $params_tokens    = $this->calcTokenValue($llm_params + $llm_tools);
         $history_tokens   = $this->calcTokenValue($history);
-        $message_overhead = count($history) * 12;
+        $message_overhead = count($history) * 8;
+        $tools_overhead   = isset($llm_tools['tools']) ? count($llm_tools['tools']) * 50 : 0;
+        $raw_inputs       = $params_tokens + $history_tokens + $message_overhead + $tools_overhead;
 
-        $raw_inputs = $params_tokens + $history_tokens + $message_overhead;
-
-        $inputs    = ceil($raw_inputs * 1.15) + 256;
+        $inputs    = (int)ceil($raw_inputs * 1.05) + 64;
         $capacity  = $this->utils->config->agent_config['agent_llm']['model_ctx'] ?? 131072;
         $remaining = (int)($capacity - $inputs);
 
-        unset($type, $session_id, $worker_name, $llm_params, $llm_tools, $history, $params_tokens, $history_tokens, $message_overhead, $raw_inputs, $inputs, $capacity);
+        unset($type, $session_id, $worker_name, $llm_params, $llm_tools, $history, $params_tokens, $history_tokens, $message_overhead, $tools_overhead, $raw_inputs, $inputs, $capacity);
         return $remaining;
     }
 
@@ -266,7 +266,7 @@ final class core extends Factory
             $tokens = 2;
 
             foreach ($value as $key => $item) {
-                $tokens += (is_string($key) ? $this->calcTextTokens($key) + 1 : 0) + $this->calcTokenValue($item) + 1;
+                $tokens += (is_string($key) ? $this->calcTextTokens($key) : 0) + $this->calcTokenValue($item);
             }
 
             unset($key, $item);
@@ -290,24 +290,21 @@ final class core extends Factory
             return 0;
         }
 
-        $length  = mb_strlen($text, 'UTF-8');
-        $letters = preg_match_all('/[a-zA-Z]/', $text);
-        $digits  = preg_match_all('/[0-9]/', $text);
-        $spaces  = preg_match_all('/[ \t\r\n]/', $text);
-        $ascii   = preg_match_all('/[\x00-\x7f]/', $text);
-        $cjk     = preg_match_all('/[\p{Han}\p{Hiragana}\p{Katakana}\p{Hangul}]/u', $text);
+        $cjk = preg_match_all('/[\p{Han}\p{Hiragana}\p{Katakana}\p{Hangul}]/u', $text);
 
         if (false === $cjk) {
-            // Malformed UTF-8: use a conservative byte-based fallback.
             return (int)ceil(strlen($text) / 2);
         }
 
-        $punct = max(0, $ascii - $letters - $digits - $spaces);
-        $other = max(0, $length - $ascii - $cjk);
+        $non_cjk    = preg_replace('/[\p{Han}\p{Hiragana}\p{Katakana}\p{Hangul}]/u', ' ', $text);
+        $words      = preg_split('/[\s\.,!?\(\)\[\]\{\}":;]+/', $non_cjk, -1, PREG_SPLIT_NO_EMPTY);
+        $symbols    = preg_match_all('/[{}\[\]":,]/', $text);
+        $symbols    = false !== $symbols ? $symbols : 0;
+        $word_count = is_array($words) ? count($words) : 0;
 
-        $tokens = (int)ceil($letters / 3.5 + $digits / 2 + $spaces / 6 + $punct * 0.75 + $cjk * 1.25 + $other * 2);
+        $tokens = (int)ceil($cjk * 1.3 + $word_count * 1.3 + $symbols);
 
-        unset($text, $length, $letters, $digits, $spaces, $ascii, $cjk, $punct, $other);
+        unset($text, $cjk, $non_cjk, $words, $symbols, $word_count);
         return $tokens;
     }
 

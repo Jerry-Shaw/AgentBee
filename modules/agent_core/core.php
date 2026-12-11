@@ -81,15 +81,14 @@ final class core extends Factory
 
         $params_tokens    = $this->calcTokenValue($llm_params + $llm_tools);
         $history_tokens   = $this->calcTokenValue($history);
-        $message_overhead = count($history) * 8;
-        $tools_overhead   = isset($llm_tools['tools']) ? count($llm_tools['tools']) * 50 : 0;
-        $raw_inputs       = $params_tokens + $history_tokens + $message_overhead + $tools_overhead;
+        $message_overhead = count($history) * 6;
 
-        $inputs    = (int)ceil($raw_inputs * 1.05) + 64;
-        $capacity  = $this->utils->config->agent_config['agent_llm']['model_ctx'] ?? 131072;
-        $remaining = (int)($capacity - $inputs);
+        $raw_inputs = $params_tokens + $history_tokens + $message_overhead;
+        $inputs     = (int)ceil($raw_inputs * 1.03) + 64;
+        $capacity   = $this->utils->config->agent_config['agent_llm']['model_ctx'] ?? 131072;
+        $remaining  = (int)($capacity - $inputs);
 
-        unset($type, $session_id, $worker_name, $llm_params, $llm_tools, $history, $params_tokens, $history_tokens, $message_overhead, $tools_overhead, $raw_inputs, $inputs, $capacity);
+        unset($type, $session_id, $worker_name, $llm_params, $llm_tools, $history, $params_tokens, $history_tokens, $message_overhead, $raw_inputs, $inputs, $capacity);
         return $remaining;
     }
 
@@ -290,21 +289,20 @@ final class core extends Factory
             return 0;
         }
 
-        $cjk = preg_match_all('/[\p{Han}\p{Hiragana}\p{Katakana}\p{Hangul}]/u', $text);
+        $cjk = preg_match_all('/[\p{Han}\p{Hiragana}\p{Katakana}\p{Hangul}\x{3000}-\x{303F}\x{FF00}-\x{FFEF}]/u', $text);
 
         if (false === $cjk) {
             return (int)ceil(strlen($text) / 2);
         }
 
-        $non_cjk    = preg_replace('/[\p{Han}\p{Hiragana}\p{Katakana}\p{Hangul}]/u', ' ', $text);
-        $words      = preg_split('/[\s\.,!?\(\)\[\]\{\}":;]+/', $non_cjk, -1, PREG_SPLIT_NO_EMPTY);
-        $symbols    = preg_match_all('/[{}\[\]":,]/', $text);
-        $symbols    = false !== $symbols ? $symbols : 0;
-        $word_count = is_array($words) ? count($words) : 0;
+        $non_cjk = preg_replace('/[\p{Han}\p{Hiragana}\p{Katakana}\p{Hangul}\x{3000}-\x{303F}\x{FF00}-\x{FFEF}]/u', ' ', $text);
+        $space   = preg_match_all('/[ \t\r\n]/', $non_cjk);
+        $space   = false !== $space ? $space : 0;
+        $other   = max(0, mb_strlen($non_cjk, 'UTF-8') - $space);
 
-        $tokens = (int)ceil($cjk * 1.3 + $word_count * 1.3 + $symbols);
+        $tokens = (int)ceil($cjk * 1.0 + $other * 0.20 + $space * 0.10);
 
-        unset($text, $cjk, $non_cjk, $words, $symbols, $word_count);
+        unset($text, $cjk, $non_cjk, $space, $other);
         return $tokens;
     }
 

@@ -22,6 +22,7 @@ namespace modules\agent_toolsets\System;
 
 use modules\agent_core\lib\utils;
 use Nervsys\Core\Factory;
+use Nervsys\Core\Lib\Caller;
 use Nervsys\Core\Mgr\ProcMgr;
 
 class go extends Factory
@@ -347,6 +348,41 @@ class go extends Factory
         $ProcMgr->exit();
 
         unset($program, $argv, $timeout, $descriptor, $work_path, $args, $active, $ProcMgr, $proc_idx, $proc_pid);
+        return $result;
+    }
+
+    /**
+     * @param string $command
+     * @param string $log_name
+     *
+     * @return string[]
+     * @throws \Random\RandomException
+     * @throws \ReflectionException
+     */
+    public function execAsync(string $command, string $log_name = ''): array
+    {
+        $log_path = rtrim($this->utils->config->agent_config['workspace_path'], '\\/') . DIRECTORY_SEPARATOR
+            . 'logs' . DIRECTORY_SEPARATOR
+            . date('Ym') . DIRECTORY_SEPARATOR;
+
+        if (!is_dir($log_path)) {
+            try {
+                mkdir($log_path, 0777, true);
+            } catch (\Throwable) {
+            }
+        }
+
+        $log_file = $this->utils->securePath($log_path . ('' !== $log_name ? $log_name : 'log_' . random_bytes(8)) . '.log');
+        $command  .= ' > ' . $log_file;
+
+        Caller::new()->runAsync($command);
+
+        $result = [
+            'status'  => 'success',
+            'message' => '程序已运行，重定向日志：' . $log_file . '，状态待查。'
+        ];
+
+        unset($command, $log_name, $log_path, $log_file);
         return $result;
     }
 

@@ -73,7 +73,7 @@ class skills
             'type'     => 'function',
             'function' => [
                 'name'        => 'exec',
-                'description' => '运行外部程序；沙箱关闭时可用。返回stdout、stderr；status不代表程序退出码。',
+                'description' => '同步运行外部程序，沙箱关闭时可用。返回stdout、stderr；status不代表程序退出码。',
                 'parameters'  => [
                     'type'       => 'object',
                     'properties' => [
@@ -84,6 +84,21 @@ class skills
                         'work_path'  => ['type' => 'string', 'default' => '', 'description' => '已存在的进程工作目录，相对路径以此解析；空=默认工作区。']
                     ],
                     'required'   => ['program']
+                ]
+            ]
+        ],
+        [
+            'type'     => 'function',
+            'function' => [
+                'name'        => 'execAsync',
+                'description' => '异步执行长耗时命令，输出重定向至日志，沙箱关闭时可用。返回stdout、message；status不代表程序退出码。',
+                'parameters'  => [
+                    'type'       => 'object',
+                    'properties' => [
+                        'command'  => ['type' => 'string', 'description' => '完整命令行字符串；支持管道、重定向等shell语法。'],
+                        'log_name' => ['type' => 'string', 'default' => '', 'description' => '日志文件名（不含扩展名）；空则自动生成随机名。']
+                    ],
+                    'required'   => ['command']
                 ]
             ]
         ],

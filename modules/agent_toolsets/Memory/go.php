@@ -851,11 +851,12 @@ class go extends Factory
      * @param string $run_at
      * @param bool   $repeat
      * @param int    $repeat_interval
+     * @param int    $create_id
      *
-     * @return array
+     * @return array|string[]
      * @throws \ReflectionException
      */
-    public function addTask(string $session_id, string $task_prompt, string $run_at, bool $repeat = false, int $repeat_interval = 0): array
+    public function addTask(string $session_id, string $task_prompt, string $run_at, bool $repeat = false, int $repeat_interval = 0, int $create_id = 0): array
     {
         $session_id = trim($session_id);
 
@@ -882,7 +883,10 @@ class go extends Factory
             return ['status' => 'error', 'error' => '重复间隔必须大于0'];
         }
 
-        $create_id = $this->generateMicroTimestamp('agent_task');
+        if (0 === $create_id) {
+            $create_id = $this->generateMicroTimestamp('agent_task');
+        }
+
         $this->libSQLite->table('agent_task')->replace([
             'create_id'  => $create_id,
             'session_id' => $session_id,
@@ -898,7 +902,7 @@ class go extends Factory
             'run_time'  => $this->formatMicroTime($run_at, $now),
         ];
 
-        unset($task_prompt, $run_at, $run_time, $repeat, $repeat_interval, $now, $create_id);
+        unset($session_id, $task_prompt, $run_at, $repeat, $repeat_interval, $create_id, $run_time, $now);
         return $result;
     }
 

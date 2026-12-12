@@ -196,7 +196,7 @@ class skills
             'type'     => 'function',
             'function' => [
                 'name'        => 'addTask',
-                'description' => '为指定会话添加定时任务，可重复。返回create_id、run_time或error。',
+                'description' => '添加或修改定时任务。create_id为0时新增，传入已有ID时修改。返回create_id、run_time或error。',
                 'parameters'  => [
                     'type'       => 'object',
                     'properties' => [
@@ -204,7 +204,8 @@ class skills
                         'task_prompt'     => ['type' => 'string', 'description' => '到期执行的完整指令，包含必要上下文，不可为空'],
                         'run_at'          => ['type' => 'string', 'description' => '执行时间YYYY-MM-DD HH:mm:ss，早于当前时间会立即执行'],
                         'repeat'          => ['type' => 'boolean', 'default' => false, 'description' => '是否重复'],
-                        'repeat_interval' => ['type' => 'integer', 'default' => 0, 'description' => '重复间隔（秒）；repeat=true时须大于0']
+                        'repeat_interval' => ['type' => 'integer', 'default' => 0, 'description' => '重复间隔（秒）；repeat=true时须大于0'],
+                        'create_id'       => ['type' => 'integer', 'default' => 0, 'description' => '任务ID。传0表示新增任务，传任务ID表示修改已有任务']
                     ],
                     'required'   => ['session_id', 'task_prompt', 'run_at']
                 ],

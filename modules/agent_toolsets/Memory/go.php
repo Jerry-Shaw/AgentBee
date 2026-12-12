@@ -26,6 +26,7 @@ namespace modules\agent_toolsets\Memory;
 
 use modules\agent_core\lib\utils;
 use Nervsys\Core\Factory;
+use Nervsys\Core\Lib\App;
 use Nervsys\Ext\Algo\NGram;
 use Nervsys\Ext\libPDO;
 use Nervsys\Ext\libSQLite;
@@ -78,12 +79,14 @@ class go extends Factory
 
     private const DDL_TASK = '
         CREATE TABLE IF NOT EXISTS agent_task (
-            create_id  INTEGER PRIMARY KEY,
-            session_id CHAR(36) NOT NULL,
-            run_at     INTEGER NOT NULL,
-            repeat     TINYINT DEFAULT 0,
-            interval   INTEGER DEFAULT 0,
-            prompt     TEXT NOT NULL
+            create_id    INTEGER PRIMARY KEY,
+            session_id   CHAR(36) NOT NULL,
+            run_at       INTEGER NOT NULL,
+            days_of_week VARCHAR(28) DEFAULT "",
+            repeat       TINYINT DEFAULT 0,
+            interval     INTEGER DEFAULT 0,
+            status       TINYINT DEFAULT 1,
+            prompt       TEXT NOT NULL
         )';
 
     private const DDL_INDEXES = [
@@ -849,6 +852,7 @@ class go extends Factory
      * @param string $session_id
      * @param string $task_prompt
      * @param string $run_at
+     * @param array  $days_of_week
      * @param bool   $repeat
      * @param int    $repeat_interval
      * @param int    $create_id
@@ -856,22 +860,32 @@ class go extends Factory
      * @return array|string[]
      * @throws \ReflectionException
      */
-    public function addTask(string $session_id, string $task_prompt, string $run_at, bool $repeat = false, int $repeat_interval = 0, int $create_id = 0): array
+    public function addTask(string $session_id, string $task_prompt, string $run_at, array $days_of_week = [], bool $repeat = false, int $repeat_interval = 0, int $create_id = 0): array
     {
         $session_id = trim($session_id);
-
         if ('' === $session_id) {
             return ['status' => 'error', 'error' => '缺少会话ID'];
         }
 
         $task_prompt = trim($task_prompt);
-
         if ('' === $task_prompt) {
             return ['status' => 'error', 'error' => '任务指令不能为空'];
         }
 
-        $run_time = \DateTimeImmutable::createFromFormat('!Y-m-d H:i:s', $run_at);
+        $allowed_days = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
+        $days_of_week = array_values(array_unique($days_of_week));
 
+        if ([] !== $days_of_week) {
+            foreach ($days_of_week as $day) {
+                if (!in_array($day, $allowed_days, true)) {
+                    return ['status' => 'error', 'error' => 'days_of_week须为[]或包含以下值的一个或多个：' . implode('/', $allowed_days)];
+                }
+            }
+
+            unset($day);
+        }
+
+        $run_time = \DateTimeImmutable::createFromFormat('!Y-m-d H:i:s', $run_at);
         if (false === $run_time || $run_time->format('Y-m-d H:i:s') !== $run_at) {
             return ['status' => 'error', 'error' => '执行时间无效'];
         }
@@ -884,17 +898,26 @@ class go extends Factory
         }
 
         if (0 === $create_id) {
+            $status    = 1;
             $create_id = $this->generateMicroTimestamp('agent_task');
+        } else {
+            $row    = $this->libSQLite->table('agent_task')->where(['create_id', $create_id])->fetch();
+            $status = $row['status'] ?? 1;
+
+            unset($row);
         }
 
-        $this->libSQLite->table('agent_task')->replace([
-            'create_id'  => $create_id,
-            'session_id' => $session_id,
-            'run_at'     => $run_at,
-            'repeat'     => $repeat ? 1 : 0,
-            'interval'   => $repeat_interval,
-            'prompt'     => $task_prompt
-        ])->execute();
+        $this->libSQLite->table('agent_task')
+            ->replace([
+                'create_id'    => $create_id,
+                'session_id'   => $session_id,
+                'run_at'       => $run_at,
+                'days_of_week' => [] !== $days_of_week ? implode(',', $days_of_week) : '',
+                'repeat'       => $repeat ? 1 : 0,
+                'interval'     => $repeat_interval,
+                'status'       => $status,
+                'prompt'       => $task_prompt
+            ])->execute();
 
         $result = [
             'status'    => 'success',
@@ -902,7 +925,7 @@ class go extends Factory
             'run_time'  => $this->formatMicroTime($run_at, $now),
         ];
 
-        unset($session_id, $task_prompt, $run_at, $repeat, $repeat_interval, $create_id, $run_time, $now);
+        unset($session_id, $task_prompt, $run_at, $days_of_week, $repeat, $repeat_interval, $create_id, $allowed_days, $run_time, $now, $status);
         return $result;
     }
 
@@ -939,14 +962,19 @@ class go extends Factory
         $now   = time();
         $tasks = $this->libSQLite
             ->table('agent_task')
-            ->select('create_id', 'repeat', 'interval', 'prompt', 'run_at AS run_time')
+            ->select('create_id', 'days_of_week', 'repeat', 'interval', 'status', 'prompt', 'run_at AS run_time')
             ->where(['session_id', $session_id])
             ->order(['run_at' => 'ASC'])
             ->fetchAll();
 
         foreach ($tasks as &$task) {
-            $task['run_time']    = $this->formatMicroTime($task['run_time'], $now);
-            $task['create_time'] = $this->formatMicroTime($task['create_id'], $now);
+            $task['run_time']     = $this->formatMicroTime($task['run_time'], $now);
+            $task['create_time']  = $this->formatMicroTime($task['create_id'], $now);
+            $task['days_of_week'] = '' !== $task['days_of_week'] ? explode(',', $task['days_of_week']) : [];
+            $task['status']       = match ((int)$task['status']) {
+                1 => '启用',
+                default => '关闭'
+            };
         }
 
         unset($session_id, $now, $task);
@@ -963,10 +991,9 @@ class go extends Factory
     {
         $now = time();
 
-        // Fetch session tasks
         $tasks = $this->libSQLite->table('agent_task')
-            ->select('create_id', 'prompt', 'run_at', 'repeat', 'interval')
-            ->where(['session_id', $session_id], ['run_at', '<=', $now])
+            ->select('create_id', 'prompt', 'run_at', 'days_of_week', 'repeat', 'interval')
+            ->where(['session_id', $session_id], ['status', 1], ['run_at', '<=', $now])
             ->order(['run_at' => 'ASC'])
             ->fetchAll();
 
@@ -979,24 +1006,16 @@ class go extends Factory
             ];
 
             if ($task['repeat']) {
-                $interval  = (int)$task['interval'];
-                $base_time = (int)$task['run_at'];
-                $next_time = $base_time + $interval;
+                $days_of_week = '' !== $task['days_of_week'] ? explode(',', $task['days_of_week']) : [];
+                $next_time    = $this->getNextRunTime((int)$task['run_at'], $now, (int)$task['interval'], $days_of_week);
 
-                if ($next_time <= $now) {
-                    $periods   = intdiv($now - $base_time, $interval) + 1;
-                    $next_time = $base_time + $periods * $interval;
-                }
-
-                // Update next run time
                 $this->libSQLite->table('agent_task')
                     ->where(['create_id', '=', $task['create_id']])
                     ->update(['run_at' => $next_time])
                     ->execute();
 
-                unset($interval, $base_time, $next_time);
+                unset($days_of_week, $next_time);
             } else {
-                // One-time task: delete it
                 $this->libSQLite->table('agent_task')
                     ->where(['create_id', '=', $task['create_id']])
                     ->delete()
@@ -1006,6 +1025,72 @@ class go extends Factory
 
         unset($session_id, $now, $tasks, $key, $task);
         return $result;
+    }
+
+    /**
+     * @param int   $base_time
+     * @param int   $now
+     * @param int   $interval
+     * @param array $days_of_week
+     *
+     * @return int
+     * @throws \Exception
+     */
+    private function getNextRunTime(int $base_time, int $now, int $interval, array $days_of_week): int
+    {
+        if ([] === $days_of_week) {
+            $run_time = $base_time + $interval;
+
+            if ($run_time <= $now) {
+                $periods  = intdiv($now - $base_time, $interval) + 1;
+                $run_time = $base_time + $periods * $interval;
+            }
+
+            return $run_time;
+        }
+
+        $day_map = ['SUN' => 0, 'MON' => 1, 'TUE' => 2, 'WED' => 3, 'THU' => 4, 'FRI' => 5, 'SAT' => 6];
+        $allowed = [];
+
+        foreach ($days_of_week as $day) {
+            if (isset($day_map[$day])) {
+                $allowed[] = $day_map[$day];
+            }
+        }
+
+        sort($allowed);
+
+        $start_date = (new \DateTimeImmutable())
+            ->setTimestamp($now)
+            ->setTime(0, 0);
+
+        for ($day_offset = 0; $day_offset <= 8; ++$day_offset) {
+            $check_date = $start_date->modify("+{$day_offset} days");
+            $check_day  = (int)$check_date->format('w');
+
+            if (!in_array($check_day, $allowed, true)) {
+                continue;
+            }
+
+            $day_time = $check_date->getTimestamp();
+            $run_time = $day_time;
+
+            if ($run_time <= $now) {
+                $periods  = intdiv($now - $day_time, $interval) + 1;
+                $run_time = $day_time + ($periods * $interval);
+            }
+
+            $next_time = $check_date->modify('+1 day')->getTimestamp();
+
+            if ($run_time < $next_time) {
+                return $run_time;
+            }
+        }
+
+        $run_time = $now + $interval;
+
+        unset($base_time, $now, $interval, $days_of_week, $day_map, $allowed, $start_date, $day_offset, $check_date, $check_day, $day_time, $next_time);
+        return $run_time;
     }
 
     // =========================================================================

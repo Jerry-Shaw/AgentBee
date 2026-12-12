@@ -202,10 +202,11 @@ class skills
                     'properties' => [
                         'session_id'      => ['type' => 'string', 'description' => '会话ID'],
                         'task_prompt'     => ['type' => 'string', 'description' => '到期执行的完整指令，包含必要上下文，不可为空'],
-                        'run_at'          => ['type' => 'string', 'description' => '执行时间YYYY-MM-DD HH:mm:ss，早于当前时间会立即执行'],
-                        'repeat'          => ['type' => 'boolean', 'default' => false, 'description' => '是否重复'],
+                        'run_at'          => ['type' => 'string', 'description' => '首次执行时间YYYY-MM-DD HH:mm:ss，早于当前时间会立即执行'],
+                        'days_of_week'    => ['type' => 'array', 'items' => ['type' => 'string', 'enum' => ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT']], 'default' => [], 'description' => '限定周几重复执行，空数组=不限；配合repeat使用，仅在指定周内按interval触发'],
+                        'repeat'          => ['type' => 'boolean', 'default' => false, 'description' => '是否重复执行'],
                         'repeat_interval' => ['type' => 'integer', 'default' => 0, 'description' => '重复间隔（秒）；repeat=true时须大于0'],
-                        'create_id'       => ['type' => 'integer', 'default' => 0, 'description' => '任务ID。传0表示新增任务，传任务ID表示修改已有任务']
+                        'create_id'       => ['type' => 'integer', 'default' => 0, 'description' => '任务ID。传0表示新增，传已有ID表示修改该任务']
                     ],
                     'required'   => ['session_id', 'task_prompt', 'run_at']
                 ],
@@ -229,7 +230,7 @@ class skills
             'type'     => 'function',
             'function' => [
                 'name'        => 'listTasks',
-                'description' => '查询指定会话的定时任务。返回tasks或error。',
+                'description' => '查询指定会话的定时任务列表。返回tasks（每条含create_id、days_of_week、repeat、interval、status、prompt、run_time、create_time）或error。',
                 'parameters'  => [
                     'type'       => 'object',
                     'properties' => [

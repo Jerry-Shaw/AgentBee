@@ -423,7 +423,15 @@ class handler extends Factory
 
         $press_params               = $base_params;
         $press_params['mouse_type'] = 'mousePressed';
-        $result                     = $this->sendCommand($agent_core, ['params' => $press_params], 'click');
+
+        $result = $this->sendCommand(
+            $agent_core,
+            [
+                'session_id' => $payload_data['session_id'],
+                'params'     => $press_params
+            ],
+            'click'
+        );
 
         if ('success' !== ($result['status'] ?? 'error')) {
             return $result;
@@ -431,7 +439,15 @@ class handler extends Factory
 
         $release_params               = $base_params;
         $release_params['mouse_type'] = 'mouseReleased';
-        $result                       = $this->sendCommand($agent_core, ['params' => $release_params], 'click');
+
+        $result = $this->sendCommand(
+            $agent_core,
+            [
+                'session_id' => $payload_data['session_id'],
+                'params'     => $release_params
+            ],
+            'click'
+        );
 
         if ('success' === ($result['status'] ?? 'error')) {
             $result['message'] = $this->getMessage('click');
@@ -712,7 +728,8 @@ class handler extends Factory
         }
 
         $hover_data = [
-            'params' => [
+            'session_id' => $payload_data['session_id'],
+            'params'     => [
                 'x' => (float)$position['x'],
                 'y' => (float)$position['y'],
             ],

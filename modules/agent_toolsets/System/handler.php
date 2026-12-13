@@ -805,20 +805,18 @@ class handler extends Factory
             return '编辑项须为对象';
         }
 
-        $op = $edit['op'] ?? null;
-
-        if (!is_string($op)) {
-            return 'op须为字符串';
-        }
-
-        if ('write_base64' === $op) {
-            return is_string($edit['new'] ?? null) ? '' : 'new须为Base64字符串';
-        }
-
         $ops = ['write', 'write_base64', 'replace', 'insert_lines', 'replace_lines'];
 
-        if (!in_array($op, $ops, true)) {
-            return 'op仅支持：' . implode('/', $ops);
+        if (!isset($edit['op'])) {
+            return '缺少op参数，仅支持：' . implode('/', $ops);
+        }
+
+        if (!in_array($edit['op'], $ops, true)) {
+            return 'op参数错误，仅支持：' . implode('/', $ops);
+        }
+
+        if ('write_base64' === $edit['op']) {
+            return is_string($edit['new'] ?? null) ? '' : 'new须为Base64字符串';
         }
 
         $error = $this->validateEditText($edit['new'] ?? null, 'new');
@@ -827,13 +825,13 @@ class handler extends Factory
             return $error;
         }
 
-        $result = match ($op) {
+        $result = match ($edit['op']) {
             'write' => '',
             'replace' => $this->validateReplaceEdit($edit),
             'insert_lines', 'replace_lines' => $this->validateLineEdit($edit)
         };
 
-        unset($edit, $op, $ops, $error);
+        unset($edit, $ops, $error);
         return $result;
     }
 

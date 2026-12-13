@@ -237,8 +237,10 @@ class handler extends Factory
                             $output_format = 'jpg';
                         }
 
-                        $micro_sec   = substr(microtime(), 2, 8);
-                        $filename    = date('Y-m-d') . '_' . $micro_sec . '.' . $output_format;
+                        $filename = $session_id . DIRECTORY_SEPARATOR
+                            . date('Y-m') . DIRECTORY_SEPARATOR
+                            . date('d') . '_' . substr(microtime(), 2, 8) . '.' . $output_format;
+
                         $file_path   = $this->save_path . $filename;
                         $save_result = file_put_contents($file_path, $image_binary);
 
@@ -272,7 +274,7 @@ class handler extends Factory
                     'saved_files' => $saved_files,
                 ];
 
-                unset($saved_files, $output_format, $message, $value, $image_base64, $image_binary, $micro_sec, $filename, $file_path, $save_result);
+                unset($saved_files, $output_format, $message, $value, $image_base64, $image_binary, $filename, $file_path, $save_result);
             } else {
                 $response['status'] = 'error';
                 $response['error']  = '图片生成失败，原因未知。告知用户，禁止重试。';

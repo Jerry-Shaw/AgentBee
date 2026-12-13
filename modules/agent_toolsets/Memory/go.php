@@ -99,7 +99,7 @@ class go extends Factory
         'CREATE INDEX IF NOT EXISTS idx_mem_level_session_id_create_id ON agent_memory(level, session_id, create_id DESC)',
         'CREATE INDEX IF NOT EXISTS idx_chat_worker_name ON agent_chat(worker_name)',
         'CREATE INDEX IF NOT EXISTS idx_chat_session_id_type_create_id ON agent_chat(session_id, type, create_id DESC)',
-        'CREATE INDEX IF NOT EXISTS idx_task_session_id ON agent_task(session_id)',
+        'CREATE INDEX IF NOT EXISTS idx_task_session_id_status ON agent_task(session_id, status)',
         'CREATE INDEX IF NOT EXISTS idx_task_run_at ON agent_task(run_at)',
     ];
 

@@ -1028,10 +1028,10 @@ class utils extends Factory
     public function isPipeIdle(string $session_id = ''): bool
     {
         if ('' !== $session_id) {
-            return (self::STATUS_IDLE === ($this->wait_until[$session_id] ?? self::STATUS_IDLE));
+            return (self::STATUS_IDLE === ($this->wait_status[$session_id] ?? self::STATUS_IDLE));
         }
 
-        return 0 === count(array_intersect($this->wait_status, [self::STATUS_BUSY, self::STATUS_WAIT, self::STATUS_BUSY | self::STATUS_WAIT]));
+        return 0 === count(array_intersect($this->wait_status, [self::STATUS_BUSY, self::STATUS_BUSY | self::STATUS_WAIT]));
     }
 
     /**

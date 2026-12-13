@@ -55,7 +55,6 @@ class handler extends Factory
         '--disable-suggestions-ui',
         '--disable-sync',
         '--disable-quic',
-        '--no-sandbox',
         '--no-first-run',
         '--no-default-browser-check',
         '--remote-allow-origins=*',

@@ -306,8 +306,6 @@ class go extends Factory
                 }
 
                 $message_lines[] = $message;
-
-                $this->core->utils->setPipeStatus(utils::STATUS_IDLE, $message['payload']['sessionId']);
             }
         }
 

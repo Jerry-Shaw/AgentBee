@@ -306,10 +306,15 @@ class go extends Factory
                 }
 
                 $message_lines[] = $message;
+
+                $this->core->utils->setPipeStatus(utils::STATUS_IDLE, $message['payload']['sessionId']);
             }
         }
 
         if ([] === $message_lines) {
+            $this->core->utils->wait_until  = [];
+            $this->core->utils->wait_status = [];
+            $this->core->utils->debug('System', 'Pipe freed!.', 'trace');
             return;
         }
 
@@ -424,6 +429,7 @@ class go extends Factory
             }
 
             if (!$this->core->utils->isPipeIdle()) {
+                $this->core->utils->debug('System', 'Pipe busy for #' . $session['session_id'], 'trace');
                 $this->core->context->messagePending($session['session_id'], true);
                 continue;
             }

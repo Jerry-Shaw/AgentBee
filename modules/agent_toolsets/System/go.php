@@ -373,7 +373,7 @@ class go extends Factory
         }
 
         $log_file = $this->utils->securePath($log_path . ('' !== $log_name ? $log_name : 'log_' . random_bytes(8)) . '.log');
-        $command  .= ' > ' . $log_file;
+        $command  .= ' >> ' . $log_file;
 
         Caller::new()->runAsync($command);
 

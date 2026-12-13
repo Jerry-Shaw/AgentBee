@@ -95,7 +95,7 @@ class skills
                 'parameters'  => [
                     'type'       => 'object',
                     'properties' => [
-                        'command'  => ['type' => 'string', 'description' => '纯业务命令，禁止包含重定向（>, >>, 2>&1），支持管道。'],
+                        'command'  => ['type' => 'string', 'description' => '纯业务命令，语法完整且显式闭合（如for需done），支持管道，禁止截断和重定向（系统追加）。'],
                         'log_name' => ['type' => 'string', 'default' => '', 'description' => '自定义日志文件名（不含扩展名），空则随机。']
                     ],
                     'required'   => ['command']

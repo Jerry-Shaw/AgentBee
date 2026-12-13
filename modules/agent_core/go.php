@@ -428,7 +428,7 @@ class go extends Factory
                 $this->core->context->addUserMessage($session['session_id'], WORKER_MAIN, [['type' => 'text', 'content' => $task_content]]);
             }
 
-            if (!$this->core->utils->isPipeIdle()) {
+            if (!$this->core->utils->isPipeIdle($session['session_id'])) {
                 $this->core->utils->debug('System', 'Pipe busy for #' . $session['session_id'], 'trace');
                 $this->core->context->messagePending($session['session_id'], true);
                 continue;

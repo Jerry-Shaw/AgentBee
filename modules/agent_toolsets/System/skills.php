@@ -91,12 +91,12 @@ class skills
             'type'     => 'function',
             'function' => [
                 'name'        => 'execAsync',
-                'description' => '异步执行长耗时命令，输出重定向至日志，沙箱关闭时可用。返回stdout、message；status不代表程序退出码。',
+                'description' => '异步执行长耗时命令，系统接管输出至日志，沙箱关闭时可用。返回status（任务提交状态，非程序退出码）、message（含日志路径）。',
                 'parameters'  => [
                     'type'       => 'object',
                     'properties' => [
-                        'command'  => ['type' => 'string', 'description' => '完整命令行字符串；支持管道、重定向等shell语法。'],
-                        'log_name' => ['type' => 'string', 'default' => '', 'description' => '日志文件名（不含扩展名）；空则自动生成随机名。']
+                        'command'  => ['type' => 'string', 'description' => '纯业务命令，禁止包含重定向（>, >>, 2>&1），支持管道。'],
+                        'log_name' => ['type' => 'string', 'default' => '', 'description' => '自定义日志文件名（不含扩展名），空则随机。']
                     ],
                     'required'   => ['command']
                 ]

@@ -379,7 +379,7 @@ class go extends Factory
 
         $result = [
             'status'  => 'success',
-            'message' => '程序已运行，重定向日志：' . $log_file . '，状态待查。'
+            'message' => '程序已运行，重定向日志：`' . $log_file . '`，状态待查。'
         ];
 
         unset($command, $log_name, $log_path, $log_file);

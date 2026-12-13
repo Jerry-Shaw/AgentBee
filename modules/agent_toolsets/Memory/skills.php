@@ -139,18 +139,18 @@ class skills
             'type'     => 'function',
             'function' => [
                 'name'        => 'read',
-                'description' => '按层级、日期读取记忆。返回data和匹配总数total或error。',
+                'description' => '按层级数组、日期读取记忆，支持读取多个层级。返回data和匹配总数total或error。',
                 'parameters'  => [
                     'type'       => 'object',
                     'properties' => [
-                        'level'      => ['type' => 'string', 'enum' => ['system', 'important', 'daily', 'misc', 'all'], 'description' => '记忆层级；all=全局层＋指定会话记录'],
+                        'levels'     => ['type' => 'array', 'items' => ['type' => 'string', 'enum' => ['system', 'important', 'daily', 'misc', 'all']], 'description' => '要读取的层级数组，可组合多层级；all=全局层＋指定会话记录'],
                         'date'       => ['type' => 'integer', 'minimum' => 0, 'default' => 0, 'description' => '归档日期YYYYMMDD；0=不限'],
                         'offset'     => ['type' => 'integer', 'minimum' => 0, 'default' => 0, 'description' => '从最新记录起跳过的条数；页内按ID正序'],
                         'length'     => ['type' => 'integer', 'minimum' => 0, 'default' => 10, 'description' => '读取条数；0=全部并忽略offset'],
-                        'session_id' => ['type' => 'string', 'default' => '', 'description' => 'daily/misc/all必传目标会话ID；system/important不传'],
+                        'session_id' => ['type' => 'string', 'default' => '', 'description' => 'levels含daily/misc/all时必传目标会话ID；仅system/important可不传'],
                         'create_id'  => ['type' => 'integer', 'minimum' => 0, 'default' => 0, 'description' => '游标：仅取create_id小于此值的记录(0=不限)']
                     ],
-                    'required'   => ['level']
+                    'required'   => ['levels']
                 ],
             ],
         ],

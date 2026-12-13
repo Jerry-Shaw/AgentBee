@@ -600,7 +600,7 @@ class go extends Factory
     }
 
     /**
-     * @param string $level
+     * @param array  $levels
      * @param int    $date
      * @param int    $offset
      * @param int    $length
@@ -612,7 +612,7 @@ class go extends Factory
      * @throws \ReflectionException
      */
     public function read(
-        string $level,
+        array  $levels,
         int    $date = 0,
         int    $offset = 0,
         int    $length = 10,
@@ -621,14 +621,27 @@ class go extends Factory
         bool   $keep_datetime = false
     ): array
     {
-        if (!in_array($level, self::ALL_LEVELS, true)) {
-            return ['status' => 'error', 'error' => '无效层级：' . $level . '，可用：system/important/daily/misc/all'];
-        }
-
         $session_id = trim($session_id);
 
-        if (in_array($level, ['daily', 'misc', 'all'], true) && '' === $session_id) {
-            return ['status' => 'error', 'error' => 'daily/misc/all须指定会话ID'];
+        if ([] === $levels) {
+            return ['status' => 'error', 'error' => 'levels不能为空，可用：system/important/daily/misc/all'];
+        }
+
+        if (in_array('all', $levels, true)) {
+            $levels = self::LEVELS;
+        }
+
+        foreach ($levels as $level) {
+            if (!in_array($level, self::LEVELS, true)) {
+                return ['status' => 'error', 'error' => '无效层级：' . $level . '，可用：system/important/daily/misc/all'];
+            }
+        }
+
+        $global_levels  = array_values(array_intersect($levels, ['system', 'important']));
+        $session_levels = array_values(array_intersect($levels, ['daily', 'misc']));
+
+        if ([] !== $session_levels && '' === $session_id) {
+            return ['status' => 'error', 'error' => 'levels含daily/misc须指定会话ID'];
         }
 
         if (!$this->isValidDate($date)) {
@@ -643,18 +656,18 @@ class go extends Factory
             ->table('agent_memory')
             ->select('level', 'role', 'content', 'date_key AS date', 'create_id', 'session_id');
 
-        if ('all' !== $level) {
-            $query->where(['level', $level]);
+        if ([] !== $global_levels && [] !== $session_levels) {
+            $where = [['level', $global_levels]];
 
-            if (in_array($level, ['daily', 'misc'], true)) {
-                $query->where(['session_id', $session_id]);
+            foreach ($session_levels as $level) {
+                $where[] = ['or', ['level', $level], ['session_id', $session_id]];
             }
+
+            $query->where(...$where);
+        } elseif ([] !== $global_levels) {
+            $query->where(['level', $global_levels]);
         } else {
-            $query->where(
-                ['level', ['system', 'important']],
-                ['or', ['level', 'daily'], ['session_id', $session_id]],
-                ['or', ['level', 'misc'], ['session_id', $session_id]],
-            );
+            $query->where(['level', $session_levels], ['session_id', $session_id]);
         }
 
         if (0 < $create_id) {
@@ -683,7 +696,7 @@ class go extends Factory
 
         $result = ['status' => 'success', 'data' => $data, 'total' => $query->getLastFoundRows()];
 
-        unset($level, $date, $offset, $length, $session_id, $create_id, $keep_datetime, $query, $now, $data, $item);
+        unset($levels, $date, $offset, $length, $session_id, $create_id, $keep_datetime, $level, $global_levels, $session_levels, $query, $where, $now, $data, $item);
         return $result;
     }
 

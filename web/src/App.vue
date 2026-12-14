@@ -187,9 +187,9 @@ const appVersion = __APP_VERSION__;
 const SUB_AGENT_MIN_RATIO = 0.2;
 const SUB_AGENT_MAX_RATIO = 0.8;
 const SUB_AGENT_WIDTH_STORAGE_KEY = 'agentbee.subAgentPaneWidth';
-const HISTORY_PAGE_SIZE = 10;
-const MEMORY_PAGE_SIZE = 10;
-const MEMORY_LATEST_PAGE_SIZE = 20;
+const HISTORY_PAGE_SIZE = 15;
+const MEMORY_PAGE_SIZE = 15;
+const MEMORY_LATEST_PAGE_SIZE = 30;
 const MEMORY_RESPONSE_TIMEOUT_MS = 15_000;
 const SESSION_RESPONSE_TIMEOUT_MS = 15_000;
 const LEGACY_MEMORY_CACHE_STORAGE_KEY = 'agentbee.memoryCache.v1';
@@ -320,6 +320,7 @@ watch(() => agent.canSend.value, (canSend) => {
     return;
   }
   memoryLoading.value = false;
+  historyBatch = null;
   memoryReadMode.value = null;
   pendingMemoryReadMode = null;
   clearMemoryResponseTimer();
@@ -626,17 +627,24 @@ function fillShortHistoryViewport() {
   if (hasOlderMessages.value) {
     preserveHistoryScrollAfterUpdate();
     visibleMessageCount.value += HISTORY_PAGE_SIZE;
-  } else if (memoryHasMore.value && memoryRecords.value.length) {
-    requestMemoryHistory();
+  
   }
 }
 
 function requestMemoryHistory() {
-  requestMemoryRead('older');
+  if (!memoryReadMode.value) requestMemoryRead('older');
 }
 
 function retryMemoryHistory() {
   requestMemoryRead(memoryRecords.value.length ? 'older' : 'latest');
+}
+
+// Keep tool-only pages out of reactive state until the whole read finishes.
+let historyBatch: { cursor: number; pages: MemoryRecord[][] } | null = null;
+function needsEarlierPage(page: MemoryRecord[], cursor: number) {
+  const oldest = page[0]?.create_id;
+  return oldest > 0 && (!cursor || oldest < cursor) && !page.some(record =>
+    (record.role === 'user' || record.role === 'assistant') && record.content?.trim());
 }
 
 function requestMemoryRead(mode: MemoryReadMode) {
@@ -668,6 +676,7 @@ function requestMemoryRead(mode: MemoryReadMode) {
   })) return false;
 
   // 记下这次请求属于哪个会话，回来时用来丢弃「已经切走」的响应。
+  historyBatch = { cursor: createId, pages: [] };
   memoryRequestSessionId = sessions.activeSessionId.value;
   memoryReadMode.value = mode;
   if (mode === 'older') preserveHistoryScrollAfterUpdate();
@@ -726,6 +735,7 @@ function startMemoryResponseTimer() {
   memoryResponseTimer = window.setTimeout(() => {
     memoryResponseTimer = null;
     const mode = memoryReadMode.value;
+    historyBatch = null;
     memoryReadMode.value = null;
     if (mode === 'older') preserveHistoryScrollAfterUpdate();
     memoryLoading.value = false;
@@ -1177,6 +1187,23 @@ function handleMemoryMessage(act: string, msg: ServerMessage) {
     // 注意不能动 memoryReadMode —— 它属于当前在途的那个请求。
     if (memoryRequestSessionId !== sessions.activeSessionId.value) return;
     clearMemoryResponseTimer();
+    const batch = historyBatch;
+    if (!batch) return;
+    const chunk = errorMessage ? [] : sortUniqueMemoryRecords(parseMemoryRecords(msg.data));
+    const total = toNonNegativeInteger(msg.total);
+    const advanced = chunk.length > 0 && (!batch.cursor || chunk[0].create_id < batch.cursor);
+    const more = advanced && (total !== null ? chunk.length < total :
+      chunk.length >= (batch.cursor ? MEMORY_PAGE_SIZE : MEMORY_LATEST_PAGE_SIZE));
+    batch.pages.push(chunk);
+    if (needsEarlierPage(chunk, batch.cursor) && (total === null || more) && agent.canSend.value &&
+        agent.readMemory(MEMORY_PAGE_SIZE, chunk[0].create_id, {
+          sessionId: sessions.activeSession.value?.id, window_type: 0, worker_name: 'AgentBee',
+        })) {
+      batch.cursor = chunk[0].create_id;
+      startMemoryResponseTimer();
+      return;
+    }
+    historyBatch = null;
     memoryReadMode.value = null;
     if (mode === 'older') preserveHistoryScrollAfterUpdate();
     memoryLoading.value = false;
@@ -1188,10 +1215,9 @@ function handleMemoryMessage(act: string, msg: ServerMessage) {
       return;
     }
 
-    const page = sortUniqueMemoryRecords(parseMemoryRecords(msg.data));
-    const responseTotal = toNonNegativeInteger(msg.total);
-    if (mode === 'latest') applyLatestMemorySnapshot(page, responseTotal);
-    if (mode === 'older') applyOlderMemoryPage(page, responseTotal);
+    const page = sortUniqueMemoryRecords(batch.pages.reverse().flat());
+    if (mode === 'latest') applyLatestMemorySnapshot(page, more);
+    if (mode === 'older') applyOlderMemoryPage(page, more);
     // 记下「这个会话的历史已经拉过了」，会话列表回来时就不必重复拉。
     historyLoadedForSession = memoryRequestSessionId;
     memoryError.value = '';
@@ -1743,19 +1769,16 @@ const messageId = (typeof item.message_id === 'string' ? item.message_id.trim() 
   });
 }
 
-function applyLatestMemorySnapshot(page: MemoryRecord[], responseTotal: number | null) {
-  const nextMemoryRecords = page.slice(-MEMORY_LATEST_PAGE_SIZE);
+function applyLatestMemorySnapshot(nextMemoryRecords: MemoryRecord[], more: boolean) {
   if (!memoryRecordListsEqual(memoryRecords.value, nextMemoryRecords)) {
     memoryRecords.value = nextMemoryRecords;
     maybeScrollAfterUpdate();
   }
 
-  memoryHasMore.value = responseTotal !== null
-    ? page.length < responseTotal
-    : page.length === MEMORY_LATEST_PAGE_SIZE;
+  memoryHasMore.value = more;
 }
 
-function applyOlderMemoryPage(page: MemoryRecord[], responseTotal: number | null) {
+function applyOlderMemoryPage(page: MemoryRecord[], more: boolean) {
   const previousRecordCount = memoryRecords.value.length;
   const nextMemoryRecords = sortUniqueMemoryRecords([
     ...page,
@@ -1765,9 +1788,7 @@ function applyOlderMemoryPage(page: MemoryRecord[], responseTotal: number | null
   if (!memoryRecordListsEqual(memoryRecords.value, nextMemoryRecords)) {
     memoryRecords.value = nextMemoryRecords;
   }
-  memoryHasMore.value = responseTotal !== null
-    ? page.length < responseTotal
-    : page.length === MEMORY_PAGE_SIZE;
+  memoryHasMore.value = more;
   if (!page.length || nextMemoryRecords.length === previousRecordCount) {
     memoryHasMore.value = false;
   }
@@ -1985,6 +2006,7 @@ function resetMemoryHistory() {
   memoryHasMore.value = true;
   memoryLoading.value = false;
   memoryError.value = '';
+  historyBatch = null;
   memoryReadMode.value = null;
   pendingMemoryReadMode = null;
   memoryRequestSessionId = '';
@@ -2460,6 +2482,10 @@ function redactConnectionUrl(value: string): string {
                 <RefreshCw :size="14" aria-hidden="true" />
               </button>
             </div>
+            <button v-else-if="memoryHasMore && memoryRecords.length && !hasOlderMessages && agent.canSend.value"
+              type="button" class="history-retry-button" @click="requestMemoryHistory">
+              {{ t.loadOlder }}
+            </button>
             <div
               v-else-if="!memoryHasMore && !hasOlderMessages && agent.canSend.value"
               class="history-load-state"

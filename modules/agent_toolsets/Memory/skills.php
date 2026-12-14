@@ -158,19 +158,19 @@ class skills
             'type'     => 'function',
             'function' => [
                 'name'        => 'search',
-                'description' => '上下文不足且主题明确时搜索记忆。返回data和匹配总数total或error。',
+                'description' => '上下文不足且主题明确时，按关键词数组、层级数组、日期搜索记忆；支持搜索多个层级，灵活组合搜索条件。返回data和匹配总数total或error。',
                 'parameters'  => [
                     'type'       => 'object',
                     'properties' => [
                         'keywords'   => ['type' => 'array', 'items' => ['type' => 'string'], 'description' => '建议1–5个特征词，全部匹配；勿用表情或纯符号'],
-                        'level'      => ['type' => 'string', 'enum' => ['system', 'important', 'daily', 'misc', 'all'], 'description' => '记忆层级；all=全局层＋指定会话记录'],
+                        'levels'     => ['type' => 'array', 'items' => ['type' => 'string', 'enum' => ['system', 'important', 'daily', 'misc', 'all']], 'description' => '要搜索的层级数组，可组合多层级；all=全局层＋指定会话记录'],
                         'date_start' => ['type' => 'integer', 'minimum' => 0, 'default' => 0, 'description' => '起始归档日期YYYYMMDD（含）；0=不限'],
                         'date_end'   => ['type' => 'integer', 'minimum' => 0, 'default' => 0, 'description' => '结束归档日期YYYYMMDD（含）；0=不限'],
                         'offset'     => ['type' => 'integer', 'minimum' => 0, 'default' => 0, 'description' => '从最新记录起跳过的条数；页内按ID倒序'],
                         'length'     => ['type' => 'integer', 'minimum' => 0, 'default' => 20, 'description' => '读取条数；0=全部并忽略offset，建议10–30'],
-                        'session_id' => ['type' => 'string', 'default' => '', 'description' => 'daily/misc/all必传目标会话ID；system/important不传']
+                        'session_id' => ['type' => 'string', 'default' => '', 'description' => 'daily/misc/all必传目标会话ID；system/important可不传']
                     ],
-                    'required'   => ['level', 'keywords']
+                    'required'   => ['keywords', 'levels']
                 ],
             ],
         ],

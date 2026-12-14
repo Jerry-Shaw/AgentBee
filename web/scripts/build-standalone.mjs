@@ -11,7 +11,6 @@ let html = await readFile(indexPath, 'utf8');
 
 html = await inlineStyles(html);
 html = await inlineScripts(html);
-html = html.replace(/\s*crossorigin/g, '');
 
 await writeFile(outputPath, html, 'utf8');
 

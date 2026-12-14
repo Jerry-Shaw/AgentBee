@@ -3,6 +3,7 @@ import type { ToolEvent } from '../protocol/types';
 import {
   artifactRank,
   extractContentArtifacts,
+  extractContentLocalPaths,
   extractMessageArtifacts,
   isAutoOpenCandidate,
   pickInlinePreviewArtifact,
@@ -68,18 +69,42 @@ describe('extractContentArtifacts', () => {
     expect(isAutoOpenCandidate(markdown!)).toBe(false);
   });
 
-  it('extracts workspace and absolute file paths without folding them into URLs', () => {
+  it('keeps local paths out of preview artifacts and offers only absolute ones for copying', () => {
     const content = [
       '产物：workspace/reports/demo.html',
       '绝对路径：D:/AgentBee/workspace/秦始皇骑北极熊.png',
     ].join('\n');
-    const artifacts = extractContentArtifacts({ content, toolEvents: [] });
-    const names = artifacts.map((file) => file.name);
 
-    expect(names).toContain('demo.html');
-    expect(names).toContain('秦始皇骑北极熊.png');
-    expect(artifacts.every((file) => file.source === 'path')).toBe(true);
-    expect(artifacts.find((file) => file.name === '秦始皇骑北极熊.png')?.mimeType).toBe('image/png');
+    // 正文里的路径**不再生成预览入口**（文件未必还在工作区，点了只会是个空面板）。
+    expect(extractContentArtifacts({ content, toolEvents: [] })).toEqual([]);
+
+    // 「复制路径」只认带盘符 / UNC / 根目录的绝对路径：相对路径换个工作区就失效。
+    const localPaths = extractContentLocalPaths(content);
+    expect(localPaths.map((file) => file.name)).toEqual(['秦始皇骑北极熊.png']);
+    expect(localPaths[0].source).toBe('path');
+    expect(localPaths[0].mimeType).toBe('image/png');
+  });
+
+  it.each([
+    ['"', "/Users/O'Neil/June Report.pdf"],
+    ['`', "D:\\O'Neil\\六月 报告.pdf"],
+    ["'", '/tmp/Report "June".pdf'],
+    ['"', '//nas/shared/June Report.pdf'],
+    ['', '//nas/shared/2026/image.png'],
+    ['', '\\\\nas\\shared\\2026\\image.png'],
+  ])('preserves the original absolute path with delimiter %s around %s', (quote, path) => {
+    const paths = extractContentLocalPaths('保存到：' + quote + path + quote + '。');
+    expect(paths.map(file => file.path)).toEqual([path]);
+  });
+
+  it('does not consume the local path quota on relative paths or extract fragments of URLs', () => {
+    const paths = extractContentLocalPaths([
+      'https://docs.example.test/path/image.png http://example.test/x.pdf file:///Users/me/doc.pdf',
+      'ftp://nas/shared/image.png ../docs/report.pdf ./notes.md',
+      ...Array.from({ length: 12 }, (_, i) => 'workspace/files/' + i + '.txt'),
+      '中文'.repeat(8_000) + '：/tmp/最后一条.txt',
+    ].join('\n'));
+    expect(paths.map(file => file.path)).toEqual(['/tmp/最后一条.txt']);
   });
 
   it('does not turn a fenced HTML document body into extra path artifacts', () => {
@@ -96,7 +121,11 @@ describe('extractContentArtifacts', () => {
     const data = JSON.stringify({
       status: 'success',
       saved_files: [
-        { file_name: '2026-09-11_001.png', file_path: 'D:/AgentBee/workspace/ImageMaker/2026-09-11_001.png', save_bytes: 1024 },
+        {
+          filename: 'session-42/2026-12/14_12345678.png',
+          file_path: 'D:/AgentBee/workspace/ImageMaker/session-42/2026-12/14_12345678.png',
+          save_bytes: 1024,
+        },
       ],
     });
     const artifacts = extractContentArtifacts({ content: '图片已生成。', toolEvents: [toolResult(data)] });
@@ -179,12 +208,13 @@ describe('pickPrimaryArtifact', () => {
     expect(primary?.mimeType).toBe('text/html');
   });
 
-  it('does not auto-open a path-only generic file', () => {
+  it('does not turn a path-only file mention into an artifact at all', () => {
     const artifacts = extractContentArtifacts({
       content: '产物保存在 workspace/data.csv',
       toolEvents: [],
     });
-    expect(artifacts.map((file) => file.name)).toContain('data.csv');
+    // 路径不算产物：既不开侧栏，也不进产物列表。
+    expect(artifacts).toEqual([]);
     expect(pickPrimaryArtifact(artifacts)).toBeNull();
   });
 });
@@ -346,11 +376,13 @@ describe('裸文件名不算路径', () => {
     expect(files).toEqual([]);
   });
 
-  it('带目录的相对路径照旧收', () => {
+  it('带目录的相对路径也不再算产物（只有绝对路径进「复制路径」）', () => {
     const files = extractContentArtifacts({
       content: '产物：workspace/reports/demo.html',
       toolEvents: [],
     });
-    expect(files.map((file) => file.name)).toEqual(['demo.html']);
+    // `workspace/...` 是后端本地相对路径，浏览器拼不出可用地址，前端一律不预览。
+    expect(files).toEqual([]);
+    expect(extractContentLocalPaths('产物：workspace/reports/demo.html')).toEqual([]);
   });
 });

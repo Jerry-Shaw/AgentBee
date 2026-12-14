@@ -33,30 +33,20 @@ const PREVIEWABLE_EXTENSIONS = [
   'mp3', 'wav', 'ogg', 'mp4', 'webm', 'mov',
 ];
 
-const PATH_EXPRESSION = new RegExp(
-  `^(?:[A-Za-z]:[\\\\/]|\\\\\\\\|/|\\.{1,2}[\\\\/])?[\\w\\-\\u4e00-\\u9fa5.@+]+(?:[\\\\/][\\w\\-\\u4e00-\\u9fa5.@+]+)*\\.(?:${PREVIEWABLE_EXTENSIONS.join('|')})$`,
-  'i',
-);
-
-const PATH_SCAN_PATTERN = new RegExp(
-  `(?:[A-Za-z]:[\\\\/]|\\\\\\\\|/|\\.{1,2}[\\\\/])?[\\w\\-\\u4e00-\\u9fa5.@+]+(?:[\\\\/][\\w\\-\\u4e00-\\u9fa5.@+]+)*\\.(?:${PREVIEWABLE_EXTENSIONS.join('|')})(?![A-Za-z0-9])`,
-  'gi',
-);
+const PREVIEWABLE_EXTENSION = `\\.(?:${PREVIEWABLE_EXTENSIONS.join('|')})`;
+// 只在路径起点扫描，避免在一整段正文的每个字符上重新匹配可选的相对路径。
+// 保留两种 UNC 写法。协议后的 // 属于链接，不是网络共享路径。
+const ABSOLUTE_PATH_PREFIX = String.raw`(?:[A-Za-z]:[\\/]|\\\\|(?<!:)//(?!/)|/(?!/))`;
+const QUOTED_PATH = String.raw`(?<quote>["'\x60])(?<quotedPath>${ABSOLUTE_PATH_PREFIX}(?:(?!\k<quote>)[^\r\n<>|?*])*${PREVIEWABLE_EXTENSION})\k<quote>`;
+const FILE_SEGMENT = String.raw`[\w\-\u4e00-\u9fa5.@+]+`;
+const FILE_NAME = new RegExp(`^${FILE_SEGMENT}${PREVIEWABLE_EXTENSION}$`, 'i');
+const UNQUOTED_PATH = String.raw`(?:^|(?<=[\s"'\x60(<\[{，,；;：:、（“‘《【]))${ABSOLUTE_PATH_PREFIX}${FILE_SEGMENT}(?:[\\/]${FILE_SEGMENT})*${PREVIEWABLE_EXTENSION}(?![A-Za-z0-9])`;
+const PATH_SCAN_PATTERN = new RegExp(`${QUOTED_PATH}|${UNQUOTED_PATH}`, 'gi');
 
 const URL_SCAN_PATTERN = /https?:\/\/[^\s<>"'`[\](){}，。；、：！？、“”‘’《》【】]+/gi;
 /** URL 末尾的句子标点，属于正文而非地址本身。 */
 const URL_TRAILING_JUNK = /[.,;:!?、。，；：！？'"”’)\]}]+$/;
 
-/**
- * 必须带目录部分，光一个文件名不算路径。
- *
- * `PATH_EXPRESSION` 的前缀是可选的，所以 `img_1.png` 这种**只有文件名**的字符串也能通过
- * ——但它没有位置信息，拼出来的 URL 是垃圾（`file:///img_1.png`）。
- * 正文里顺口提到的文件名同样不该生成入口。
- */
-function hasDirectoryPart(value: string): boolean {
-  return /[\\/]/.test(value);
-}
 
 /** 分数越高越适合自动打开。 */
 export function artifactRank(file: ChatFile): number {
@@ -203,7 +193,7 @@ function collectContentArtifacts(content: string, found: ChatFile[]) {
 export function extractContentLocalPaths(content: string): ChatFile[] {
   const found: ChatFile[] = [];
   collectPathArtifacts(content, found);
-  return found.filter((file) => /^(?:[A-Za-z]:[\\/]|\\\\|\/(?!\/))/.test(file.path || ''));
+  return found;
 }
 
 function looksLikeMarkdownDocument(content: string): boolean {
@@ -216,17 +206,12 @@ function looksLikeMarkdownDocument(content: string): boolean {
 
 function collectPathArtifacts(text: string, found: ChatFile[]) {
   if (!text.trim()) return;
-  const pattern = new RegExp(PATH_SCAN_PATTERN.source, 'gi');
   const seen = new Set<string>();
   let added = 0;
 
-  for (const match of text.matchAll(pattern)) {
+  for (const match of text.matchAll(PATH_SCAN_PATTERN)) {
     if (added >= MAX_PATH_ARTIFACTS) break;
-    const value = match[0];
-    const at = match.index ?? 0;
-    if (isPartOfUrl(text, at)) continue;
-    if (!hasDirectoryPart(value)) continue;
-    if (!PATH_EXPRESSION.test(value)) continue;
+    const value = match.groups?.quotedPath ?? match[0];
 
     const key = value.replace(/\\/g, '/').toLowerCase();
     if (seen.has(key)) continue;
@@ -254,7 +239,7 @@ function collectUrlArtifacts(text: string, found: ChatFile[]) {
     if (!url) continue;
 
     const name = fileNameFromUrl(url);
-    if (!name || !PATH_EXPRESSION.test(name)) continue;
+    if (!name || !FILE_NAME.test(name)) continue;
 
     const key = url.toLowerCase();
     if (seen.has(key)) continue;
@@ -278,18 +263,6 @@ function fileNameFromUrl(url: string): string {
   } catch {
     return last;
   }
-}
-
-/** 判断某个位置是否落在带协议头的 URL 里；URL 不当作本地文件产物。 */
-const TOKEN_DELIMITERS = new Set([
-  ' ', '\t', '\n', '\r', '"', "'", '`', '<', '>', '(', ')', '[', ']',
-  '，', '。', '；', '、', '：', '！', '？', '“', '”', '‘', '’', '《', '》', '【', '】', '—',
-]);
-
-function isPartOfUrl(text: string, at: number): boolean {
-  let start = at;
-  while (start > 0 && !TOKEN_DELIMITERS.has(text[start - 1])) start -= 1;
-  return /^[a-z][a-z0-9+.-]*:\/\//i.test(text.slice(start, at + 1));
 }
 
 function buildTextArtifact(name: string, mimeType: string, content: string, idSuffix: string): ChatFile {

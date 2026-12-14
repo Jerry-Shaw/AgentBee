@@ -15,9 +15,11 @@ export function normalizeServerError(msg: ServerMessage): string {
   const error = asRecord(msg.error);
   const data = asRecord(msg.data);
   const dataError = asRecord(data.error);
+  const providerMessage = asRecord(data.message);
   const message = asString(error.message)
     || asString(dataError.message)
     || asString(data.message)
+    || asString(providerMessage.message)
     || asString(data.error)
     || asString(msg.error)
     || msg.message
@@ -29,6 +31,7 @@ export function normalizeServerError(msg: ServerMessage): string {
     asString(error.type),
     asString(data.code),
     asString(data.type),
+    asString(providerMessage.type),
   ].filter((detail) => Boolean(detail) && detail !== 'error')));
   const suffix = details.length ? ` (${details.join(', ')})` : '';
   const act = msg.act ? `${msg.act}: ` : '';

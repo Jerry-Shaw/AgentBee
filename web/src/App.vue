@@ -627,7 +627,8 @@ function fillShortHistoryViewport() {
   if (hasOlderMessages.value) {
     preserveHistoryScrollAfterUpdate();
     visibleMessageCount.value += HISTORY_PAGE_SIZE;
-  
+  } else if (memoryHasMore.value && memoryRecords.value.length) {
+    requestMemoryHistory();
   }
 }
 
@@ -2482,10 +2483,6 @@ function redactConnectionUrl(value: string): string {
                 <RefreshCw :size="14" aria-hidden="true" />
               </button>
             </div>
-            <button v-else-if="memoryHasMore && memoryRecords.length && !hasOlderMessages && agent.canSend.value"
-              type="button" class="history-retry-button" @click="requestMemoryHistory">
-              {{ t.loadOlder }}
-            </button>
             <div
               v-else-if="!memoryHasMore && !hasOlderMessages && agent.canSend.value"
               class="history-load-state"

@@ -135,9 +135,9 @@ class skills
                             'items'       => [
                                 'type'       => 'object', 'additionalProperties' => true,
                                 'properties' => [
-                                    'op'    => ['type' => 'string', 'enum' => ['write', 'write_base64', 'replace', 'insert_lines', 'replace_lines'], 'description' => 'write：全文重写；write_base64：Base64解码后原样覆写字节，不校验编码；replace：替换所有非重叠匹配；insert_lines：在指定行前插入；replace_lines：替换指定行段。'],
+                                    'op'    => ['type' => 'string', 'enum' => ['write', 'write_base64', 'replace', 'insert_lines', 'replace_lines'], 'description' => '必填：操作方式。write：全文重写；write_base64：Base64解码后原样覆写字节，不校验编码；replace：替换所有非重叠匹配；insert_lines：在指定行前插入；replace_lines：替换指定行段。'],
                                     'old'   => ['type' => 'string', 'description' => 'replace必填：非空原文，区分大小写，可跨行或匹配BOM，换行按LF比对；未命中则失败。'],
-                                    'new'   => ['type' => 'string', 'description' => '写入内容，不额外解码转义；write_base64须用标准Base64，含必要填充，无空白或data URI前缀。空串：全文写入为清空文件，替换为删除匹配文本或指定行段，插入为不添加内容。行操作自动补齐必要的分隔LF；末尾追加不补尾LF，替换至末尾仅在原文件有尾LF且new非空时补齐。'],
+                                    'new'   => ['type' => 'string', 'description' => '必填：写入内容，不额外解码转义。write_base64须用标准Base64，含必要填充，无空白或data URI前缀。空串：全文写入为清空文件，替换为删除匹配文本或指定行段，插入为不添加内容。行操作自动补齐必要的分隔LF；末尾追加不补尾LF，替换至末尾仅在原文件有尾LF且new非空时补齐。'],
                                     'line'  => ['type' => 'integer', 'minimum' => 1, 'description' => 'insert_lines必填：插入位置，范围1至总行数+1；总行数+1表示追加。'],
                                     'start' => ['type' => 'integer', 'minimum' => 1, 'description' => 'replace_lines必填：起始行，包含本行。'],
                                     'end'   => ['type' => 'integer', 'minimum' => 1, 'description' => 'replace_lines必填：结束行，包含本行；start≤end≤总行数。']

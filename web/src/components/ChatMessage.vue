@@ -484,10 +484,21 @@ function splitStreamingMarkdown(markdown: string): { stable: string; tail: strin
     tail: lines.slice(splitLine).join(lineBreak),
   };
 }
+const messageRoot = ref<HTMLElement | null>(null);
+
+function deleteToolRecord(createId: number) {
+  // Preserve the natural width before the first deletion, including expanded tools.
+  const root = messageRoot.value;
+  if (root && !root.style.width) {
+    const width = root.getBoundingClientRect().width;
+    if (width > 0) root.style.width = `${width}px`;
+  }
+  emit('deleteMemoryMessage', createId);
+}
 </script>
 
 <template>
-  <article class="message" :class="[message.role, { 'remote-history': message.isRemoteHistory, 'sub-talk': message.isSubTalk === 1, 'main-process': isMainProcessMessage }]">
+  <article ref="messageRoot" class="message" :class="[message.role, { 'remote-history': message.isRemoteHistory, 'sub-talk': message.isSubTalk === 1, 'main-process': isMainProcessMessage }]">
     <div v-if="message.role === 'system'" class="system-log">
       <SquareTerminal :size="14" aria-hidden="true" />
       <span class="system-log-text">{{ message.content }}</span> <span class="system-log-time">{{ message.time }}</span>
@@ -514,7 +525,7 @@ function splitStreamingMarkdown(markdown: string): { stable: string; tail: strin
 :content-create-id="canDeleteHistoryMessage ? message.memoryCreateId : undefined"
             :allow-delete="message.isRemoteHistory === true"
             :delete-disabled="memoryDeleteDisabled"
-            @delete-memory-message="emit('deleteMemoryMessage', $event)"
+            @delete-memory-message="deleteToolRecord"
             :labels="labels"
         />
 

@@ -354,25 +354,34 @@ class message extends Factory
                 // 2.2 Process plain-text files
                 if ($this->fileIsText($data['file']['filename']) && !str_contains($binary, "\0")) {
                     try {
-                        $detected  = mb_detect_encoding($binary, ['GB18030', 'UTF-8', 'BIG-5', 'ASCII'], true);
-                        $file_text = iconv($detected ?: 'UTF-8', 'UTF-8//IGNORE', $binary) ?: '';
+                        $detected  = mb_check_encoding($binary, 'UTF-8') ? 'UTF-8' : mb_detect_encoding($binary, ['GB18030', 'BIG-5', 'ASCII'], true);
+                        $file_text = iconv($detected ?: 'UTF-8', 'UTF-8//IGNORE', $binary);
 
                         if ('' === $file_text) {
                             throw new \RuntimeException('文本提取失败');
                         }
 
-                        $save_file   = $this->saveUploadFile($data['file']['filename'], $binary);
+                        $save_file  = $this->saveUploadFile($data['file']['filename'], $binary);
+                        $text_chars = mb_strlen($file_text, 'UTF-8');
+                        $text_lines = substr_count($file_text, "\n");
+
                         $prompt_text = '--- 文件信息 ---' . "\n"
                             . '文件名: ' . $data['file']['filename'] . "\n"
+                            . '字符数: ' . $text_chars . "\n"
+                            . '文本行数: ' . $text_lines . "\n"
                             . 'MIME类型: ' . $data['file']['mimeType'] . "\n";
 
                         if ($save_file['uploaded']) {
                             $prompt_text .= '文件路径：`' . $save_file['file_path'] . '`，需要时可读取。' . "\n";
                         }
 
-                        $prompt_text .= '--- 文件内容（开始） ---' . "\n"
-                            . $file_text . "\n"
-                            . '--- 文件内容（结束） ---';
+                        if (65536 >= $text_chars) {
+                            $prompt_text .= '--- 文件内容（开始） ---' . "\n"
+                                . $file_text . "\n"
+                                . '--- 文件内容（结束） ---';
+                        } else {
+                            $prompt_text .= '**文件过大，正文未加载，请自行读取原文，勿臆测。**';
+                        }
 
                         $content[] = [
                             'type'    => 'text',
@@ -461,7 +470,7 @@ class message extends Factory
             ];
         }
 
-        unset($data_content, $user_text, $user_files, $user_images, $content, $errors, $files, $reset, $data, $text, $binary, $save_file, $prompt_text, $detected, $file_text);
+        unset($data_content, $user_text, $user_files, $user_images, $content, $errors, $files, $reset, $data, $text, $binary, $save_file, $text_chars, $text_lines, $prompt_text, $detected, $file_text);
         return $result;
     }
 

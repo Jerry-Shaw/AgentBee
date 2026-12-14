@@ -178,7 +178,13 @@ export function mergeLocalAndMemoryMessages(
         const remainder = remainingLiveOutput(local, indices.map(index => records[index]));
         const hasRemainder = Boolean(remainder.content || remainder.think
           || remainder.toolEvents?.length || remainder.images?.length || remainder.files?.length);
-        if (hasRemainder || local.status === 'loading') {
+        // 已落库的同轮正文已覆盖本地输出，不再追加空的等待气泡。仅工具步骤仍可继续等待。
+        const savedReply = indices.some(index => {
+          const record = records[index];
+          return record.messageId && record.messageId === local.messageId
+            && record.content.trim() && !record.payload?.toolEvents?.length;
+        });
+        if (hasRemainder || (local.status === 'loading' && !savedReply)) {
           messages.push({ ...remainder, id: `${local.id}-live-tail`, isRemoteHistory: false });
         }
       }

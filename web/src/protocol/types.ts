@@ -3,6 +3,7 @@ export type AssistantStatus = 'loading' | 'done' | 'error' | 'stopped';
 export type ServerEventType =
   | 'history'
   | 'memory'
+  | 'plugin'
   | 'content'
   | 'assistant'
   | 'message'
@@ -183,6 +184,8 @@ export interface ClientMemoryReadRequest {
   sessionId: string;
   content: {
     act: 'read';
+    /** 可选关联字段。旧版 PHP 忽略该字段。 */
+    requestId?: string;
     /** Main window = 0, child window = 1. */
     window_type: 0 | 1;
     worker_name: string;
@@ -205,8 +208,8 @@ export interface ClientMemoryDeleteRequest {
  * 会话 CRUD（listSessions / deleteSession / renameSession）。
  *
  * `sessionId` **一律放顶层**：后端 `go.php` 的派发是
- * `$this->message->$type_method($socket_id, $data['content'], $data['sessionId'] ?? '')`，
- * 只有顶层会进 `process_memory` 的第三个参数——`read` 用它做会话过滤，
+ * `$this->message->$type_method($data['content'], $data['sessionId'] ?? '')`，
+ * 只有顶层会进 `process_memory` 的第二个参数。`read` 用它做会话过滤，
  * `renameSession` / `deleteSession` 拿它当目标会话。`content` 里只放 act 自己的参数。
  */
 export interface ClientMemorySessionRequest {
@@ -272,6 +275,59 @@ export interface ClientSystemRequest {
   };
 }
 
+export type PluginKind = 'toolset' | 'skill';
+export type PluginStatus = 'active' | 'needs_config' | 'disabled' | 'error';
+
+export interface PluginToolItem {
+  name: string;
+  description?: string;
+}
+
+export interface PluginItem {
+  id: string;
+  name: string;
+  kind: PluginKind;
+  version: string;
+  description: string;
+  author?: string;
+  email?: string;
+  repo?: string;
+  path?: string;
+  requiresPhp?: string;
+  enabled: boolean;
+  /** 某些脚本型目录（如 Migration）仅作手动脚本，不参与 Agent 工具启停。 */
+  toggleable?: boolean;
+  status: PluginStatus;
+  statusDetail?: string;
+  configFile?: string;
+  configConfigured?: boolean;
+  hasDoc?: boolean;
+  triggers?: string[];
+  tools?: PluginToolItem[];
+  note?: string;
+}
+
+export type ClientPluginAct =
+  | 'list'
+  | 'toggle'
+  | 'getConfig'
+  | 'saveConfig'
+  | 'getDefaultConfig'
+  | 'getDoc';
+
+export interface ClientPluginRequest {
+  type: 'plugin';
+  content: {
+    act: ClientPluginAct;
+    requestId?: string;
+    id?: string;
+    name?: string;
+    kind?: PluginKind;
+    enabled?: boolean;
+    data?: unknown;
+  };
+}
+
 export type ClientSessionAct = 'listSessions' | 'deleteSession' | 'renameSession';
 
 export interface ClientSessionRequest {
@@ -298,13 +354,14 @@ export type ClientMessage =
   | ClientChatMessage
   | ClientHistoryRequest
   | ClientMemoryReadRequest
-| ClientMemoryGroupsRequest
+  | ClientMemoryGroupsRequest
   | ClientMemoryDeleteChatGroupRequest
   | ClientMemoryDeleteRequest
   | ClientMemorySessionRequest
   | ClientAbortRequest
   | ClientSettingRequest
   | ClientSystemRequest
+  | ClientPluginRequest
   | ClientSessionRequest;
 
 export interface ServerMessage {

@@ -2,9 +2,9 @@
 
 ## 中文
 
-AgentBee 是一个基于 `Vue 3 + Vite + TypeScript` 的 WebSocket Agent 聊天前端。
+AgentBee 是一个基于 `React 19 + TypeScript + Vite` 的 WebSocket Agent 聊天前端。
 
-它本身只负责浏览器端界面、会话管理、消息渲染和 WebSocket 通信，不负责启动或管理模型、工具、API Key、系统提示词等后端能力。
+界面使用 Tailwind CSS v4，状态由 Zustand 管理。聊天、模型设置和工作区通过 WebSocket 与独立运行的 AgentBee 服务通信。
 
 完整运行需要配合核心支援项目：
 
@@ -13,7 +13,7 @@ AgentBee 是一个基于 `Vue 3 + Vite + TypeScript` 的 WebSocket Agent 聊天�
 当前默认 WebSocket 后端地址：
 
 ```text
-ws://192.168.254.10:8686
+ws://127.0.0.1:8686
 ```
 
 ### 使用方式
@@ -42,62 +42,31 @@ npm run build
 npm run build:standalone
 ```
 
-### 发布版本
+### 构建与打开
 
-推送 `v*` 标签会触发 GitHub Actions 自动构建并创建 Release：
-
-```bash
-git tag v0.1.0
-git push origin v0.1.0
-```
-
-Release 附件会包含 `AgentBee-v0.1.0.zip`。解压后包含两个入口：
-
-- `index.html`：推荐用于 Live Server、本地 IIS、nginx、Apache、Node 静态服务等正常部署场景。
-- `AgentBee-standalone.html`：资源内联的单文件版本，适合双击打开或临时离线预览。
-
-生产包中的 `index.html` 使用 ES module 和静态资源引用，在 `file://` 场景下可能被浏览器限制。推荐使用以下任一方式运行：
-
-- VS Code Live Server。
-- 本地 IIS / nginx / Apache。
-- Node 静态服务，例如：
+在 `web/` 目录运行以上命令。`npm run build:standalone` 会先递增 Web 补丁版本。要保留现有版本号进行复测，可运行以下命令。
 
 ```bash
-npx serve AgentBee-v0.1.0
+npm test
+npm run build
+node scripts/build-standalone.mjs
 ```
 
-或：
+- 直接双击 `dist/AgentBee-standalone.html` 打开单文件版。
+- 部署到静态服务器时，发布完整的 `dist/` 目录，通过 HTTP 或 HTTPS 访问 `index.html`。
 
-```bash
-cd AgentBee-v0.1.0
-python -m http.server 8080
-```
+### 连接、历史与插件
 
-默认设置：
-
-- WebSocket URL: `ws://192.168.254.10:8686`
-- protocols ws_token，用于鉴权，并获取ws配置及聊天记录
-- 发送模式：JSON
-
-### wstoken注意事项
-更新为需要配置token的版本，后期可以部署云端进行使用，无需在本地多次部署
-可以为空，以后台服务配置为准，web只做鉴定
-
-### 本地历史记录
-
-当前对话仅在页面打开期间临时保存在浏览器 `localStorage` 中，最多保存最新 50 条本地消息。页面关闭或刷新时会清空本地对话，不会删除服务端 memory。
-
-每次 WebSocket 连接成功后，页面只读取一次最新 50 条服务端 memory，不执行定时、聚焦或对话完成后的自动同步。滚动到当前最早一条消息时，每次继续向前读取 30 条；这些记录只保留在当前页面内存中。
-
-当浏览器存储空间不足时，AgentBee 会优先裁剪当前对话中较早的本地消息，并保留较新的消息。
+- 启动时尝试自动连接。连接成功后，浏览器在本机一起保存地址和 Token。更换地址或升级时无法确认旧凭据归属，需要重新输入 Token。
+- 会话与历史从服务端读取。当前页面在内存中保留消息，刷新后重新获取。首批读取 30 条，向上翻页每次读取 15 条。纯工具页会继续向前读取后整批显示。
+- 服务端未提供插件接口时，插件页显示本地预览。请勿在预览中输入真实凭据。实时读写要求见[插件协议](./PLUGIN_WS_PROTOCOL.md)。
 
 ### 文件结构
 
-- `src/`: Vue 应用源码。
+- `src/`: React 应用源码。
 - `src/components/`: 聊天消息、确认弹窗、输入框、折叠块、连接面板等组件。
-- `src/composables/`: 会话缓存、WebSocket Agent 流程、Markdown 渲染。
+- `src/core/` 管理会话、WebSocket、历史分页和插件状态。
 - `src/protocol/`: WebSocket 事件类型和 normalizer。
-- `old/`: 旧版原生 HTML/CSS/JS 前端归档。
 - `WS_BACKEND_TEMPLATE.md`: WebSocket 请求/响应模板。
 - `BACKEND_REFERENCE_DEMO.md`: 后端事件流参考。
 - `docs.md`: 当前协议实现说明。
@@ -110,12 +79,9 @@ python -m http.server 8080
 - 异常断线自动重连，并在移动设备恢复前台时检查连接。
 - JSON 消息发送。
 - 文件上传随消息发送。
-- 附件限制为单文件 20 MB、单条消息合计 40 MB。
 - 基于 `messageId` 的流式响应匹配。
 - 聊天时间线向上分页读取和删除服务端历史记录。
-- 单一对话界面。
-- 当前页面打开期间的本地历史缓存。
-- 浏览器存储满时自动裁剪旧记录。
+- 多会话切换、后台流式回复和工作区预览。
 - 流式 assistant 消息渲染。
 - 用户不在底部时不强制自动滚动。
 - Markdown 渲染和内容清理。
@@ -124,7 +90,7 @@ python -m http.server 8080
 - 错误消息渲染。
 - 停止生成请求。
 - 非 JSON 后端响应兜底显示。
-- Enter 发送；Windows 下 Ctrl+Enter 换行；macOS 下 Command+Enter 换行。
+- 桌面端 Enter 发送，Ctrl / ⌘ / Shift + Enter 换行。移动端 Enter 换行，点发送按钮提交。
 - **子Agent对话独立显示**：支持将 `isSubTalk=1` 的消息在右侧独立面板显示，不干扰主聊天区。
 
 ### 后端协议
@@ -159,9 +125,9 @@ python -m http.server 8080
 
 ## English
 
-AgentBee is a `Vue 3 + Vite + TypeScript` WebSocket Agent chat frontend.
+AgentBee is a `React 19 + TypeScript + Vite` WebSocket Agent chat frontend.
 
-It only handles the browser UI, session management, message rendering, and WebSocket communication. It does not start or manage the backend, model configuration, API keys, system instructions, or tools.
+The UI uses Tailwind CSS v4 and Zustand. Chat, model settings, and the workspace communicate with a separately running AgentBee server over WebSocket.
 
 To run the full system, use it together with the core supporting project:
 
@@ -170,7 +136,7 @@ To run the full system, use it together with the core supporting project:
 Current default WebSocket backend:
 
 ```text
-ws://192.168.254.10:8686
+ws://127.0.0.1:8686
 ```
 
 ### Usage
@@ -199,57 +165,31 @@ Build a standalone single-file version that can also be opened directly:
 npm run build:standalone
 ```
 
-### Release
+### Opening the build
 
-Pushing a `v*` tag triggers GitHub Actions to build the app and create a GitHub Release:
-
-```bash
-git tag v0.1.0
-git push origin v0.1.0
-```
-
-The release asset contains `AgentBee-v0.1.0.zip`. After extraction, it includes two entry files:
-
-- `index.html`: recommended for Live Server, local IIS, nginx, Apache, Node static servers, and normal deployments.
-- `AgentBee-standalone.html`: a single-file build with inlined assets, suitable for double-click opening or quick offline preview.
-
-The regular `index.html` uses ES modules and static asset references, which may be restricted under `file://`. Recommended options:
-
-- VS Code Live Server.
-- Local IIS / nginx / Apache.
-- Node static server, for example:
+Run these commands from `web/`. The `build:standalone` script increments the Web patch version. To test and rebuild the same version, run the following commands.
 
 ```bash
-npx serve AgentBee-v0.1.0
+npm test
+npm run build
+node scripts/build-standalone.mjs
 ```
 
-Or:
+- Open `dist/AgentBee-standalone.html` directly for the single-file build.
+- For static hosting, deploy all of `dist/` and serve `index.html` over HTTP or HTTPS.
 
-```bash
-cd AgentBee-v0.1.0
-python -m http.server 8080
-```
+### Connections, history and plugins
 
-Default settings:
-
-- WebSocket URL: `ws://192.168.254.10:8686`
-- Send mode: JSON
-
-### Local History
-
-The current conversation is stored temporarily in browser `localStorage` only while the page is open, with at most the latest 50 local messages retained. Closing or refreshing the page clears it without deleting server memory.
-
-After each successful WebSocket connection, AgentBee reads the latest 50 server memory records once. It does not run periodic, focus-based, or post-turn synchronization. Reaching the earliest loaded message reads 30 older records at a time; those records stay only in memory for the current page.
-
-When browser storage is full, AgentBee prunes older local messages from the current conversation first and retains newer messages.
+- The app tries to connect at startup. After a successful connection, the browser stores the URL and token together. Re-enter the token after changing the URL or when an upgrade cannot establish which URL owns the saved token.
+- The page keeps messages in memory and reloads sessions and history from the server on refresh. It requests 30 records initially and 15 per older page. Tool-only pages are fetched together and displayed as one batch.
+- Servers without a plugin handler show a local preview. Keep real credentials out of preview forms. See the [plugin protocol](./PLUGIN_WS_PROTOCOL.md) for live operations.
 
 ### Files
 
-- `src/`: Vue application source.
+- `src/`: React application source.
 - `src/components/`: chat message, confirmation dialog, composer, fold block, and connection panel components.
-- `src/composables/`: session caching, WebSocket Agent flow, and Markdown rendering.
+- `src/core/` manages sessions, WebSocket connections, history and plugin state.
 - `src/protocol/`: WebSocket event types and normalizers.
-- `old/`: archived native HTML/CSS/JS frontend.
 - `WS_BACKEND_TEMPLATE.md`: WebSocket request/response templates.
 - `BACKEND_REFERENCE_DEMO.md`: backend event-flow reference.
 - `docs.md`: current protocol implementation notes.
@@ -262,12 +202,9 @@ When browser storage is full, AgentBee prunes older local messages from the curr
 - Automatic recovery after unexpected disconnects and mobile foreground resume.
 - JSON-only message sending.
 - File uploads sent with messages.
-- Attachments are limited to 20 MB per file and 40 MB per message.
 - `messageId` based streaming response matching.
 - Upward pagination and deletion of server history in the chat timeline.
-- Single-conversation interface.
-- Browser-side history caching while the current page is open.
-- Automatic local history pruning when browser storage is full.
+- Session switching, background streaming and workspace previews.
 - Streaming assistant rendering.
 - Stream output only auto-scrolls while the user is near the bottom.
 - Markdown rendering with sanitization.
@@ -276,7 +213,7 @@ When browser storage is full, AgentBee prunes older local messages from the curr
 - Error rendering.
 - Stop request button.
 - Non-JSON backend response fallback.
-- Enter sends; Ctrl+Enter inserts a newline on Windows; Command+Enter inserts a newline on macOS.
+- On desktop, Enter sends and Ctrl, Command or Shift with Enter inserts a newline. On mobile, Enter inserts a newline and the send button submits the message.
 
 ### Backend Contract
 

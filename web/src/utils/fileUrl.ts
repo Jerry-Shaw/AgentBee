@@ -32,14 +32,17 @@ export function resolveFileUrl(
   if (!path) return '';
   if (/^(?:https?:|data:|blob:|file:)/i.test(path)) return path;
 
-  const root = context.workspacePath.trim().replace(/[\\/]+$/, '').replace(/\\/g, '/');
+  const root = context.workspacePath.trim().replace(/\\/g, '/');
+  const workspacePrefix = root && `${root.replace(/\/+$/, '')}/`;
   const normalizedPath = path.replace(/\\/g, '/');
-  const isAbsolutePath = /^(?:[A-Za-z]:\/|\/|\\\\)/.test(normalizedPath);
-  const insideWorkspace = Boolean(root) && normalizedPath.toLowerCase().startsWith(`${root.toLowerCase()}/`);
+  const isAbsolutePath = /^(?:[A-Za-z]:)?\//.test(normalizedPath);
+  const insideWorkspace = Boolean(workspacePrefix)
+    && normalizedPath.toLowerCase().startsWith(workspacePrefix.toLowerCase())
+    && (workspacePrefix !== '/' || !normalizedPath.startsWith('//'));
 
   if (context.workspaceUrl.trim() && (!isAbsolutePath || insideWorkspace)) {
     const relative = insideWorkspace
-      ? normalizedPath.slice(root.length).replace(/^\/+/, '')
+      ? normalizedPath.slice(workspacePrefix.length).replace(/^\/+/, '')
       : normalizedPath;
     try {
       const base = context.workspaceUrl.endsWith('/') ? context.workspaceUrl : `${context.workspaceUrl}/`;

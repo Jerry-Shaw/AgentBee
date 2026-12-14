@@ -1,0 +1,393 @@
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useStore } from 'zustand';
+import { ArrowDownToLine, LoaderCircle, RefreshCw } from 'lucide-react';
+import { getAppStores } from '../../app/appStores';
+import { mergeToolOnlyMessages } from '../../utils/mergeToolOnlyMessages';
+import { mergeLocalAndMemoryMessages } from '../../core/memoryHistory';
+import type { ChatMessage as ChatMessageType } from '../../protocol/types';
+import { cn } from '../../lib/cn';
+import { uiPrefsStore } from '../../lib/uiPrefs';
+import { useLabels } from '../../lib/useLabels';
+import { ChatMessage } from './ChatMessage';
+import { SystemLogGroup } from './SystemLogGroup';
+
+/**
+ * 会话流。
+ *
+ * 三件容易写坏、但必须保住的事：
+ * 1. **向上加载更早的内容不能跳**：加载前记下第一个可见 `[data-chat-anchor]`
+ *    相对容器顶部的偏移，DOM 更新后把它推回原位（本地分页与远端分页都要）。
+ * 2. **内容不足一屏要自动补拉**：否则历史只有 2 条时，用户永远滚不到触发点。
+ * 3. **用户一动手就停止跟随**：上滑 / 触摸上滑 / 键盘 PageUp / 点开折叠块都算，
+ *    只在贴底时才自动滚到底。
+ */
+const HISTORY_PAGE_SIZE = 15;
+const INITIAL_VISIBLE_COUNT = 30;
+const FOLLOW_THRESHOLD_PX = 80;
+
+interface ChatItem {
+  key: string;
+  type: 'message' | 'system-group';
+  message?: ChatMessageType;
+  messages?: ChatMessageType[];
+}
+
+export function ChatPane() {
+  const t = useLabels();
+  const { sessions, controller, agent } = getAppStores();
+
+  const list = useStore(sessions.store, (state) => state.sessions);
+  const activeSessionId = useStore(sessions.store, (state) => state.activeSessionId);
+  /** 列表为空时也必须有东西可渲染：连接/错误日志落在 fallbackSession 里。 */
+  const fallbackSession = useStore(sessions.store, (state) => state.fallbackSession);
+  const memoryRecords = useStore(controller.store, (state) => state.memoryRecords);
+  const memoryHasMore = useStore(controller.store, (state) => state.memoryHasMore);
+  const memoryLoading = useStore(controller.store, (state) => state.memoryLoading);
+  const memoryError = useStore(controller.store, (state) => state.memoryError);
+  const memoryReadMode = useStore(controller.store, (state) => state.memoryReadMode);
+  const historyLoadedSessionId = useStore(controller.store, (state) => state.historyLoadedSessionId);
+  const canSend = useStore(agent.store, (state) => state.canSend);
+  const showDebugInfo = useStore(uiPrefsStore, (state) => state.showDebugInfo);
+
+  const [visibleCount, setVisibleCount] = useState(INITIAL_VISIBLE_COUNT);
+  const [shouldAutoScroll, setShouldAutoScroll] = useState(true);
+  const [hasNewContent, setHasNewContent] = useState(false);
+
+  const containerRef = useRef<HTMLElement | null>(null);
+  const anchorRef = useRef<{ element: HTMLElement; offset: number } | null>(null);
+  const restorePendingRef = useRef(false);
+  const lastScrollTopRef = useRef(0);
+  /** 同一会话的同一批历史只补拉一次。 */
+  const lastFillKeyRef = useRef('');
+  /** ResizeObserver 里读到的最新跟随状态（不想因为它重建 observer）。 */
+  const autoScrollRef = useRef(shouldAutoScroll);
+  autoScrollRef.current = shouldAutoScroll;
+
+  const activeSession = list.find((session) => session.id === activeSessionId) || fallbackSession;
+
+  const localMain = useMemo(
+    () => (activeSession?.messages || []).filter((message) => message.isSubTalk !== 1),
+    [activeSession?.messages],
+  );
+
+  const hasOlderLocal = localMain.length > visibleCount;
+
+  const items = useMemo<ChatItem[]>(() => {
+    const slice = localMain.slice(Math.max(0, localMain.length - visibleCount));
+    const merged = mergeToolOnlyMessages(mergeLocalAndMemoryMessages(slice, memoryRecords));
+    const result: ChatItem[] = [];
+    let pendingSystem: ChatMessageType[] = [];
+
+    const flush = () => {
+      if (!pendingSystem.length) return;
+      result.push({ key: `system-${pendingSystem[0].id}`, type: 'system-group', messages: pendingSystem });
+      pendingSystem = [];
+    };
+
+    merged.forEach((message) => {
+      if (message.isSubTalk === 1) return;
+      if (message.role === 'system' && !message.isRemoteHistory) {
+        pendingSystem.push(message);
+        return;
+      }
+      flush();
+      result.push({ key: message.id, type: 'message', message });
+    });
+    flush();
+    return result;
+  }, [localMain, memoryRecords, visibleCount]);
+
+  /**
+   * 只在「末尾那条消息有变化」时变化。
+   * **不能带 `items.length`**：向上加载更早历史会让它变大，那样界面会误判成
+   * 「有新内容」，把浮钮亮起来、还可能把用户顶到底部。
+   */
+  const streamSignature = useMemo(() => {
+    const last = items[items.length - 1];
+    const message = last?.type === 'message' ? last.message : last?.messages?.[last.messages.length - 1];
+    if (!message) return 'empty';
+    return [
+      message.id,
+      message.status || '',
+      message.content?.length ?? 0,
+      message.think?.length ?? 0,
+      message.toolEvents?.length ?? 0,
+      message.images?.length ?? 0,
+      message.files?.length ?? 0,
+    ].join(':');
+  }, [items]);
+
+  const scrollToBottom = useCallback(() => {
+    const element = containerRef.current;
+    if (!element) return;
+    element.scrollTop = element.scrollHeight;
+    lastScrollTopRef.current = element.scrollTop;
+    setShouldAutoScroll(true);
+    setHasNewContent(false);
+    anchorRef.current = null;
+    restorePendingRef.current = false;
+  }, []);
+
+  const captureAnchor = useCallback(() => {
+    const element = containerRef.current;
+    if (!element) return;
+    const top = element.getBoundingClientRect().top;
+    const anchor = Array.from(element.querySelectorAll<HTMLElement>('[data-chat-anchor]'))
+      .find((item) => item.getBoundingClientRect().bottom > top);
+    anchorRef.current = anchor
+      ? { element: anchor, offset: anchor.getBoundingClientRect().top - top }
+      : null;
+  }, []);
+
+  // 容器高度变了（移动端软键盘弹出、窗口缩放）但内容没变：仍然贴底的要重新贴底，
+  // 否则键盘弹起后最后一条消息会被顶出可视区。
+  useEffect(() => {
+    const element = containerRef.current;
+    if (!element || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => {
+      if (!autoScrollRef.current) return;
+      element.scrollTop = element.scrollHeight;
+      lastScrollTopRef.current = element.scrollTop;
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+
+  // 切会话：重置分页与跟随状态。
+  useEffect(() => {
+    setVisibleCount(INITIAL_VISIBLE_COUNT);
+    setShouldAutoScroll(true);
+    setHasNewContent(false);
+    anchorRef.current = null;
+    restorePendingRef.current = false;
+    lastFillKeyRef.current = '';
+  }, [activeSessionId]);
+
+  // 新内容到达：贴底就滚，用户翻上去了就只亮「有新内容」。
+  useLayoutEffect(() => {
+    if (!shouldAutoScroll) {
+      setHasNewContent(true);
+      return;
+    }
+    const element = containerRef.current;
+    if (!element) return;
+    element.scrollTop = element.scrollHeight;
+    lastScrollTopRef.current = element.scrollTop;
+  }, [streamSignature, shouldAutoScroll]);
+
+  // 用户在网络等待期间仍可滚动。Zustand 同步通知时旧 DOM 还在，提交整批历史时再取锚点。
+  useLayoutEffect(() => controller.store.subscribe((state, previous) => {
+    if (previous.memoryReadMode !== 'older' || state.memoryReadMode !== null
+      || state.memoryRecords === previous.memoryRecords || !state.historyLoadedSessionId) return;
+    captureAnchor();
+    restorePendingRef.current = true;
+  }), [controller, captureAnchor]);
+
+  // 分页 / 远端历史更新后还原锚点，让读者停在原来那一行。
+  useLayoutEffect(() => {
+    const element = containerRef.current;
+    const anchor = anchorRef.current;
+    if (!restorePendingRef.current) return;
+    restorePendingRef.current = false;
+    anchorRef.current = null;
+    if (!element || !anchor || !element.contains(anchor.element)) return;
+    const delta = anchor.element.getBoundingClientRect().top
+      - element.getBoundingClientRect().top
+      - anchor.offset;
+    if (Math.abs(delta) > 0.5) element.scrollTop += delta;
+    lastScrollTopRef.current = element.scrollTop;
+  }, [visibleCount, memoryRecords]);
+
+  // 历史加载成功后，内容不足一屏就先展开本地消息，再向服务端请求。
+  useEffect(() => {
+    if (historyLoadedSessionId !== activeSessionId) {
+      lastFillKeyRef.current = '';
+      return;
+    }
+
+    const element = containerRef.current;
+    if (!element || element.clientHeight <= 0 || element.scrollHeight > element.clientHeight + 1
+      || memoryLoading || memoryReadMode || memoryError || !canSend || !activeSessionId) return;
+
+    if (hasOlderLocal) {
+      captureAnchor();
+      restorePendingRef.current = true;
+      setVisibleCount((count) => count + HISTORY_PAGE_SIZE);
+      return;
+    }
+
+    if (!memoryHasMore || !memoryRecords.length) return;
+    const key = `${activeSessionId}:${memoryRecords.length}:${memoryRecords[0]?.create_id ?? 0}`;
+    if (lastFillKeyRef.current === key) return;
+    if (controller.requestMemoryHistory()) lastFillKeyRef.current = key;
+  }, [
+    activeSessionId,
+    canSend,
+    captureAnchor,
+    controller,
+    hasOlderLocal,
+    historyLoadedSessionId,
+    items,
+    memoryError,
+    memoryHasMore,
+    memoryLoading,
+    memoryReadMode,
+    memoryRecords,
+  ]);
+
+  const pauseFollowing = useCallback(() => setShouldAutoScroll(false), []);
+
+  const onScroll = useCallback(() => {
+    const element = containerRef.current;
+    if (!element) return;
+    const previous = lastScrollTopRef.current;
+    lastScrollTopRef.current = element.scrollTop;
+
+    if (element.scrollTop < previous) {
+      pauseFollowing();
+    } else if (element.scrollHeight - element.scrollTop - element.clientHeight < 8) {
+      setShouldAutoScroll(true);
+      setHasNewContent(false);
+    }
+
+    if (element.scrollTop >= FOLLOW_THRESHOLD_PX) return;
+
+    if (hasOlderLocal) {
+      captureAnchor();
+      restorePendingRef.current = true;
+      setVisibleCount((count) => count + HISTORY_PAGE_SIZE);
+      return;
+    }
+    if (memoryHasMore && !memoryLoading && !memoryReadMode && !memoryError
+      && canSend && activeSessionId && historyLoadedSessionId === activeSessionId) {
+      controller.requestMemoryHistory();
+    }
+  }, [
+    activeSessionId,
+    canSend,
+    captureAnchor,
+    controller,
+    hasOlderLocal,
+    historyLoadedSessionId,
+    memoryError,
+    memoryHasMore,
+    memoryLoading,
+    memoryReadMode,
+    pauseFollowing,
+  ]);
+
+  const retryHistory = () => {
+    controller.retryMemoryHistory();
+  };
+
+  /** 这个会话一条历史都没有（本地没有、服务端也没有）：显示空态引导，而不是「没有更早记录」。 */
+  const sessionIsEmpty = !localMain.length && !memoryRecords.length;
+
+  return (
+    <div className="relative min-h-0 min-w-0 flex-1">
+      <section
+        ref={containerRef as React.RefObject<HTMLElement>}
+        aria-label={t.conversation}
+        onScroll={onScroll}
+        onWheel={(event) => { if (event.deltaY < 0) pauseFollowing(); }}
+        onTouchMove={pauseFollowing}
+        onKeyDown={(event) => {
+          if (['ArrowUp', 'PageUp', 'Home'].includes(event.key)) pauseFollowing();
+        }}
+        className="h-full min-h-0 min-w-0 overflow-y-auto overscroll-contain px-3 py-3 [scrollbar-gutter:stable] max-[820px]:px-2.5"
+      >
+        <div className="mx-auto w-full min-w-0 max-w-[46rem]">
+          {memoryLoading && !items.length ? (
+            <div className="flex items-center justify-center gap-2 py-6 text-fg-muted" role="status">
+              <LoaderCircle size={14} className="animate-spin" />
+              <span className="text-2xs">{t.loadingMemory}</span>
+            </div>
+          ) : null}
+
+          {memoryError ? (
+            <div className="mb-2 flex items-center gap-2 rounded-sm border border-line bg-card-muted px-2 py-1.5" role="alert">
+              <span className="min-w-0 flex-1 text-2xs text-[var(--state-error)]">{memoryError}</span>
+              <button
+                type="button"
+                onClick={retryHistory}
+                title={t.retry}
+                className="inline-flex size-6 shrink-0 items-center justify-center rounded-sm text-fg-muted hover:bg-card-active hover:text-fg"
+              >
+                <RefreshCw size={12} />
+              </button>
+            </div>
+          ) : null}
+
+          {!items.length && !memoryLoading ? (
+            <p className="py-10 text-center text-xs text-fg-faint">
+              {sessionIsEmpty ? t.empty : t.noEarlierMemory}
+            </p>
+          ) : null}
+
+          <div className="grid min-w-0 grid-cols-1 gap-3">
+            {items.map((item) => (
+              <div key={item.key} data-chat-anchor={item.key} className="min-w-0">
+                {item.type === 'system-group' ? (
+                  <SystemLogGroup messages={item.messages || []} />
+                ) : item.message ? (
+                  <ChatMessage
+                    message={item.message}
+                    memoryDeleteDisabled={!canSend || memoryReadMode !== null}
+                    onDeleteMemory={(createId) => controller.deleteMemoryMessage(createId)}
+                    onResend={(messageId) => resendUserMessage(messageId)}
+                    onUpdateAndResend={(messageId, content) => updateAndResend(messageId, content)}
+                    onPreviewFile={(file) => controller.openFilePreview(file)}
+                    onInteract={pauseFollowing}
+                    showDebugInfo={showDebugInfo}
+                  />
+                ) : null}
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {!shouldAutoScroll ? (
+        <button
+          type="button"
+          onClick={scrollToBottom}
+          className={cn(
+            'absolute bottom-3 right-3 inline-flex items-center gap-1.5 rounded-full border border-line bg-card px-2.5 py-1.5 text-2xs shadow-[0_8px_24px_-10px_rgba(0,0,0,0.7)] hover:bg-card-muted',
+            hasNewContent ? 'text-fg' : 'text-fg-muted',
+          )}
+          title={hasNewContent ? t.newChatContent : t.scrollToBottom}
+        >
+          <ArrowDownToLine size={14} />
+          {hasNewContent ? t.newChatContent : null}
+        </button>
+      ) : null}
+    </div>
+  );
+
+  function resendUserMessage(messageId: string) {
+    const source = items
+      .map((item) => item.message)
+      .find((message) => message?.id === messageId && message.role === 'user');
+    if (!source) return;
+    if (source.isRemoteHistory) {
+      if (source.content.trim()) agent.sendText(source.content);
+      return;
+    }
+    if (!source.content.trim() && !source.attachments?.length) return;
+    agent.sendText(source.content, (source.attachments || []).map((attachment) => ({ ...attachment })));
+    scrollToBottom();
+  }
+
+  function updateAndResend(messageId: string, content: string) {
+    const history = items
+      .map((item) => item.message)
+      .find((message) => message?.id === messageId && message.role === 'user' && message.isRemoteHistory);
+    if (history) {
+      agent.sendText(content);
+      return;
+    }
+    const updated = sessions.updateMessageContent(messageId, content);
+    if (updated) agent.resendEditedText(messageId, content);
+    scrollToBottom();
+  }
+}

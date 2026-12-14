@@ -169,7 +169,9 @@ function ToolRoundRow({
           >
             <Trash2 size={13} />
           </button>
-        ) : null}
+        ) : (
+          <span aria-hidden="true" className="size-7 shrink-0" />
+        )}
       </div>
 
       {open ? (

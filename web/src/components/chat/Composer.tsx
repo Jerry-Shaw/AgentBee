@@ -293,7 +293,7 @@ export function Composer() {
           rows={1}
           placeholder={t.composerPlaceholder}
           aria-label={t.composerPlaceholder}
-          className="block max-h-[150px] w-full resize-none overflow-y-auto bg-transparent px-3 py-2.5 text-md leading-relaxed text-fg outline-none placeholder:text-fg-faint max-[820px]:text-lg"
+          className="block max-h-[150px] w-full resize-none overflow-y-auto bg-transparent px-3 py-2.5 text-md leading-relaxed text-fg outline-none focus-visible:[outline:none]! placeholder:text-fg-faint max-[820px]:text-lg"
         />
 
         <div className="flex items-center gap-1 px-2 pb-2">

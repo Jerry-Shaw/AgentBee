@@ -163,17 +163,20 @@ export function ChatPane() {
     lastFillKeyRef.current = '';
   }, [activeSessionId]);
 
-  // 新内容到达：贴底就滚，用户翻上去了就只亮「有新内容」。
+  const previousTail = useRef({ activeSessionId, streamSignature });
+  // 离开底部本身不是新内容，只比较同一会话的末条变化。
   useLayoutEffect(() => {
+    const previous = previousTail.current;
+    previousTail.current = { activeSessionId, streamSignature };
     if (!shouldAutoScroll) {
-      setHasNewContent(true);
+      if (previous.activeSessionId === activeSessionId && previous.streamSignature !== streamSignature && streamSignature !== 'empty') setHasNewContent(true);
       return;
     }
     const element = containerRef.current;
     if (!element) return;
     element.scrollTop = element.scrollHeight;
     lastScrollTopRef.current = element.scrollTop;
-  }, [streamSignature, shouldAutoScroll]);
+  }, [activeSessionId, streamSignature, shouldAutoScroll]);
 
   // 用户在网络等待期间仍可滚动。Zustand 同步通知时旧 DOM 还在，提交整批历史时再取锚点。
   useLayoutEffect(() => controller.store.subscribe((state, previous) => {

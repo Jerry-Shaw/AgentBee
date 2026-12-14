@@ -2,9 +2,7 @@ import type { ChatMessage, MemoryRecord, ToolEvent } from '../protocol/types';
 
 export function matchesHistoryIdentity(local: ChatMessage, record: MemoryRecord): boolean {
   if (!record.messageId || local.messageId !== record.messageId || local.role !== record.role) return false;
-  const worker = record.worker_name || record.payload?.senderName || record.payload?.sender;
-  const sender = local.senderName || local.sender;
-  if (worker && sender && worker !== sender) return false;
+  // worker_name identifies the conversation, not the sender of a user message.
   if (record.payload?.WindowName && local.WindowName && record.payload.WindowName !== local.WindowName) return false;
   if (record.payload?.isSubTalk !== undefined && (local.isSubTalk || 0) !== record.payload.isSubTalk) return false;
   return true;

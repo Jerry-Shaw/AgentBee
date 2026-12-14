@@ -90,6 +90,11 @@ export function PaneResizer({
         aria-hidden
         className="absolute inset-y-2 left-1/2 w-px -translate-x-1/2 bg-transparent transition-colors group-hover:bg-line-strong group-focus-visible:bg-line-strong"
       />
+      <svg aria-hidden="true" viewBox="0 0 16 24" width="16" height="24"
+        className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 text-fg-faint transition-colors group-hover:text-fg group-focus-visible:text-fg"
+        fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M4 9l-3 3 3 3M12 9l3 3-3 3M8 3v18" />
+      </svg>
     </div>
   );
 }

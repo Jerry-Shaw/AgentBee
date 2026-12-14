@@ -33,6 +33,7 @@ export function buildSubAgentSummaries(
   }
 
   for (const message of messages) {
+    if (message.isSubTalk !== 1) continue;
     const name = message.WindowName?.trim();
     if (!name) continue;
     const existing = agents.get(name);
@@ -58,5 +59,5 @@ export function collectChildMessages(
   messages: readonly ChatMessage[],
   worker: string,
 ): ChatMessage[] {
-  return messages.filter((message) => message.WindowName?.trim() === worker);
+  return messages.filter((message) => message.isSubTalk === 1 && message.WindowName?.trim() === worker.trim());
 }

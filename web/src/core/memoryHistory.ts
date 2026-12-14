@@ -126,20 +126,29 @@ export function mergeLocalAndMemoryMessages(
   // Match before removing anything: local positions are ordering anchors.
   const matches = new Map<number, number[]>();
   const owners = new Map<number, number>();
+  // Reserve every ID match before allowing content-based fallback.
   localMessages.forEach((local, localIndex) => {
+    if (!local.messageId) return;
     const indices: number[] = [];
     records.forEach((record, recordIndex) => {
-      if (owners.has(recordIndex)) return;
-      const sameIdentity = matchesHistoryIdentity(local, record);
-      const legacyMatch = (!local.messageId || !record.messageId)
-        && local.status !== 'loading' && Boolean(record.content.trim())
-        && getMessageSignature(local.role, local.content) === getMessageSignature(record.role, record.content);
-      if (!sameIdentity && !(legacyMatch && !indices.length)) return;
+      if (owners.has(recordIndex) || !matchesHistoryIdentity(local, record)) return;
       indices.push(recordIndex);
       owners.set(recordIndex, localIndex);
       onMatch?.(record, local);
     });
     if (indices.length) matches.set(localIndex, indices);
+  });
+
+  localMessages.forEach((local, localIndex) => {
+    if (matches.has(localIndex) || local.status === 'loading') return;
+    const signature = getMessageSignature(local.role, local.content);
+    const index = records.findIndex((record, i) => !owners.has(i)
+      && record.role === local.role && record.content.trim().length > 0
+      && getMessageSignature(record.role, record.content) === signature);
+    if (index < 0) return;
+    matches.set(localIndex, [index]);
+    owners.set(index, localIndex);
+    onMatch?.(records[index], local);
   });
 
   const messages: ChatMessage[] = [];

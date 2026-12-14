@@ -39,7 +39,6 @@ class go extends Factory
     public bool $ctx_warning = false;
 
     public array $session_list  = [];
-    public array $session_calls = [];
     public array $last_response = [];
 
     /**
@@ -328,25 +327,10 @@ class go extends Factory
 
             $llm_params = $worker_info['llm_params'];
 
-            $this->session_calls[$payload['sessionId']] ??= 0;
-
             $this->parsePayload($message['type'], $payload, $llm_params, $worker_info);
-
-            if (0 < $this->session_calls[$payload['sessionId']]) {
-                $session_queue = $this->core->context->message_queue;
-                unset($session_queue[$payload['sessionId']]);
-
-                // Suspend only if there are new messages in other sessions
-                if (0 < count($session_queue)) {
-                    $this->core->utils->debug('System', '#' . $payload['sessionId'] . ' suspending.', 'trace');
-                    $this->core->utils->setPipeStatus(utils::STATUS_IDLE, $payload['sessionId']);
-                    $this->session_calls[$payload['sessionId']] = 0;
-                    \Fiber::suspend();
-                }
-            }
         }
 
-        unset($ext_id, $context, $message_lines, $stdout_buffer, $stdout_stream, $raw_line, $line_pos, $buffer_line, $message, $payload, $worker_info, $llm_params, $session_queue);
+        unset($ext_id, $context, $message_lines, $stdout_buffer, $stdout_stream, $raw_line, $line_pos, $buffer_line, $message, $payload, $worker_info, $llm_params);
     }
 
     /**
@@ -355,6 +339,7 @@ class go extends Factory
      * @param SocketMgr $socketMgr
      *
      * @return void
+     * @throws \Random\RandomException
      * @throws \ReflectionException
      */
     public function scheduler(SocketMgr $socketMgr): void
@@ -1080,8 +1065,6 @@ class go extends Factory
                 $this->setMaxTokens($payload, $llm_params);
 
                 if (WORKER_MAIN === $payload['sender']) {
-                    ++$this->session_calls[$payload['sessionId']];
-
                     if (0 === $new_messages) {
                         break;
                     }

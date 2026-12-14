@@ -92,7 +92,7 @@ export function Composer() {
     element.style.height = `${Math.min(MAX_TEXTAREA_HEIGHT, element.scrollHeight)}px`;
   }, [text]);
 
-  const canSubmit = !pending && pendingBatches === 0 && !composing && !currentStreaming
+  const canSubmit = !pending && pendingBatches === 0 && !composing
     && (Boolean(text.trim()) || attachments.length > 0);
 
   const submit = () => {
@@ -354,7 +354,7 @@ export function Composer() {
               onClick={submit}
               disabled={!canSubmit}
               aria-label={t.send}
-              title={currentStreaming ? t.stopGeneration : (mobile ? t.sendShortcutHintMobile : t.sendShortcutHint)}
+              title={mobile ? t.sendShortcutHintMobile : t.sendShortcutHint}
               className={cn(
                 'inline-flex size-7 items-center justify-center rounded-full transition-colors',
                 canSubmit ? 'bg-primary text-primary-fg' : 'bg-card-muted text-fg-faint',

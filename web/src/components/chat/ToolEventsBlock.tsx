@@ -27,7 +27,6 @@ interface ToolRound {
   result?: ToolEvent;
 }
 
-const TOOL_PREVIEW_CHARS = 1000;
 
 export function ToolEventsBlock({
   events,
@@ -37,8 +36,6 @@ export function ToolEventsBlock({
   onDeleteMemory,
 }: ToolEventsBlockProps) {
   const t = useLabels();
-  const [fullCalls, setFullCalls] = useState<Set<string>>(new Set());
-  const [fullResults, setFullResults] = useState<Set<string>>(new Set());
 
   const rounds = useMemo<ToolRound[]>(() => {
     const flat = events.flatMap((event) => (event.calls?.length ? event.calls : [event]));
@@ -109,32 +106,12 @@ export function ToolEventsBlock({
               canDelete={allowDelete && ids.length > 0}
               deleteDisabled={deleteDisabled}
               onDelete={() => ids.forEach((id) => onDeleteMemory?.(id))}
-              callText={renderText(round.call?.data, fullCalls.has(round.key))}
-              resultText={renderText(round.result?.data, fullResults.has(round.key))}
-              callExpandable={(round.call?.data?.length || 0) > TOOL_PREVIEW_CHARS}
-              resultExpandable={(round.result?.data?.length || 0) > TOOL_PREVIEW_CHARS}
-              callExpanded={fullCalls.has(round.key)}
-              resultExpanded={fullResults.has(round.key)}
-              onToggleCall={() => setFullCalls((prev) => toggle(prev, round.key))}
-              onToggleResult={() => setFullResults((prev) => toggle(prev, round.key))}
             />
           );
         })}
       </ul>
     </FoldBlock>
   );
-}
-
-function renderText(data: string | undefined, expanded: boolean): string {
-  const text = data || '';
-  return expanded ? text : text.slice(0, TOOL_PREVIEW_CHARS);
-}
-
-function toggle(previous: Set<string>, key: string): Set<string> {
-  const next = new Set(previous);
-  if (next.has(key)) next.delete(key);
-  else next.add(key);
-  return next;
 }
 
 interface ToolRoundRowProps {
@@ -144,14 +121,6 @@ interface ToolRoundRowProps {
   canDelete: boolean;
   deleteDisabled: boolean;
   onDelete: () => void;
-  callText: string;
-  resultText: string;
-  callExpandable: boolean;
-  resultExpandable: boolean;
-  callExpanded: boolean;
-  resultExpanded: boolean;
-  onToggleCall: () => void;
-  onToggleResult: () => void;
 }
 
 function ToolRoundRow({
@@ -161,14 +130,6 @@ function ToolRoundRow({
   canDelete,
   deleteDisabled,
   onDelete,
-  callText,
-  resultText,
-  callExpandable,
-  resultExpandable,
-  callExpanded,
-  resultExpanded,
-  onToggleCall,
-  onToggleResult,
 }: ToolRoundRowProps) {
   const t = useLabels();
   const [open, setOpen] = useState(false);
@@ -217,36 +178,16 @@ function ToolRoundRow({
             <div className="grid min-w-0 grid-cols-1 gap-1">
               <span className="text-3xs text-fg-faint">{t.toolCalls}</span>
               <pre className="max-h-64 min-w-0 overflow-auto whitespace-pre-wrap break-words rounded-sm border border-line bg-card-muted p-2 font-mono text-3xs leading-relaxed text-fg-muted">
-                {callText}
+                {round.call.data}
               </pre>
-              {callExpandable ? (
-                <button
-                  type="button"
-                  onClick={onToggleCall}
-                  aria-expanded={callExpanded}
-                  className="justify-self-start rounded-sm border border-line px-2 py-0.5 text-3xs text-fg-muted hover:bg-card-muted"
-                >
-                  {callExpanded ? t.showLessResult : t.showFullResult}
-                </button>
-              ) : null}
             </div>
           ) : null}
           {round.result ? (
             <div className="grid min-w-0 grid-cols-1 gap-1">
               <span className="text-3xs text-fg-faint">{t.toolResults}</span>
               <pre className="max-h-64 min-w-0 overflow-auto whitespace-pre-wrap break-words rounded-sm border border-line bg-card-muted p-2 font-mono text-3xs leading-relaxed text-fg-muted">
-                {resultText}
+                {round.result.data}
               </pre>
-              {resultExpandable ? (
-                <button
-                  type="button"
-                  onClick={onToggleResult}
-                  aria-expanded={resultExpanded}
-                  className="justify-self-start rounded-sm border border-line px-2 py-0.5 text-3xs text-fg-muted hover:bg-card-muted"
-                >
-                  {resultExpanded ? t.showLessResult : t.showFullResult}
-                </button>
-              ) : null}
             </div>
           ) : (
             <p className="text-3xs text-fg-faint">{t.toolResultPending}</p>

@@ -51,6 +51,7 @@ interface ChatMessageProps {
   serverIdentityOnly?: boolean;
   copyOnly?: boolean;
   /** 调试开关：打开后在身份后追加 `[messageId]`，方便对照后端日志。 */
+  childWindow?: boolean;
   showDebugInfo?: boolean;
 }
 
@@ -66,6 +67,7 @@ export function ChatMessage({
   onInteract,
   serverIdentityOnly = false,
   copyOnly = false,
+  childWindow = false,
   showDebugInfo = false,
 }: ChatMessageProps) {
   const t = useLabels();
@@ -151,7 +153,11 @@ export function ChatMessage({
         const role = message.senderRole?.trim();
         return role ? `${name} · ${role}` : name;
       }
-      if (message.role === 'user') return t.roleUser;
+      if (message.role === 'user') {
+        if (!childWindow) return t.roleUser;
+        const name = message.senderName?.trim();
+        return name && name !== message.WindowName?.trim() ? name : '蜂小秘';
+      }
       if (message.role === 'error') return t.roleError;
       return message.senderName?.trim() || t.roleAssistant;
     })();
@@ -164,6 +170,7 @@ export function ChatMessage({
     message.role,
     message.senderName,
     message.senderRole,
+    childWindow,
     showDebugInfo,
     t,
   ]);

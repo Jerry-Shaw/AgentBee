@@ -196,6 +196,7 @@ export function SubAgentPanel({ agentName }: { agentName: string }) {
             memoryDeleteDisabled={!canSend}
             onDeleteMemory={(createId) => controller.deleteChildMemoryMessage(createId)}
             onPreviewFile={(file) => controller.openFilePreview(file)}
+            childWindow
             showDebugInfo={showDebugInfo}
           />
         ))}

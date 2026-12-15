@@ -23,7 +23,10 @@ import { BeeLoader } from './BeeLoader';
 import { FoldBlock } from './FoldBlock';
 import { MarkdownView, copyText } from './MarkdownView';
 import { ToolEventsBlock } from './ToolEventsBlock';
-import { Brain } from 'lucide-react';
+import { Brain, Volume2, VolumeX } from 'lucide-react';
+import { useEffect } from 'react';
+import { useStore } from 'zustand';
+import { getAppStores } from '../../app/appStores';
 
 /**
  * 一条消息。
@@ -56,6 +59,75 @@ interface ChatMessageProps {
 }
 
 const MAX_VISIBLE_USER_FILES = 10;
+
+const synth = typeof window !== 'undefined' && window.SpeechSynthesisUtterance ? window.speechSynthesis : undefined;
+let stopReading: (() => void) | undefined;
+
+function ReadAloud({ text }: { text: string }) {
+  const server = useStore(getAppStores().controller.store, state => state.agentConfig.agent_server);
+  const locale = String((server as { locale?: unknown } | undefined)?.locale ?? '').toLowerCase();
+  const lang = locale.includes('zh') ? 'zh' : locale.includes('en') ? 'en' : '';
+  const [voice, setVoice] = useState<SpeechSynthesisVoice>();
+  const [playing, setPlaying] = useState(false);
+  const ownStop = useRef<(() => void) | undefined>(undefined);
+
+  useEffect(() => {
+    if (!synth || !lang) return;
+    const update = () => {
+      const voices = synth.getVoices().filter(v => v.localService && v.lang.toLowerCase().startsWith(lang));
+      const target = locale.split('.')[0].replace('_', '-');
+      setVoice(voices.find(v => v.lang.toLowerCase().replace('_', '-') === target) ?? voices[0]);
+    };
+    synth.addEventListener('voiceschanged', update);
+    update();
+    return () => synth.removeEventListener('voiceschanged', update);
+  }, [lang, locale]);
+  useEffect(() => () => ownStop.current?.(), [text, locale, voice]);
+
+  if (!synth) return null;
+  if (!lang || !voice || !voice.lang.toLowerCase().startsWith(lang)) {
+    const hint = lang === 'en' ? 'No local English voice available' : '未检测到匹配的本机语音包';
+    return <ActionButton title={hint} disabled onClick={() => {}}><Volume2 size={15} /></ActionButton>;
+  }
+  const engine = synth;
+  const toggle = () => {
+    const wasPlaying = !!ownStop.current;
+    stopReading?.();
+    if (wasPlaying) return;
+    const parts = text.replace(/!?\[([^\]]*)\]\([^)]+\)/g, '$1').replace(/[*`#]/g, '')
+      .match(/[^。！？!?\n]{1,140}[。！？!?\n]?|[。！？!?]/gu)?.filter(s => s.trim());
+    if (!parts?.length) return;
+    let index = 0;
+    let current: SpeechSynthesisUtterance | undefined;
+    const finish = () => {
+      if (stopReading !== stop) return;
+      stopReading = ownStop.current = undefined;
+      setPlaying(false);
+    };
+    const stop = () => {
+      if (current) current.onend = current.onerror = null;
+      finish();
+      engine.cancel();
+    };
+    const next = () => {
+      if (stopReading !== stop) return;
+      if (index >= parts.length) return finish();
+      current = new SpeechSynthesisUtterance(parts[index++]);
+      current.voice = voice;
+      current.lang = voice.lang;
+      current.onend = next;
+      current.onerror = finish;
+      try { engine.speak(current); } catch { finish(); }
+    };
+    stopReading = ownStop.current = stop;
+    setPlaying(true);
+    next();
+  };
+  const title = lang === 'zh' ? (playing ? '停止朗读' : '朗读') : (playing ? 'Stop reading' : 'Read aloud');
+  return <ActionButton title={title} onClick={toggle}>
+    {playing ? <VolumeX size={15} /> : <Volume2 size={15} />}
+  </ActionButton>;
+}
 
 export function ChatMessage({
   message,
@@ -486,6 +558,9 @@ export function ChatMessage({
             </ActionButton>
           ) : null}
 
+          {message.role === 'assistant' && (message.isRemoteHistory || message.status !== 'loading') && message.content?.trim() ? (
+            <ReadAloud key={message.id} text={message.content} />
+          ) : null}
           {message.content?.trim() ? (
             <ActionButton title={copied ? t.copied : t.copyMessage} onClick={copyMessage}>
               {copied ? <Check size={13} /> : <Copy size={13} />}

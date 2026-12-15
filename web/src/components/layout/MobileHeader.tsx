@@ -1,3 +1,4 @@
+import { ThemeToggle } from './ThemeToggle';
 import { useStore } from 'zustand';
 import { ChevronLeft, MessagesSquare, Settings, UsersRound } from 'lucide-react';
 import { getAppStores } from '../../app/appStores';
@@ -119,6 +120,7 @@ export function MobileHeader({
           </Button>
         ) : null}
 
+        <ThemeToggle />
         {settingsOpen ? null : (
           <Button
             size="icon-lg"

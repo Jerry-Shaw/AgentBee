@@ -1,3 +1,4 @@
+import { ThemeToggle } from './ThemeToggle';
 import { useStore } from 'zustand';
 import { Blocks, ChevronLeft, PanelLeftOpen, Settings } from 'lucide-react';
 import { getAppStores } from '../../app/appStores';
@@ -112,6 +113,7 @@ export function Topbar({
             <Blocks size={15} />
           </Button>
         ) : null}
+        <ThemeToggle />
         {!settingsOpen ? (
           <Button
             size="icon"

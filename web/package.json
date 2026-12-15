@@ -1,7 +1,7 @@
 {
   "name": "agentbee",
   "private": true,
-  "version": "0.1.137",
+  "version": "0.1.138",
   "type": "module",
   "scripts": {
     "predev": "node scripts/check-node.cjs",

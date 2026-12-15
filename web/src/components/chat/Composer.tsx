@@ -302,7 +302,7 @@ export function Composer() {
             onClick={() => fileInputRef.current?.click()}
             aria-label={t.attachFiles}
             title={t.attachFiles}
-            className="inline-flex size-7 items-center justify-center rounded-sm text-fg-muted hover:bg-card-muted hover:text-fg max-[820px]:size-11"
+            className="inline-flex size-7 items-center justify-center rounded-sm text-fg-muted hover:bg-card-muted hover:text-fg max-[820px]:size-9 max-[820px]:shrink-0"
           >
             <Paperclip size={15} />
           </button>
@@ -325,12 +325,12 @@ export function Composer() {
             disabled={!canSend}
             aria-label={t.resetSession}
             title={t.resetSession}
-            className="inline-flex size-7 items-center justify-center rounded-sm text-fg-muted hover:bg-card-muted hover:text-fg disabled:opacity-40 max-[820px]:size-11"
+            className="inline-flex size-7 items-center justify-center rounded-sm text-fg-muted hover:bg-card-muted hover:text-fg disabled:opacity-40 max-[820px]:size-9 max-[820px]:shrink-0"
           >
             <RotateCcw size={14} />
           </button>
 
-          <div className="ml-auto flex items-center gap-1.5">
+          <div className="ml-auto flex items-center gap-1.5 max-[820px]:min-w-0 max-[820px]:gap-1">
             <ModelPicker
               models={availableModels}
               value={selectedModel}
@@ -338,13 +338,14 @@ export function Composer() {
               disabled={!canSend || configSaving || reconnectPending}
               onSelect={(model) => controller.selectComposerModel(model)}
             />
-            {currentStreaming ? (
+            {(mobile || currentStreaming) ? (
               <button
+                disabled={!currentStreaming}
                 type="button"
                 onClick={() => agent.stopCurrent()}
                 aria-label={t.stopGeneration}
                 title={t.stopGeneration}
-                className="inline-flex size-7 items-center justify-center rounded-full border border-line bg-card-muted text-fg hover:bg-card-active max-[820px]:size-11"
+                className="inline-flex size-7 items-center justify-center rounded-full border border-line bg-card-muted text-fg enabled:hover:bg-card-active disabled:opacity-40 max-[820px]:size-9 max-[820px]:shrink-0"
               >
                 <Square size={12} fill="currentColor" />
               </button>
@@ -358,7 +359,7 @@ export function Composer() {
               className={cn(
                 'inline-flex size-7 items-center justify-center rounded-full transition-colors',
                 canSubmit ? 'bg-primary text-primary-fg' : 'bg-card-muted text-fg-faint',
-                'max-[820px]:size-11',
+                'max-[820px]:size-9 max-[820px]:shrink-0',
               )}
             >
               {pending || pendingBatches > 0

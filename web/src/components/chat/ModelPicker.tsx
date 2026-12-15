@@ -29,14 +29,14 @@ export function ModelPicker({ models, value, disabled = false, mobile = false, o
         className={cn(
           'inline-flex items-center gap-1 rounded-full border border-line bg-card px-2 text-fg-muted transition-colors',
           'hover:bg-card-muted hover:text-fg disabled:opacity-45',
-          mobile ? 'h-11 max-w-[12rem] text-lg' : 'h-[26px] max-w-[14rem] text-2xs',
+          mobile ? 'h-9 min-w-0 max-w-[10rem] text-[calc(var(--text-lg)*0.82)]' : 'h-[26px] max-w-[14rem] text-2xs',
           'font-mono',
         )}
         title={value || t.noModelsAvailable}
       >
-        <Cpu size={mobile ? 15 : 12} className="shrink-0" />
+        <Cpu size={12} className="shrink-0" />
         <span className="truncate">{value || t.modelName}</span>
-        <ChevronDown size={mobile ? 15 : 12} className="shrink-0 opacity-70" />
+        <ChevronDown size={12} className="shrink-0 opacity-70" />
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Content

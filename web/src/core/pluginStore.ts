@@ -4,8 +4,6 @@ import type {
   ClientPluginRequest,
   PluginItem,
   PluginKind,
-  PluginStatus,
-  PluginToolItem,
   ServerMessage,
 } from '../protocol/types';
 import { normalizeServerError } from '../protocol/normalizers';
@@ -209,8 +207,7 @@ export function createPluginStore({ transport, probeTimeoutMs = DEFAULT_PROBE_TI
     const plugin = selectedId ? findPlugin(selectedId) : undefined;
     if (!plugin) return;
     // 有状态记录即已尝试读取，失败或成功返回空文档时等待用户显式重试。
-    if (plugin.configFile && !Object.hasOwn(st().configDrafts, plugin.id)) requestConfig(plugin.id);
-    if (plugin.hasDoc && !Object.hasOwn(st().docs, plugin.id)) requestDoc(plugin.id);
+    if (plugin.config !== 'none' && !Object.hasOwn(st().configDrafts, plugin.id)) requestConfig(plugin.id);
   }
 
   function selectPlugin(id: string | null) {
@@ -227,7 +224,7 @@ export function createPluginStore({ transport, probeTimeoutMs = DEFAULT_PROBE_TI
     if (!plugin || plugin.toggleable === false || st().togglingIds.includes(id)) return false;
 
     if (st().mode !== 'live') {
-      patchPlugin(id, { enabled, status: computeStatus(plugin, enabled) });
+      patchPlugin(id, { enabled });
       pushToast(t().pluginPreviewMutationHint, 'info');
       return true;
     }
@@ -256,7 +253,7 @@ export function createPluginStore({ transport, probeTimeoutMs = DEFAULT_PROBE_TI
   function requestConfig(id: string, act: ConfigReadAction = 'getConfig'): boolean {
     const plugin = findPlugin(id);
     const draft = st().configDrafts[id];
-    if (!plugin?.configFile || draft?.loading || draft?.saving) return false;
+    if (!plugin || plugin.config === 'none' || draft?.loading || draft?.saving) return false;
     const defaults = act === 'getDefaultConfig';
 
     if (st().mode !== 'live') {
@@ -305,14 +302,14 @@ export function createPluginStore({ transport, probeTimeoutMs = DEFAULT_PROBE_TI
   function saveConfig(id: string): boolean {
     const plugin = findPlugin(id);
     const draft = st().configDrafts[id];
-    if (!plugin?.configFile || !draft?.loaded || draft.loading || draft.saving || draft.error) return false;
+    if (!plugin || plugin.config === 'none' || !draft?.loaded || draft.loading || draft.saving || draft.error) return false;
     const config = parseConfigObject(draft.json);
     if (!config) return false;
 
     if (st().mode !== 'live') {
       previewConfigs.set(id, config);
-      const configConfigured = isPreviewConfigReady(id, config);
-      patchPlugin(id, { configConfigured, status: computeStatus({ ...plugin, configConfigured }, plugin.enabled) });
+      const configured = isPreviewConfigReady(id, config);
+      patchPlugin(id, { configured: configured });
       patchConfigDraft(id, {
         json: stringifyJson(config),
         status: t().pluginPreviewMutationHint,
@@ -338,7 +335,7 @@ export function createPluginStore({ transport, probeTimeoutMs = DEFAULT_PROBE_TI
 
   function requestDoc(id: string): boolean {
     const plugin = findPlugin(id);
-    if (!plugin?.hasDoc || st().docs[id]?.loading) return false;
+    if (!plugin || st().docs[id]?.loading) return false;
 
     if (st().mode !== 'live') {
       patchDoc(id, {
@@ -442,12 +439,9 @@ export function createPluginStore({ transport, probeTimeoutMs = DEFAULT_PROBE_TI
           return;
         }
         const enabled = firstBoolean(updated?.enabled, record.enabled, frame.enabled, action.enabled) ?? plugin.enabled;
-        const status = updated?.status ?? parseStatus(record.status ?? frame.plugin_status ?? frame.status);
         patchPlugin(plugin.id, {
           enabled,
-          status: status ?? computeStatus(plugin, enabled),
-          statusDetail: updated?.statusDetail ?? plugin.statusDetail,
-          configConfigured: updated?.configConfigured ?? plugin.configConfigured,
+          configured: firstBoolean(record.configured, isRecord(record.plugin) ? record.plugin.configured : undefined) ?? plugin.configured,
         });
         pushToast(t().pluginToggleSaved, 'success');
         return;
@@ -480,12 +474,8 @@ export function createPluginStore({ transport, probeTimeoutMs = DEFAULT_PROBE_TI
           status: t().serverConfigSaved,
           statusTone: 'success',
         });
-        const status = parseStatus(record.status ?? frame.plugin_status);
-        const configConfigured = firstBoolean(record.configConfigured, record.config_configured) ?? status !== 'needs_config';
         patchPlugin(plugin.id, {
-          configConfigured,
-          status: status ?? computeStatus({ ...plugin, configConfigured }, plugin.enabled),
-          statusDetail: undefined,
+          configured: firstBoolean(record.configured) ?? true,
         });
         pushToast(t().serverConfigSaved, 'success');
         return;
@@ -573,10 +563,8 @@ function firstBoolean(...values: unknown[]): boolean | undefined {
 function samePluginFiles(previous: PluginItem, current: PluginItem) {
   return previous.name === current.name
     && previous.kind === current.kind
-    && previous.path === current.path
     && previous.version === current.version
-    && previous.configFile === current.configFile
-    && previous.hasDoc === current.hasDoc;
+    && previous.config === current.config;
 }
 
 function retainEntries<T>(entries: Record<string, T>, retainedIds: Set<string>): Record<string, T> {
@@ -604,69 +592,20 @@ export function normalizePluginItem(raw: unknown): PluginItem | null {
   const kind: PluginKind = raw.kind === 'skill' ? 'skill' : 'toolset';
   const id = asString(raw.id).trim() || `${kind}:${name}`;
   const enabled = typeof raw.enabled === 'boolean' ? raw.enabled : true;
-  const configFile = asString(raw.configFile).trim()
-    || asString(raw.config_file).trim()
-    || asString(raw.config).trim()
-    || undefined;
-  const configConfigured = typeof raw.configConfigured === 'boolean'
-    ? raw.configConfigured
-    : typeof raw.config_configured === 'boolean'
-      ? raw.config_configured
-      : configFile
-        ? undefined
-        : true;
-  const status: PluginStatus = parseStatus(raw.status)
-    || (!enabled ? 'disabled' : configFile && configConfigured === false ? 'needs_config' : 'active');
-
-  const rawTools = Array.isArray(raw.tools) ? raw.tools : [];
-  const tools: PluginToolItem[] = rawTools
-    .map((entry): PluginToolItem | null => {
-      if (typeof entry === 'string' && entry.trim()) return { name: entry.trim() };
-      if (!isRecord(entry)) return null;
-      const toolName = asString(entry.name).trim();
-      if (!toolName) return null;
-      const description = asString(entry.description).trim() || undefined;
-      return { name: toolName, description };
-    })
-    .filter((entry): entry is PluginToolItem => entry !== null);
-
-  const triggers = Array.isArray(raw.triggers)
-    ? raw.triggers.filter((item): item is string => typeof item === 'string' && Boolean(item.trim()))
-    : undefined;
-
-  const requires = isRecord(raw.requires) ? asString(raw.requires.php).trim() : '';
-
+  const config = raw.config === 'required' || raw.config === 'optional' ? raw.config : 'none';
   return {
-    id,
-    name,
-    kind,
-    version: asString(raw.version).trim() || '0.0.0',
+    id, name, kind, enabled, config,
+    version: asString(raw.version).trim(),
     description: asString(raw.description).trim(),
     author: asString(raw.author).trim() || undefined,
-    email: asString(raw.email).trim() || undefined,
-    repo: asString(raw.repo).trim() || undefined,
-    path: asString(raw.path).trim() || undefined,
-    requiresPhp: asString(raw.requiresPhp ?? raw.requires_php).trim() || requires || undefined,
-    enabled,
-    toggleable: typeof raw.toggleable === 'boolean' ? raw.toggleable : true,
-    status,
-    statusDetail: asString(raw.statusDetail ?? raw.status_detail).trim() || undefined,
-    configFile,
-    configConfigured,
-    hasDoc: typeof raw.hasDoc === 'boolean'
-      ? raw.hasDoc
-      : typeof raw.has_doc === 'boolean'
-        ? raw.has_doc
-        : kind === 'skill' && !asString(raw.note).trim(),
-    triggers: triggers?.length ? triggers : undefined,
-    tools: tools.length ? tools : undefined,
-    note: asString(raw.note).trim() || undefined,
+    toggleable: raw.toggleable !== false,
+    configured: config === 'none' || raw.configured === true,
   };
 }
 
-function computeStatus(item: PluginItem, enabled: boolean): PluginStatus {
-  if (!enabled) return 'disabled';
-  if (item.configFile && item.configConfigured === false) return 'needs_config';
+export function pluginStatus(item: PluginItem) {
+  if (!item.enabled) return 'disabled';
+  if (item.config === 'required' && !item.configured) return 'needs_config';
   return 'active';
 }
 
@@ -691,13 +630,6 @@ function emptyConfigDraft(): PluginConfigDraft {
     status: '',
     statusTone: 'success',
   };
-}
-
-function parseStatus(value: unknown): PluginStatus | null {
-  if (value === 'active' || value === 'needs_config' || value === 'disabled' || value === 'error') {
-    return value;
-  }
-  return null;
 }
 
 function parseConfigObject(value: unknown): Record<string, unknown> | null {

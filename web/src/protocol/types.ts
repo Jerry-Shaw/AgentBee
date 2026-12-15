@@ -276,13 +276,6 @@ export interface ClientSystemRequest {
 }
 
 export type PluginKind = 'toolset' | 'skill';
-export type PluginStatus = 'active' | 'needs_config' | 'disabled' | 'error';
-
-export interface PluginToolItem {
-  name: string;
-  description?: string;
-}
-
 export interface PluginItem {
   id: string;
   name: string;
@@ -290,21 +283,10 @@ export interface PluginItem {
   version: string;
   description: string;
   author?: string;
-  email?: string;
-  repo?: string;
-  path?: string;
-  requiresPhp?: string;
   enabled: boolean;
-  /** 某些脚本型目录（如 Migration）仅作手动脚本，不参与 Agent 工具启停。 */
-  toggleable?: boolean;
-  status: PluginStatus;
-  statusDetail?: string;
-  configFile?: string;
-  configConfigured?: boolean;
-  hasDoc?: boolean;
-  triggers?: string[];
-  tools?: PluginToolItem[];
-  note?: string;
+  toggleable: boolean;
+  config: 'none' | 'optional' | 'required';
+  configured: boolean;
 }
 
 export type ClientPluginAct =

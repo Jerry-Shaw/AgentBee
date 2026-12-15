@@ -12,6 +12,7 @@ import { PaneResizer } from './PaneResizer';
 import { SubAgentPanel } from './SubAgentPanel';
 import { statusLabel } from './status';
 import { PluginDetailPanel } from '../plugins/PluginDetailPanel';
+import { pluginStatus } from '../../core/pluginStore';
 import { PluginIcon, pluginStatusLabel } from '../plugins/pluginMeta';
 import type { AppView } from '../layout/Topbar';
 
@@ -69,7 +70,7 @@ export function WorkspacePane({ view }: { view: AppView }) {
           className="shrink-0"
           icon={<PluginIcon plugin={selectedPlugin} size={14} />}
           title={selectedPlugin.name}
-          subtitle={`v${selectedPlugin.version} · ${pluginStatusLabel(selectedPlugin.status, t)}`}
+          subtitle={`v${selectedPlugin.version} · ${pluginStatusLabel(pluginStatus(selectedPlugin), t)}`}
           actions={
             <Button
               size="icon"

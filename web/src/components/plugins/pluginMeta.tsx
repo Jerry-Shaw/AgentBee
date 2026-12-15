@@ -11,7 +11,9 @@ import {
   UsersRound,
   Wrench,
 } from 'lucide-react';
-import type { PluginItem, PluginStatus } from '../../protocol/types';
+import type { PluginItem } from '../../protocol/types';
+import type { pluginStatus } from '../../core/pluginStore';
+type PluginStatus = ReturnType<typeof pluginStatus>;
 import type { Messages } from '../../core/i18n';
 
 /** 单色图标映射：只靠图标形区分插件类型，不引入多余彩色块（Orca 纪律）。 */
@@ -36,8 +38,6 @@ export function pluginStatusDotClass(status: PluginStatus): string {
       return 'bg-state-done';
     case 'needs_config':
       return 'bg-state-needs';
-    case 'error':
-      return 'bg-state-error';
     case 'disabled':
     default:
       return 'bg-fg-faint';
@@ -50,8 +50,6 @@ export function pluginStatusLabel(status: PluginStatus, t: Messages): string {
       return t.pluginStatusActive;
     case 'needs_config':
       return t.pluginStatusNeedsConfig;
-    case 'error':
-      return t.pluginStatusError;
     case 'disabled':
     default:
       return t.pluginStatusDisabled;

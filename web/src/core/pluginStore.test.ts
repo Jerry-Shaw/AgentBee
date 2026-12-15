@@ -1,3 +1,4 @@
+import { pluginStatus } from './pluginStore';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ClientPluginAct, ClientPluginRequest, ServerMessage } from '../protocol/types';
 import { createPluginStore, type PluginStore, type PluginTransport } from './pluginStore';
@@ -50,13 +51,13 @@ function reply(
 
 const imageMaker = {
   id: 'toolset:ImageMaker', name: 'ImageMaker', kind: 'toolset',
-  config_file: 'ImageMaker.json', config_configured: false,
+  config: 'required', configured: false,
 };
 const browser = {
-  id: 'toolset:Browser', name: 'Browser', kind: 'toolset', configFile: 'Browser.json',
+  id: 'toolset:Browser', name: 'Browser', kind: 'toolset', config: 'optional',
 };
 const skill = {
-  id: 'skill:SkillCreator', name: 'SkillCreator', kind: 'skill', has_doc: true,
+  id: 'skill:SkillCreator', name: 'SkillCreator', kind: 'skill',
 };
 
 describe('pluginStore', () => {
@@ -105,15 +106,14 @@ describe('pluginStore', () => {
         version: '1.0.0',
         description: 'Generate images',
         enabled: true,
-        configFile: 'ImageMaker.json',
-        configConfigured: false,
-        tools: [{ name: 'ImageMaker-create', description: 'Create image' }],
+        config: 'required',
+        configured: false,
       },
     ]);
 
     expect(store.getState().mode).toBe('live');
     expect(store.getState().plugins).toHaveLength(1);
-    expect(store.getState().plugins[0].status).toBe('needs_config');
+    expect(pluginStatus(store.getState().plugins[0])).toBe('needs_config');
 
     store.selectPlugin('toolset:ImageMaker');
     expect(mock.sent.some((item) => item.act === 'getConfig')).toBe(true);
@@ -129,23 +129,22 @@ describe('pluginStore', () => {
     expect(store.getState().configDrafts['toolset:ImageMaker']?.saving).toBe(true);
 
     reply(store, lastRequest(mock, 'saveConfig'), {
-      status: 'active',
+      configured: true,
     });
 
     expect(store.getState().configDrafts['toolset:ImageMaker']?.saving).toBe(false);
-    expect(store.getState().plugins[0].status).toBe('active');
-    expect(store.getState().plugins[0].configConfigured).toBe(true);
+    expect(pluginStatus(store.getState().plugins[0])).toBe('active');
+    expect(store.getState().plugins[0].configured).toBe(true);
 
     expect(store.togglePlugin('toolset:ImageMaker', false)).toBe(true);
     expect(store.getState().togglingIds).toContain('toolset:ImageMaker');
     reply(store, lastRequest(mock, 'toggle'), {
       enabled: false,
-      status: 'disabled',
     });
 
     expect(store.getState().togglingIds).toEqual([]);
     expect(store.getState().plugins[0].enabled).toBe(false);
-    expect(store.getState().plugins[0].status).toBe('disabled');
+    expect(pluginStatus(store.getState().plugins[0])).toBe('disabled');
     store.dispose();
   });
 
@@ -155,7 +154,7 @@ describe('pluginStore', () => {
 
     store.requestList();
     store.selectPlugin('toolset:ImageMaker');
-    expect(store.getState().plugins.find((p) => p.id === 'toolset:ImageMaker')?.status).toBe('needs_config');
+    expect(pluginStatus(store.getState().plugins.find((p) => p.id === 'toolset:ImageMaker')!)).toBe('needs_config');
 
     store.updateConfigJson('toolset:ImageMaker', JSON.stringify({
       api_url: 'https://api.openai.com',
@@ -163,7 +162,7 @@ describe('pluginStore', () => {
       model_id: 'gpt-image-2',
     }));
     expect(store.saveConfig('toolset:ImageMaker')).toBe(true);
-    expect(store.getState().plugins.find((p) => p.id === 'toolset:ImageMaker')?.status).toBe('active');
+    expect(pluginStatus(store.getState().plugins.find((p) => p.id === 'toolset:ImageMaker')!)).toBe('active');
     store.dispose();
   });
 
@@ -172,12 +171,14 @@ describe('pluginStore', () => {
     const store = createPluginStore({ transport: mock.transport });
     store.requestList();
     store.selectPlugin('skill:SkillCreator');
+    store.requestDoc(skill.id);
     expect(store.getState().docs['skill:SkillCreator']?.content).toContain('SkillCreator');
 
     mock.setOnline(true);
     store.onConnected();
     const list = lastRequest(mock, 'list');
     reply(store, list, [skill]);
+    store.requestDoc(skill.id);
     expect(mock.sent.some((item) => item.act === 'getDoc')).toBe(true);
     expect(store.getState().docs[skill.id]?.content).toBe('');
     reply(store, lastRequest(mock, 'getDoc'), { doc: '# Real Skill Doc' });
@@ -198,7 +199,7 @@ describe('pluginStore', () => {
     expect(store.saveConfig(imageMaker.id)).toBe(true);
     reply(store, list, [imageMaker]);
     expect(store.getState().mode).toBe('live');
-    expect(store.getState().plugins[0].configFile).toBe('ImageMaker.json');
+    expect(store.getState().plugins[0].config).toBe('required');
     expect(store.getState().configDrafts[imageMaker.id]).toMatchObject({ loaded: false, json: '', loading: true });
     expect(store.saveConfig(imageMaker.id)).toBe(false);
     expect(mock.sent.filter((entry) => entry.act === 'saveConfig')).toEqual([]);
@@ -222,6 +223,7 @@ describe('pluginStore', () => {
     store.togglePlugin(imageMaker.id, false);
     const oldToggle = lastRequest(mock, 'toggle');
     store.selectPlugin(skill.id);
+    store.requestDoc(skill.id);
     const oldDoc = lastRequest(mock, 'getDoc');
     reply(store, oldDoc, { doc: '# Server A' });
     expect(store.getState().docs[skill.id]?.content).toBe('# Server A');
@@ -236,12 +238,13 @@ describe('pluginStore', () => {
     expect(mock.sent.filter((entry) => entry.act === 'list')).toHaveLength(2);
     reply(store, lastRequest(mock, 'list'), [imageMaker, skill]);
     expect(store.getState().mode).toBe('live');
+    store.requestDoc(skill.id);
     expect(store.getState().docs[skill.id]).toMatchObject({ content: '', loading: true });
 
     reply(store, oldSave, { status: 'active' });
     reply(store, oldToggle, { enabled: false });
     reply(store, oldDoc, { doc: '# Server A again' });
-    expect(store.getState().plugins[0]).toMatchObject({ enabled: true, configConfigured: false });
+    expect(store.getState().plugins[0]).toMatchObject({ enabled: true, configured: false });
     expect(store.getState().docs[skill.id]).toMatchObject({ content: '', loading: true });
     store.selectPlugin(imageMaker.id);
     expect(store.getState().configDrafts[imageMaker.id]).toMatchObject({ loaded: false, json: '' });
@@ -258,9 +261,10 @@ describe('pluginStore', () => {
     const mock = createMockTransport();
     const store = createPluginStore({ transport: mock.transport });
     store.requestList();
-    reply(store, lastRequest(mock, 'list'), [{ ...imageMaker, hasDoc: true }]);
+    reply(store, lastRequest(mock, 'list'), [imageMaker]);
     store.selectPlugin(imageMaker.id);
     reply(store, lastRequest(mock, 'getConfig'), {}, { status: 'error', error: 'no config' });
+    store.requestDoc(imageMaker.id);
     reply(store, lastRequest(mock, 'getDoc'), {}, { status: 'error', error: 'no doc' });
     expect(store.getState().configDrafts[imageMaker.id]).toMatchObject({ loaded: false, readError: expect.stringContaining('no config') });
     expect(store.getState().docs[imageMaker.id]).toMatchObject({ loaded: false, error: expect.stringContaining('no doc') });
@@ -345,7 +349,7 @@ describe('pluginStore', () => {
     reply(store, lastRequest(mock, 'getConfig'), { config: { original: true } });
 
     store.requestList(true);
-    reply(store, lastRequest(mock, 'list'), [{ ...imageMaker, config_file: 'ImageMaker-v2.json' }]);
+    reply(store, lastRequest(mock, 'list'), [{ ...imageMaker, version: '2.0.0' }]);
     expect(store.getState().configDrafts[imageMaker.id]).toMatchObject({ loaded: false, loading: true, json: '' });
     expect(store.saveConfig(imageMaker.id)).toBe(false);
     reply(store, lastRequest(mock, 'getConfig'), { config: { updated: true } });

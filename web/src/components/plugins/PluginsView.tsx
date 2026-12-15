@@ -1,3 +1,4 @@
+import { pluginStatus } from '../../core/pluginStore';
 import { useEffect, useMemo, useState } from 'react';
 import { useStore } from 'zustand';
 import { RefreshCw, Search, SlidersHorizontal, X } from 'lucide-react';
@@ -48,7 +49,7 @@ export function PluginsView() {
     plugins.forEach((item) => {
       if (item.kind === 'toolset') toolsets += 1;
       else skills += 1;
-      if (item.status === 'needs_config' || item.status === 'error') attention += 1;
+      if (pluginStatus(item) === 'needs_config') attention += 1;
     });
     return { all: plugins.length, toolsets, skills, attention };
   }, [plugins]);
@@ -57,15 +58,12 @@ export function PluginsView() {
     const keyword = query.trim().toLowerCase();
     return plugins.filter((item) => {
       if (kindFilter !== 'all' && item.kind !== kindFilter) return false;
-      if (onlyNeedsConfig && item.status !== 'needs_config' && item.status !== 'error') return false;
+      if (onlyNeedsConfig && pluginStatus(item) !== 'needs_config') return false;
       if (!keyword) return true;
       const haystack = [
         item.name,
         item.description,
         item.author || '',
-        item.configFile || '',
-        ...(item.tools || []).map((tool) => `${tool.name} ${tool.description || ''}`),
-        ...(item.triggers || []),
       ].join(' ').toLowerCase();
       return haystack.includes(keyword);
     });
@@ -243,13 +241,6 @@ function PluginCard({
   onToggle: (enabled: boolean) => void;
 }) {
   const t = useLabels();
-  const toolCount = plugin.tools?.length || 0;
-  const triggerCount = plugin.triggers?.length || 0;
-  const countLabel = toolCount > 0
-    ? `${toolCount} ${t.pluginToolUnit}`
-    : triggerCount > 0
-      ? `${triggerCount} ${t.pluginTriggerUnit}`
-      : null;
 
   return (
     <article
@@ -283,7 +274,7 @@ function PluginCard({
           <span className="min-w-0 flex-1">
             <span className="flex flex-wrap items-center gap-1.5">
               <strong className="truncate text-sm font-medium text-fg">{plugin.name}</strong>
-              <span className="font-mono text-2xs tabular-nums text-fg-faint">v{plugin.version}</span>
+              <span className="font-mono text-2xs tabular-nums text-fg-faint">{plugin.version && `v${plugin.version}`}</span>
               <span className="rounded-sm border border-line px-1.5 py-px font-mono text-3xs text-fg-muted">
                 {plugin.kind === 'skill' ? t.pluginSkills : t.pluginToolsets}
               </span>
@@ -310,21 +301,16 @@ function PluginCard({
         className="mt-auto flex items-center gap-2 border-t border-line px-3 py-2 text-left font-mono text-2xs tabular-nums text-fg-faint"
       >
         <span className="inline-flex items-center gap-1.5 text-fg-muted">
-          <span aria-hidden className={cn('size-1.5 shrink-0 rounded-full', pluginStatusDotClass(plugin.status))} />
-          {pluginStatusLabel(plugin.status, t)}
+          <span aria-hidden className={cn('size-1.5 shrink-0 rounded-full', pluginStatusDotClass(pluginStatus(plugin)))} />
+          {pluginStatusLabel(pluginStatus(plugin), t)}
         </span>
 
-        {countLabel ? (
-          <>
-            <span aria-hidden>·</span>
-            <span className="truncate">{countLabel}</span>
-          </>
-        ) : null}
+          {!plugin.toggleable ? <span>{t.pluginCore}</span> : null}
 
-        {plugin.configFile ? (
+          {plugin.config !== 'none' ? (
           <span className="ml-auto inline-flex max-w-[48%] items-center gap-1 truncate rounded-sm border border-line bg-card-muted/60 px-1.5 py-px text-3xs text-fg-muted">
             <SlidersHorizontal size={10} className="shrink-0" />
-            <span className="truncate">{plugin.configFile}</span>
+              <span className="truncate">{plugin.config === 'required' ? t.pluginRequired : t.pluginOptional}</span>
           </span>
         ) : plugin.author ? (
           <span className="ml-auto max-w-[40%] truncate text-3xs text-fg-faint">{plugin.author}</span>

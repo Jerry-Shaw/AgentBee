@@ -256,23 +256,13 @@ export function SettingsView() {
           {/* 高级 JSON */}
           <TabsContent value="advanced" className="grid gap-3 rounded-card border border-line p-3">
             <p className="text-xs leading-relaxed text-fg-muted">{t.advancedJsonSettingsHint}</p>
-            <div className="flex flex-wrap items-center gap-2">
-              <Button size="lg" variant="outline" onClick={() => controller.requestServerConfig()}>
-                <DownloadCloud size={14} />
-                {t.getConfig}
-              </Button>
-              <Button size="lg" variant="outline" onClick={() => controller.requestDefaultServerConfig()}>
-                <RotateCcw size={14} />
-                {t.getDefaultConfig}
-              </Button>
-              <Button size="lg" variant="primary" disabled={configSaving || reconnectPending} onClick={() => controller.saveServerConfig()}>
-                <Save size={14} />
-                {t.saveConfig}
-              </Button>
-            </div>
-            <label className="grid min-w-0 gap-1">
-              <span className="text-xs leading-4 text-fg-muted">{t.fullConfigJson}</span>
+            <div className="grid min-w-0 gap-1">
+              <div className="flex flex-wrap items-baseline gap-x-[2ch] gap-y-1">
+                <label htmlFor="advanced-config-json" className="text-xs leading-4 text-fg-muted">{t.fullConfigJson}</label>
+                <StatusLine error={configJsonError} status={settingStatus ? `[${settingStatus}]` : ''} tone={settingStatusTone} />
+              </div>
               <textarea
+                id="advanced-config-json"
                 value={configJson}
                 spellCheck={false}
                 onChange={(event) => controller.updateConfigJson(event.target.value)}
@@ -282,8 +272,21 @@ export function SettingsView() {
                   'mobile:text-base',
                 )}
               />
-            </label>
-            <StatusLine error={configJsonError} status={settingStatus} tone={settingStatusTone} />
+            </div>
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <Button size="lg" variant="outline" onClick={() => controller.requestDefaultServerConfig()}>
+                <RotateCcw size={14} />
+                {t.getDefaultConfig}
+              </Button>
+              <Button size="lg" variant="outline" onClick={() => controller.requestServerConfig()}>
+                <DownloadCloud size={14} />
+                {t.getConfig}
+              </Button>
+              <Button size="lg" variant="primary" disabled={configSaving || reconnectPending} onClick={() => controller.saveServerConfig()}>
+                <Save size={14} />
+                {t.saveSettings}
+              </Button>
+            </div>
           </TabsContent>
         </Tabs>
       </div>

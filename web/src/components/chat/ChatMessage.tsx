@@ -523,7 +523,7 @@ export function ChatMessage({
           ) : message.role === 'assistant' && message.content?.trim() ? (
             <MarkdownView text={message.content} streaming={message.status === 'loading'} className="min-w-0" />
           ) : message.content?.trim() ? (
-            <p className="whitespace-pre-wrap break-words text-sm leading-relaxed text-fg">
+            <p className="markdown-body whitespace-pre-wrap break-words text-fg">
               {message.content}
             </p>
           ) : null}

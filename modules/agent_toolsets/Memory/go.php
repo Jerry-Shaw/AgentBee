@@ -930,7 +930,11 @@ class go extends Factory
             $status    = 1;
             $create_id = $this->generateMicroTimestamp('agent_task');
         } else {
-            $row    = $this->libSQLite->table('agent_task')->where(['create_id', $create_id])->fetch();
+            $row = $this->libSQLite->table('agent_task')
+                ->select('status')
+                ->where(['create_id', $create_id])
+                ->fetch();
+
             $status = $row['status'] ?? 1;
 
             unset($row);

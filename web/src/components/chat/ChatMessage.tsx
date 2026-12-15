@@ -66,29 +66,13 @@ let stopReading: (() => void) | undefined;
 function ReadAloud({ text }: { text: string }) {
   const server = useStore(getAppStores().controller.store, state => state.agentConfig.agent_server);
   const locale = String((server as { locale?: unknown } | undefined)?.locale ?? '').toLowerCase();
-  const lang = locale.includes('zh') ? 'zh' : locale.includes('en') ? 'en' : '';
-  const [voice, setVoice] = useState<SpeechSynthesisVoice>();
+  const lang = locale.trim().match(/^[a-z]{2,3}(?=[-_.]|$)/)?.[0] ?? '';
   const [playing, setPlaying] = useState(false);
   const ownStop = useRef<(() => void) | undefined>(undefined);
 
-  useEffect(() => {
-    if (!synth || !lang) return;
-    const update = () => {
-      const voices = synth.getVoices().filter(v => v.localService && v.lang.toLowerCase().startsWith(lang));
-      const target = locale.split('.')[0].replace('_', '-');
-      setVoice(voices.find(v => v.lang.toLowerCase().replace('_', '-') === target) ?? voices[0]);
-    };
-    synth.addEventListener('voiceschanged', update);
-    update();
-    return () => synth.removeEventListener('voiceschanged', update);
-  }, [lang, locale]);
-  useEffect(() => () => ownStop.current?.(), [text, locale, voice]);
+  useEffect(() => () => ownStop.current?.(), [text, lang]);
 
   if (!synth) return null;
-  if (!lang || !voice || !voice.lang.toLowerCase().startsWith(lang)) {
-    const hint = lang === 'en' ? 'No local English voice available' : '未检测到匹配的本机语音包';
-    return <ActionButton title={hint} disabled onClick={() => {}}><Volume2 size={15} /></ActionButton>;
-  }
   const engine = synth;
   const toggle = () => {
     const wasPlaying = !!ownStop.current;
@@ -97,6 +81,8 @@ function ReadAloud({ text }: { text: string }) {
     const parts = text.replace(/!?\[([^\]]*)\]\([^)]+\)/g, '$1').replace(/[*`#]/g, '')
       .match(/[^。！？!?\n]{1,140}[。！？!?\n]?|[。！？!?]/gu)?.filter(s => s.trim());
     if (!parts?.length) return;
+    const matches = engine.getVoices().filter(v => lang && v.lang.toLowerCase().split(/[-_.]/)[0] === lang);
+    const voice = matches.find(v => v.localService) ?? matches[0];
     let index = 0;
     let current: SpeechSynthesisUtterance | undefined;
     const finish = () => {
@@ -113,8 +99,8 @@ function ReadAloud({ text }: { text: string }) {
       if (stopReading !== stop) return;
       if (index >= parts.length) return finish();
       current = new SpeechSynthesisUtterance(parts[index++]);
-      current.voice = voice;
-      current.lang = voice.lang;
+      if (voice) current.voice = voice;
+      if (voice || lang) current.lang = voice?.lang.replace('_', '-') || lang;
       current.onend = next;
       current.onerror = finish;
       try { engine.speak(current); } catch { finish(); }

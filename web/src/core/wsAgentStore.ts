@@ -431,11 +431,19 @@ export function createWsAgent(options: WsAgentOptions) {
   }
 
   function disconnect() {
+    verifiedTarget = { ...verifiedTarget, token: '' };
+    connectionTarget = { ...connectionTarget, token: '' };
+    saveConnectionTarget(verifiedTarget);
+    stopConnection(true);
+  }
+
+  function stopConnection(clearToken = false) {
     manualDisconnect = true;
     connectionRequested = false;
     closeSocket(detachSocket(), 'User disconnected');
     clearAutoRetryTimer();
     patch({
+      ...(clearToken ? { wsToken: '' } : {}),
       autoConnectPaused: true,
       connected: false,
       connecting: false,
@@ -450,7 +458,7 @@ export function createWsAgent(options: WsAgentOptions) {
     const target = { url: url.trim(), token: token.trim() };
     if (canSendNow() || !sameConnectionTarget(connectionTarget, target)) return;
     const resetDraft = sameConnectionTarget(readConnectionDraft(st()), target);
-    disconnect();
+    stopConnection();
     connectionTarget = verifiedTarget;
     patch(resetDraft ? { wsUrl: verifiedTarget.url, wsToken: verifiedTarget.token } : {});
   }

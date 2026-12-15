@@ -67,8 +67,8 @@ export function SettingsView() {
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-3 mobile:px-2.5">
-      <div className="mx-auto grid w-full max-w-[46rem] gap-4">
-        <Tabs defaultValue="appearance" className="grid min-w-0 gap-3">
+      <div className="mx-auto grid w-full max-w-[46rem] gap-4 has-[#advanced-config-json]:min-h-full">
+        <Tabs defaultValue="appearance" className="grid min-w-0 gap-3 has-[#advanced-config-json]:grid-rows-[auto_1fr]">
           <TabsList className="sm:justify-self-start mobile:grid mobile:w-full mobile:grid-cols-2 mobile:bg-transparent mobile:p-0">
             <TabsTrigger value="appearance">
               <Palette size={13} />
@@ -254,9 +254,9 @@ export function SettingsView() {
           </TabsContent>
 
           {/* 高级 JSON */}
-          <TabsContent value="advanced" className="grid gap-3 rounded-card border border-line p-3">
+          <TabsContent value="advanced" className="grid grid-rows-[auto_1fr_auto] gap-3 rounded-card border border-line p-3">
             <p className="text-xs leading-relaxed text-fg-muted">{t.advancedJsonSettingsHint}</p>
-            <div className="grid min-w-0 gap-1">
+            <div className="grid min-w-0 grid-rows-[auto_1fr] gap-1">
               <div className="flex flex-wrap items-baseline gap-x-[2ch] gap-y-1">
                 <label htmlFor="advanced-config-json" className="text-xs leading-4 text-fg-muted">{t.fullConfigJson}</label>
                 <StatusLine error={configJsonError} status={settingStatus ? `[${settingStatus}]` : ''} tone={settingStatusTone} />

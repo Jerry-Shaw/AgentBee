@@ -85,7 +85,15 @@ export function MobileHeader({
           </Button>
         )}
 
-        <div className="flex min-w-0 flex-1 flex-col items-start">
+        {view === 'chat' ? (
+          <div className="flex min-w-0 flex-1 items-center gap-1.5">
+            <span aria-hidden className={cn('size-1.5 shrink-0 rounded-full', dotTone)} />
+            <span className="shrink-0 text-2xs text-fg-muted">
+              {connectionState === 'connected' ? t.connected : connectionState === 'connecting' || connectionState === 'retrying' ? t.connecting : t.notConnected}
+            </span>
+            <strong className="truncate text-sm font-medium text-fg" title={title}>{title}</strong>
+          </div>
+        ) : <div className="flex min-w-0 flex-1 flex-col items-start">
           <span className="w-full truncate text-sm font-medium text-fg" title={title}>
             {title}
           </span>
@@ -94,16 +102,9 @@ export function MobileHeader({
               t.settingsSubtitle
             ) : pluginsOpen ? (
               `${t.pluginsSubtitle} · ${pluginMode === 'live' ? t.pluginLiveBadge : t.pluginPreviewBadge}`
-            ) : (
-              <>
-                <span aria-hidden className={cn('size-1 shrink-0 rounded-full', dotTone)} />
-                {connectionState === 'connected' ? t.connected
-                  : connectionState === 'connecting' || connectionState === 'retrying' ? t.connecting
-                    : t.notConnected}
-              </>
-            )}
+            ) : null}
           </span>
-        </div>
+        </div>}
 
         {view === 'chat' && experts.length ? (
           <Button

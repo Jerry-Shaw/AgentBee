@@ -27,11 +27,7 @@ export function ConnectionBar({ onOpenLogin, onOpenSettings }: {
   const sessionError = useStore(controller.store, (state) => state.sessionError);
   const theme = useStore(themeStore, (state) => state.theme);
 
-  const dotTone =
-    connectionState === 'connected' ? 'bg-state-done'
-      : connectionState === 'connecting' || connectionState === 'retrying' ? 'bg-state-running'
-        : connectionState === 'paused' ? 'bg-state-needs'
-          : 'bg-fg-faint';
+  const dotTone = connectionState === 'connected' ? 'bg-state-done' : 'bg-orange-400';
 
   const statusLabel =
     connectionState === 'connected' ? t.connected
@@ -47,15 +43,14 @@ export function ConnectionBar({ onOpenLogin, onOpenSettings }: {
 
   return (
     <div className="flex flex-col gap-1.5 border-t border-line px-2 py-2">
-      <div className="flex items-center gap-2">
-        <span aria-hidden className={cn('size-1.5 shrink-0 rounded-full', dotTone)} />
-        <span className="text-2xs text-fg-muted">{statusLabel}</span>
+      <div className="flex min-w-0 items-center gap-2">
         <span
-          className="ml-auto max-w-[55%] truncate font-mono text-2xs tabular-nums text-fg-faint"
+          className="min-w-0 flex-1 truncate font-mono text-2xs tabular-nums text-fg-faint"
           title={wsUrl}
         >
           {wsUrl.replace(/^wss?:\/\//, '')}
         </span>
+        <span role="img" aria-label={statusLabel} title={statusLabel} className={cn('size-1.5 shrink-0 rounded-full', dotTone)} />
       </div>
       <div className="flex items-center gap-1">
         {connectionState === 'connected' ? (

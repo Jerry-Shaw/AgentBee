@@ -18,11 +18,12 @@ import {
 import { Input } from '../ui/input';
 
 interface LoginDialogProps {
+  required?: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }
 
-export function LoginDialog({ open, onOpenChange }: LoginDialogProps) {
+export function LoginDialog({ open, required, onOpenChange }: LoginDialogProps) {
   const { agent } = getAppStores();
   const t = useLabels();
 
@@ -69,6 +70,7 @@ export function LoginDialog({ open, onOpenChange }: LoginDialogProps) {
   };
 
   const changeOpen = (nextOpen: boolean) => {
+    if (!nextOpen && required) return;
     if (!nextOpen && submitted.current) {
       agent.cancelConnect(submitted.current.url, submitted.current.token);
     }
@@ -138,7 +140,7 @@ export function LoginDialog({ open, onOpenChange }: LoginDialogProps) {
           ) : null}
 
           <DialogFooter>
-            <Button size="lg" type="button" variant="ghost" onClick={() => changeOpen(false)}>{t.cancel}</Button>
+            {!required && <Button size="lg" type="button" variant="ghost" onClick={() => changeOpen(false)}>{t.cancel}</Button>}
             <Button size="lg" type="submit" variant="primary" disabled={manualConnecting || !url.trim()}>
               {manualConnecting ? t.connecting : t.connect}
             </Button>

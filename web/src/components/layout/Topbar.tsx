@@ -38,7 +38,6 @@ export function Topbar({
   const sessions = useStore(sessionStore.store, (state) => state.sessions);
   const activeSessionId = useStore(sessionStore.store, (state) => state.activeSessionId);
   const connectionState = useStore(agent.store, (state) => state.connectionState);
-  const wsUrl = useStore(agent.store, (state) => state.connectionUrl);
   const pluginMode = useStore(pluginStore.store, (state) => state.mode);
 
   const active = sessions.find((session) => session.id === activeSessionId);
@@ -49,7 +48,7 @@ export function Topbar({
   const title = settingsOpen ? t.settings : pluginsOpen ? t.plugins : sessionTitle;
 
   const status =
-    connectionState === 'connected' ? t.activeConnected
+    connectionState === 'connected' ? t.connected
       : connectionState === 'connecting' || connectionState === 'retrying' ? t.connecting
         : t.activeWaiting;
 
@@ -57,7 +56,7 @@ export function Topbar({
     ? t.settingsSubtitle
     : pluginsOpen
       ? `${t.pluginsSubtitle} · ${pluginMode === 'live' ? t.pluginLiveBadge : t.pluginPreviewBadge}`
-      : `${status} · ${wsUrl}`;
+      : '';
 
   return (
     <header className="flex h-11 shrink-0 items-center gap-2 border-b border-line px-2">
@@ -84,7 +83,7 @@ export function Topbar({
         </Button>
       ) : null}
 
-      <div className="flex min-w-0 flex-1 flex-col">
+      {subViewOpen ? <div className="flex min-w-0 flex-1 flex-col">
         <strong className="truncate text-sm font-medium text-fg" title={title}>{title}</strong>
         <span
           className="truncate font-mono text-2xs tabular-nums text-fg-muted"
@@ -92,7 +91,13 @@ export function Topbar({
         >
           {subtitle}
         </span>
-      </div>
+      </div> : (
+        <div className="flex min-w-0 flex-1 items-center gap-2">
+          <span aria-hidden className={`size-1.5 shrink-0 rounded-full ${connectionState === 'connected' ? 'bg-state-done' : 'bg-orange-400'}`} />
+          <span className="shrink-0 text-2xs text-fg-muted">{status}</span>
+          <strong className="truncate text-sm font-medium text-fg" title={title}>{title}</strong>
+        </div>
+      )}
 
       <div className="flex shrink-0 items-center gap-1">
         {view === 'chat' ? <SubAgentMenu /> : null}

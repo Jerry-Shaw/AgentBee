@@ -40,7 +40,8 @@ export function App() {
 
   const [collapsed, setCollapsed] = useState(readSidebarCollapsed);
   const [view, setView] = useState<AppView>('chat');
-  const [loginOpen, setLoginOpen] = useState(true);
+  const [loginOpen, setLoginOpen] = useState(false);
+  const [loginRequired, setLoginRequired] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [expertsOpen, setExpertsOpen] = useState(false);
 
@@ -54,7 +55,20 @@ export function App() {
   useEffect(() => {
     const stopConnection = startAppConnection({ agent, controller, sessions, plugins });
     const stopViewport = installViewportSync();
+    let initial = true;
+    const updateLogin = () => {
+      const state = agent.getState();
+      if (state.connected) {
+        initial = false;
+        setLoginRequired(false);
+      } else if (initial && (state.connectionError || state.connectionState !== 'connecting')) {
+        setLoginRequired(true);
+      }
+    };
+    const unsubscribeLogin = agent.store.subscribe(updateLogin);
+    updateLogin();
     return () => {
+      unsubscribeLogin();
       stopConnection();
       stopViewport();
       clearToasts();
@@ -272,7 +286,7 @@ export function App() {
         </>
       ) : null}
 
-      <LoginDialog open={loginOpen} onOpenChange={setLoginOpen} />
+      <LoginDialog open={loginOpen || loginRequired} required={loginRequired} onOpenChange={setLoginOpen} />
 
       <ConfirmDialog
         open={deleteCandidateId !== null}

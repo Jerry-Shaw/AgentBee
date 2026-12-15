@@ -279,7 +279,7 @@ export function SettingsView() {
                 className={cn(
                   'min-h-[260px] w-full resize-y rounded-sm border border-line bg-card-muted p-2.5',
                   'font-mono text-xs leading-relaxed text-fg outline-none focus:border-line-strong',
-                  'mobile:text-lg',
+                  'mobile:text-base',
                 )}
               />
             </label>

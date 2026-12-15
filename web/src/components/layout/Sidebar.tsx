@@ -110,7 +110,7 @@ export function Sidebar({
         />
       </nav>
 
-      <div className="border-t border-line px-1.5 py-1.5">
+      <div className="border-t border-line px-1.5 py-0.5">
         <button
           type="button"
           onClick={onOpenPlugins}

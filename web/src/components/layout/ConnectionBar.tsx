@@ -43,12 +43,12 @@ export function ConnectionBar({ onOpenLogin, onOpenSettings }: {
 
   return (
     <div className="flex flex-col gap-1.5 border-t border-line px-2 py-2">
-      <div className="flex min-w-0 items-center gap-2">
+      <div className="flex h-5 min-w-0 items-center gap-2">
         <span
-          className="min-w-0 flex-1 truncate font-mono text-2xs tabular-nums text-fg-faint"
+          className="min-w-0 flex-1 overflow-x-auto whitespace-nowrap [scrollbar-width:none] font-mono text-2xs tabular-nums text-fg-faint"
           title={wsUrl}
         >
-          {wsUrl.replace(/^wss?:\/\//, '')}
+          {wsUrl}
         </span>
         <span role="img" aria-label={statusLabel} title={statusLabel} className={cn('size-1.5 shrink-0 rounded-full', dotTone)} />
       </div>

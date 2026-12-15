@@ -59,7 +59,7 @@ export function Topbar({
       : '';
 
   return (
-    <header className="flex h-11 shrink-0 items-center gap-2 border-b border-line px-2">
+    <header className="flex h-10 shrink-0 items-center gap-2 border-b border-line px-2">
       {collapsed ? (
         <Button
           size="icon"
@@ -93,9 +93,9 @@ export function Topbar({
         </span>
       </div> : (
         <div className="flex min-w-0 flex-1 items-center gap-2">
+          <strong className="truncate text-sm font-medium text-fg" title={title}>{title}</strong>
           <span aria-hidden className={`size-1.5 shrink-0 rounded-full ${connectionState === 'connected' ? 'bg-state-done' : 'bg-orange-400'}`} />
           <span className="shrink-0 text-2xs text-fg-muted">{status}</span>
-          <strong className="truncate text-sm font-medium text-fg" title={title}>{title}</strong>
         </div>
       )}
 

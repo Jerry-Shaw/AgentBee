@@ -210,7 +210,7 @@ class go extends Factory
         $now   = time();
         $query = $this->libSQLite
             ->table('agent_session')
-            ->select('session_id', 'session_name', 'session_status', 'create_time');
+            ->select('session_id', 'session_name', 'session_status', 'create_time', 'last_time');
 
         if ('' !== $session_id) {
             $query->where(['session_id', $session_id]);
@@ -223,8 +223,10 @@ class go extends Factory
         foreach ($sessions as $id => $session) {
             if ($keep_datetime) {
                 $sessions[$id]['create_time'] = date('Y-m-d H:i', $session['create_time']);
+                $sessions[$id]['last_time']   = date('Y-m-d H:i', $session['last_time']);
             } else {
                 $sessions[$id]['create_time']    = $this->formatMicroTime($session['create_time'], $now);
+                $sessions[$id]['last_time']      = $this->formatMicroTime($session['last_time'], $now);
                 $sessions[$id]['session_status'] = match ($session['session_status']) {
                     1 => '启用',
                     default => '已删除'
@@ -356,6 +358,11 @@ class go extends Factory
                 'role'        => $role,
                 'data'        => json_encode($data, JSON_FORMAT)
             ])
+            ->execute();
+
+        $this->libSQLite->table('agent_session')
+            ->update(['last_time' => time()])
+            ->where(['session_id', $session_id])
             ->execute();
 
         unset($session_id, $message_id, $worker_name, $type, $role, $data, $create_id);
@@ -515,13 +522,6 @@ class go extends Factory
         && 0 < $this->utils->config->agent_config['misc_keep_days']
             ? ($now_time + $this->utils->config->agent_config['misc_keep_days'] * 86400)
             : 0;
-
-        if ('' !== $session_id) {
-            $this->libSQLite->table('agent_session')
-                ->update(['last_time' => $now_time])
-                ->where(['session_id', $session_id])
-                ->execute();
-        }
 
         $this->libSQLite->table('agent_memory')
             ->insert([

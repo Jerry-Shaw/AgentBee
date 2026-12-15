@@ -47,7 +47,6 @@ export function SessionDrawer({
   const loading = useStore(controller.store, (state) => state.sessionLoading);
   const plugins = useStore(pluginStore.store, (state) => state.plugins);
   const enabledPluginCount = plugins.filter((item) => item.enabled).length;
-  const hasPluginAttention = plugins.some((item) => item.status === 'needs_config' || item.status === 'error');
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
@@ -98,7 +97,7 @@ export function SessionDrawer({
               onRequestDelete={onRequestDelete}
             />
           </div>
-          <div className="border-t border-line px-1.5 py-1.5">
+          <div className="h-9 shrink-0 border-b border-line px-1.5 border-t">
             <button
               type="button"
               onClick={() => {
@@ -107,7 +106,7 @@ export function SessionDrawer({
               }}
               aria-current={pluginsOpen ? 'page' : undefined}
               className={cn(
-                'flex min-h-11 w-full items-center gap-2.5 rounded-sm px-2.5 text-left text-sm transition-colors',
+                'flex h-full w-full items-center gap-2.5 rounded-sm px-2.5 text-left text-sm transition-colors',
                 pluginsOpen
                   ? 'bg-card-muted text-fg'
                   : 'text-fg-muted hover:bg-card-muted/60 hover:text-fg',
@@ -115,9 +114,6 @@ export function SessionDrawer({
             >
               <Blocks size={16} className="shrink-0" />
               <span className="min-w-0 flex-1 truncate">{t.plugins}</span>
-              {hasPluginAttention ? (
-                <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-state-needs" />
-              ) : null}
               <span className="font-mono text-2xs tabular-nums text-fg-faint">
                 {enabledPluginCount}/{plugins.length}
               </span>

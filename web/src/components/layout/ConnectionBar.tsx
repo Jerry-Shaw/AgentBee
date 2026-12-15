@@ -42,8 +42,8 @@ export function ConnectionBar({ onOpenLogin, onOpenSettings }: {
     : sessionError;
 
   return (
-    <div className="flex flex-col gap-1.5 border-t border-line px-2 py-2">
-      <div className="flex h-5 min-w-0 items-center gap-2">
+    <div className="flex flex-col gap-1.5 px-2 pb-2">
+      <div className="-mx-2 flex h-9 shrink-0 min-w-0 items-center gap-2 border-b border-line px-2">
         <span
           className="min-w-0 flex-1 overflow-x-auto whitespace-nowrap [scrollbar-width:none] font-mono text-2xs tabular-nums text-fg-faint"
           title={wsUrl}
@@ -54,12 +54,12 @@ export function ConnectionBar({ onOpenLogin, onOpenSettings }: {
       </div>
       <div className="flex items-center gap-1">
         {connectionState === 'connected' ? (
-          <Button size="sm" variant="outline" className="flex-1" onClick={() => agent.disconnect()}>
+          <Button size="sm" variant="outline" className="flex-1" onClick={() => { agent.disconnect(); onOpenLogin(); }}>
             <Plug size={13} />
             {t.disconnect}
           </Button>
         ) : (
-          <Button size="sm" variant="primary" className="flex-1" onClick={() => agent.connect()}>
+          <Button size="sm" variant="primary" className="flex-1" onClick={() => agent.getState().wsToken ? agent.connect() : onOpenLogin()}>
             <Plug size={13} />
             {t.reconnect}
           </Button>

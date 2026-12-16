@@ -102,7 +102,7 @@ export function MobileHeader({
             {settingsOpen ? (
               t.settingsSubtitle
             ) : pluginsOpen ? (
-              `${t.pluginsSubtitle} · ${pluginMode === 'live' ? t.pluginLiveBadge : t.pluginPreviewBadge}`
+              (pluginMode === 'live' ? `${t.pluginsSubtitle} · ${t.pluginLiveBadge}` : t.pluginsSubtitle)
             ) : null}
           </span>
         </div>}

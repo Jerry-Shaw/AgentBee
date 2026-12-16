@@ -141,7 +141,7 @@ export function PluginDetailPanel({ plugin }: { plugin: PluginItem }) {
         {/* 插件独立配置 JSON */}
         {hasConfig ? (
           <TabsContent value="config" className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3">
-            <div className="grid gap-3">
+            <div className="flex min-h-full flex-col gap-3">
               <div className="flex items-center justify-between gap-2">
                 <span className="inline-flex min-w-0 items-center gap-1.5 font-mono text-2xs text-fg-muted">
                   <FileCode2 size={13} className="shrink-0" />
@@ -193,7 +193,7 @@ export function PluginDetailPanel({ plugin }: { plugin: PluginItem }) {
                 aria-label={`${plugin.name} JSON`}
                 onChange={(event) => pluginStore.updateConfigJson(plugin.id, event.target.value)}
                 className={cn(
-                  'min-h-[240px] w-full resize-y rounded-sm border border-line bg-card-muted p-2.5',
+                  'min-h-[240px] w-full grow resize-y rounded-sm border border-line bg-card-muted p-2.5',
                   'font-mono text-xs leading-relaxed text-fg outline-none focus:border-line-strong',
                   'mobile:text-lg',
                 )}

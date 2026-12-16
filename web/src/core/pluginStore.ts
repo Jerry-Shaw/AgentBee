@@ -10,17 +10,11 @@ import { normalizeServerError } from '../protocol/normalizers';
 import { getMessages } from './i18n';
 import { makeId } from './sessionStore';
 import { pushToast } from './toastStore';
-import {
-  createPreviewPlugins,
-  PREVIEW_DEFAULT_CONFIGS,
-  PREVIEW_SKILL_DOCS,
-} from './pluginPreviewData';
 import type { SettingStatusTone } from './chatController';
 
-const DEFAULT_PROBE_TIMEOUT_MS = 1800;
 const REQUEST_TIMEOUT_MS = 12_000;
 
-export type PluginStoreMode = 'idle' | 'live' | 'preview';
+export type PluginStoreMode = 'idle' | 'live';
 
 export interface PluginConfigDraft {
   json: string;
@@ -79,10 +73,10 @@ export interface PluginStoreOptions {
   probeTimeoutMs?: number;
 }
 
-export function createPluginStore({ transport, probeTimeoutMs = DEFAULT_PROBE_TIMEOUT_MS }: PluginStoreOptions) {
+export function createPluginStore({ transport, probeTimeoutMs = REQUEST_TIMEOUT_MS }: PluginStoreOptions) {
   const store = createStore<PluginStoreState>(() => ({
     mode: 'idle',
-    plugins: createPreviewPlugins(),
+    plugins: [],
     loading: false,
     error: '',
     selectedPluginId: null,
@@ -95,11 +89,9 @@ export function createPluginStore({ transport, probeTimeoutMs = DEFAULT_PROBE_TI
   const t = getMessages;
   const patch = (next: Partial<PluginStoreState>) => store.setState(next);
 
-  let listRequested = false;
   let listAttempts = 0;
   let pendingList: PendingList | null = null;
   const pendingActions = new Map<string, PendingAction>();
-  const previewConfigs = new Map<string, Record<string, unknown>>();
 
   function removePendingList() {
     if (pendingList?.timer != null) window.clearTimeout(pendingList.timer);
@@ -136,23 +128,22 @@ export function createPluginStore({ transport, probeTimeoutMs = DEFAULT_PROBE_TI
   }
 
   function finishListWithError(error: string) {
-    patch({ mode: st().mode === 'live' ? 'live' : 'preview', loading: false, error });
+    patch({ loading: false, error });
   }
 
-  /** 首次访问按需发起探测，后续每次重连自动探测。 */
+  /** 连接成功后加载插件列表，手动刷新时强制重取。 */
   function requestList(force = false): boolean {
-    listRequested = true;
     if (st().loading || (!force && listAttempts > 0)) return false;
 
     if (!transport.canSend()) {
       if (st().mode === 'live') onDisconnected();
-      else finishListWithError('');
+      else finishListWithError(t().pluginSendFailed);
       return false;
     }
 
     const requestId = makeId();
     if (!transport.sendPluginAct('list', { requestId })) {
-      finishListWithError(st().mode === 'live' ? t().pluginSendFailed : '');
+      finishListWithError(t().pluginSendFailed);
       return false;
     }
 
@@ -163,9 +154,9 @@ export function createPluginStore({ transport, probeTimeoutMs = DEFAULT_PROBE_TI
       requestId,
       timer: window.setTimeout(() => {
         if (pendingList?.requestId !== requestId) return;
-        // 探测超时后仍允许这笔请求的迟到回包提升为实时模式。
+        // 超时后仍接受当前请求的迟到回包。
         pendingList.timer = null;
-        finishListWithError(live ? t().pluginLoadTimeout : '');
+        finishListWithError(t().pluginLoadTimeout);
       }, live ? REQUEST_TIMEOUT_MS : probeTimeoutMs),
     };
     patch({ loading: true, error: '' });
@@ -223,12 +214,6 @@ export function createPluginStore({ transport, probeTimeoutMs = DEFAULT_PROBE_TI
     const plugin = findPlugin(id);
     if (!plugin || plugin.toggleable === false || st().togglingIds.includes(id)) return false;
 
-    if (st().mode !== 'live') {
-      patchPlugin(id, { enabled });
-      pushToast(t().pluginPreviewMutationHint, 'info');
-      return true;
-    }
-
     const sent = requestAction('toggle', plugin, { enabled }, () => {
       removeToggling(id);
       pushToast(t().pluginToggleTimeout, 'error');
@@ -255,19 +240,6 @@ export function createPluginStore({ transport, probeTimeoutMs = DEFAULT_PROBE_TI
     const draft = st().configDrafts[id];
     if (!plugin || plugin.config === 'none' || draft?.loading || draft?.saving) return false;
     const defaults = act === 'getDefaultConfig';
-
-    if (st().mode !== 'live') {
-      const config = (!defaults && previewConfigs.get(id)) || PREVIEW_DEFAULT_CONFIGS[id] || {};
-      patchConfigDraft(id, {
-        json: stringifyJson(config),
-        error: '',
-        readError: '',
-        loaded: true,
-        status: defaults ? t().defaultConfigLoaded : t().pluginPreviewConfigLoaded,
-        statusTone: defaults ? 'success' : 'warning',
-      });
-      return true;
-    }
 
     const sent = requestAction(act, plugin, {}, () => failConfig(id, act, t().pluginConfigTimeout));
     if (!sent) {
@@ -306,19 +278,6 @@ export function createPluginStore({ transport, probeTimeoutMs = DEFAULT_PROBE_TI
     const config = parseConfigObject(draft.json);
     if (!config) return false;
 
-    if (st().mode !== 'live') {
-      previewConfigs.set(id, config);
-      const configured = isPreviewConfigReady(id, config);
-      patchPlugin(id, { configured: configured });
-      patchConfigDraft(id, {
-        json: stringifyJson(config),
-        status: t().pluginPreviewMutationHint,
-        statusTone: 'warning',
-      });
-      pushToast(t().pluginPreviewMutationHint, 'info');
-      return true;
-    }
-
     const sent = requestAction('saveConfig', plugin, { data: config }, () => failConfig(id, 'saveConfig', t().pluginConfigTimeout));
     if (!sent) {
       failConfig(id, 'saveConfig', t().pluginSendFailed);
@@ -336,15 +295,6 @@ export function createPluginStore({ transport, probeTimeoutMs = DEFAULT_PROBE_TI
   function requestDoc(id: string): boolean {
     const plugin = findPlugin(id);
     if (!plugin || st().docs[id]?.loading) return false;
-
-    if (st().mode !== 'live') {
-      patchDoc(id, {
-        content: PREVIEW_SKILL_DOCS[id] ?? `# ${plugin.name}\n\n${plugin.description}`,
-        loaded: true,
-        error: '',
-      });
-      return true;
-    }
 
     if (!requestAction('getDoc', plugin, {}, () => patchDoc(id, { loading: false, error: t().pluginDocTimeout }))) {
       patchDoc(id, { loaded: false, loading: false, error: t().pluginSendFailed });
@@ -381,8 +331,6 @@ export function createPluginStore({ transport, probeTimeoutMs = DEFAULT_PROBE_TI
         const old = previousPlugins.get(plugin.id);
         if (old && samePluginFiles(old, plugin)) retainedIds.add(plugin.id);
       }
-    } else {
-      previewConfigs.clear();
     }
     pendingActions.forEach((action, id) => {
       if (!retainedIds.has(action.pluginId)) removePendingAction(id);
@@ -455,7 +403,8 @@ export function createPluginStore({ transport, probeTimeoutMs = DEFAULT_PROBE_TI
         }
         const current = action.act === 'getConfig';
         patchConfigDraft(plugin.id, {
-          ...(current ? { loaded: true, readError: '' } : {}),
+          loaded: true,
+          readError: '',
           json: stringifyJson(config),
           error: '',
           loading: false,
@@ -494,20 +443,18 @@ export function createPluginStore({ transport, probeTimeoutMs = DEFAULT_PROBE_TI
     }
   }
 
-  function resetConnection(selectedId = st().selectedPluginId) {
+  function resetConnection() {
     removePendingList();
     pendingActions.forEach((_, id) => removePendingAction(id));
     listAttempts = 0;
-    previewConfigs.clear();
 
     // 每条 WebSocket 都是新的读取范围，包含服务器地址和登录凭据的变化。
-    const plugins = createPreviewPlugins();
     patch({
-      mode: listRequested ? 'preview' : 'idle',
-      plugins,
+      mode: 'idle',
+      plugins: [],
       loading: false,
       error: '',
-      selectedPluginId: plugins.some((item) => item.id === selectedId) ? selectedId : null,
+      selectedPluginId: null,
       togglingIds: [],
       configDrafts: {},
       docs: {},
@@ -516,18 +463,15 @@ export function createPluginStore({ transport, probeTimeoutMs = DEFAULT_PROBE_TI
 
   function onConnected() {
     resetConnection();
-    if (listRequested) requestList();
-    loadSelectedDetails();
+    requestList();
   }
 
   function onDisconnected() {
     resetConnection();
-    loadSelectedDetails();
   }
 
   function dispose() {
-    listRequested = false;
-    resetConnection(null);
+    resetConnection();
   }
 
   return {
@@ -607,16 +551,6 @@ export function pluginStatus(item: PluginItem) {
   if (!item.enabled) return 'disabled';
   if (item.config === 'required' && !item.configured) return 'needs_config';
   return 'active';
-}
-
-function isPreviewConfigReady(pluginId: string, config: Record<string, unknown>): boolean {
-  if (pluginId === 'toolset:ImageMaker') {
-    return Boolean(asString(config.api_key).trim() && asString(config.api_url).trim());
-  }
-  if (pluginId === 'toolset:Browser') {
-    return Boolean(asString(config.chrome_path).trim());
-  }
-  return Object.keys(config).length > 0;
 }
 
 function emptyConfigDraft(): PluginConfigDraft {

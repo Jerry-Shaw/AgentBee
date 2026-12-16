@@ -37,10 +37,10 @@ export function PluginsView() {
   const [kindFilter, setKindFilter] = useState<KindFilter>('all');
   const [onlyNeedsConfig, setOnlyNeedsConfig] = useState(false);
   const [query, setQuery] = useState('');
-  // 首次进入时加载，重连时由插件 store 自动探测。
+  // 已连接时补拉列表。
   useEffect(() => {
-    if (mode === 'idle') pluginStore.requestList();
-  }, [mode, pluginStore]);
+    if (canSend && mode === 'idle') pluginStore.requestList();
+  }, [canSend, mode, pluginStore]);
 
   const counts = useMemo(() => {
     let toolsets = 0;
@@ -158,30 +158,6 @@ export function PluginsView() {
         </div>
 
         {/* 预览模式提示条（仅当后端尚未接入 plugin WS 时出现） */}
-        {mode === 'preview' ? (
-          <div
-            role="status"
-            className="flex flex-wrap items-center justify-between gap-2 rounded-sm border border-line bg-card-muted/60 px-3 py-2"
-          >
-            <div className="flex min-w-0 items-center gap-2">
-              <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-state-needs" />
-              <p className="text-2xs leading-relaxed text-fg-muted">{t.pluginPreviewBanner}</p>
-            </div>
-            {canSend ? (
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={loading}
-                onClick={() => pluginStore.requestList(true)}
-                className="shrink-0 mobile:h-9"
-              >
-                <RefreshCw size={12} className={cn(loading && 'animate-spin')} />
-                {t.pluginRetryLive}
-              </Button>
-            ) : null}
-          </div>
-        ) : null}
-
         {error ? (
           <div
             role="alert"
@@ -195,7 +171,7 @@ export function PluginsView() {
         ) : null}
 
         {/* 插件卡片网格：右侧详情卡片打开时在中等宽度下自动单列防挤压 */}
-        {!plugins.length && !loading ? (
+        {!error && !plugins.length && !loading ? (
           <div className="rounded-card border border-line px-4 py-12 text-center text-xs text-fg-faint">
             {t.pluginEmpty}
           </div>

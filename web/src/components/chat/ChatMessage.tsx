@@ -359,8 +359,10 @@ export function ChatMessage({
           {displayImages.length ? (
             <div
               className={cn(
-                'grid min-w-0 gap-2',
-                displayImages.length > 1 ? 'grid-cols-2 sm:grid-cols-3' : 'grid-cols-1',
+                'min-w-0 gap-2',
+                isUser
+                  ? 'flex flex-wrap'
+                  : displayImages.length > 1 ? 'grid grid-cols-2 sm:grid-cols-3' : 'grid grid-cols-1',
               )}
             >
               {displayImages.map((image) => (
@@ -369,14 +371,14 @@ export function ChatMessage({
                     type="button"
                     onClick={() => previewImage(image)}
                     title={t.preview}
-                    className="overflow-hidden rounded-sm border border-line bg-card-muted"
+                    className={cn('overflow-hidden rounded-sm border border-line bg-card-muted', isUser && 'h-[96px] w-[96px]')}
                   >
                     <img
                       src={image.src}
                       alt={(isUser ? image.name : image.prompt) || t.imageAlt}
                       loading="lazy"
                       decoding="async"
-                      className="block max-h-64 w-full object-contain"
+                      className={cn('block w-full object-contain', isUser ? 'h-full' : 'max-h-64')}
                     />
                   </button>
                   {image.prompt?.trim() ? (

@@ -269,7 +269,7 @@ class plugins extends Factory
 
             $tool_class = $dir . DIRECTORY_SEPARATOR . pathinfo($mod_data['entry'], PATHINFO_FILENAME);
             $tool_class = substr($tool_class, strlen($this->utils->app->root_path) + 1);
-            $tool_class = '\\' . strtr($tool_class, '\\/', '\\');
+            $tool_class = '\\' . strtr($tool_class, ['/' => '\\']);
         } elseif ([] !== $skill_meta) {
             // Skills
             if (!isset($skill_meta['skill_name']) || $skill_meta['skill_name'] !== $name) {

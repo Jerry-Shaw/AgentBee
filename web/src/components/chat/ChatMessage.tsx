@@ -310,7 +310,7 @@ export function ChatMessage({
         isSubTalk && !isUser && 'rounded-r-sm border-l-2 border-line-strong bg-card-muted/50 px-3 py-2',
       )}
     >
-      <div className={cn('min-w-0', isUser ? 'w-full max-w-[82%]' : 'w-full max-w-[46rem]')}>
+      <div className={cn('min-w-0', isUser && displayImages.length > 0 && 'mobile:max-w-full', isUser ? 'w-full max-w-[82%]' : 'w-full max-w-[46rem]')}>
         <div className="mb-1 flex min-w-0 items-baseline gap-1.5">
           <span
             className={cn(
@@ -361,7 +361,7 @@ export function ChatMessage({
               className={cn(
                 'min-w-0 gap-2',
                 isUser
-                  ? 'flex flex-wrap'
+                  ? cn('flex flex-wrap', displayImages.length > 1 && 'mobile:grid mobile:gap-1.5', displayImages.length === 2 ? 'mobile:grid-cols-2 mobile:max-w-[198px]' : 'mobile:grid-cols-3 mobile:max-w-[300px]')
                   : displayImages.length > 1 ? 'grid grid-cols-2 sm:grid-cols-3' : 'grid grid-cols-1',
               )}
             >
@@ -371,7 +371,7 @@ export function ChatMessage({
                     type="button"
                     onClick={() => previewImage(image)}
                     title={t.preview}
-                    className={cn('overflow-hidden rounded-sm border border-line bg-card-muted', isUser && 'h-[96px] w-[96px]')}
+                    className={cn('overflow-hidden rounded-sm border border-line bg-card-muted', isUser && 'h-[96px] w-[96px]', isUser && displayImages.length > 1 && 'mobile:aspect-square mobile:h-auto mobile:w-full')}
                   >
                     <img
                       src={image.src}

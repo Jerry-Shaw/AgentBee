@@ -75,25 +75,25 @@ export function PluginsView() {
     <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-3 mobile:px-2.5">
       <div className="mx-auto grid w-full max-w-[54rem] gap-3">
         {/* 顶部分类 + 搜索 + 刷新工具条 */}
-        <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 mobile:gap-1.5">
           <div className="flex flex-wrap items-center gap-1.5 mobile:w-full">
             <Tabs
               value={kindFilter}
               onValueChange={(value) => setKindFilter(value as KindFilter)}
               className="mobile:w-full"
             >
-              <TabsList className="mobile:grid mobile:w-full mobile:grid-cols-3">
-                <TabsTrigger value="all" className="mobile:justify-center">
+              <TabsList className="mobile:grid mobile:w-full mobile:grid-cols-3 mobile:h-auto! mobile:gap-1!">
+                <TabsTrigger value="all" className="mobile:justify-center mobile:h-8! mobile:min-h-0! mobile:px-2! mobile:text-sm!">
                   <span>{t.pluginAll}</span>
-                  <span className="font-mono text-3xs tabular-nums text-fg-faint">{counts.all}</span>
+                  <span className="font-mono text-3xs tabular-nums text-fg-faint mobile:text-2xs">{counts.all}</span>
                 </TabsTrigger>
-                <TabsTrigger value="toolset" className="mobile:justify-center">
+                <TabsTrigger value="toolset" className="mobile:justify-center mobile:h-8! mobile:min-h-0! mobile:px-2! mobile:text-sm!">
                   <span>{t.pluginToolsets}</span>
-                  <span className="font-mono text-3xs tabular-nums text-fg-faint">{counts.toolsets}</span>
+                  <span className="font-mono text-3xs tabular-nums text-fg-faint mobile:text-2xs">{counts.toolsets}</span>
                 </TabsTrigger>
-                <TabsTrigger value="skill" className="mobile:justify-center">
+                <TabsTrigger value="skill" className="mobile:justify-center mobile:h-8! mobile:min-h-0! mobile:px-2! mobile:text-sm!">
                   <span>{t.pluginSkills}</span>
-                  <span className="font-mono text-3xs tabular-nums text-fg-faint">{counts.skills}</span>
+                  <span className="font-mono text-3xs tabular-nums text-fg-faint mobile:text-2xs">{counts.skills}</span>
                 </TabsTrigger>
               </TabsList>
             </Tabs>
@@ -105,7 +105,7 @@ export function PluginsView() {
                 onClick={() => setOnlyNeedsConfig((prev) => !prev)}
                 className={cn(
                   'inline-flex h-[30px] items-center gap-1.5 rounded-sm border px-2 text-xs transition-colors',
-                  'mobile:h-11 mobile:px-3',
+                  'mobile:h-[30px] mobile:px-2',
                   onlyNeedsConfig
                     ? 'border-line-strong bg-card-muted text-fg'
                     : 'border-line bg-transparent text-fg-muted hover:bg-card-muted/60 hover:text-fg',
@@ -113,7 +113,7 @@ export function PluginsView() {
               >
                 <span aria-hidden className="size-1.5 rounded-full bg-state-needs" />
                 <span>{t.pluginOnlyNeedsConfig}</span>
-                <span className="font-mono text-3xs tabular-nums text-fg-faint">{counts.attention}</span>
+                <span className="font-mono text-3xs tabular-nums text-fg-faint mobile:text-2xs">{counts.attention}</span>
               </button>
             ) : null}
           </div>
@@ -130,7 +130,7 @@ export function PluginsView() {
                 onChange={(event) => setQuery(event.target.value)}
                 placeholder={t.pluginSearchPlaceholder}
                 aria-label={t.pluginSearchPlaceholder}
-                className="h-8 pl-8 pr-7 text-xs mobile:h-11 mobile:text-lg"
+                className="h-8 pl-8 pr-7 text-xs mobile:h-9! mobile:text-lg"
               />
               {query ? (
                 <button
@@ -149,7 +149,7 @@ export function PluginsView() {
               disabled={loading}
               aria-label={t.pluginRefresh}
               title={t.pluginRefresh}
-              className="size-8 shrink-0 mobile:size-11"
+              className="size-8 shrink-0 mobile:size-9!"
               onClick={() => pluginStore.requestList(true)}
             >
               <RefreshCw size={14} className={cn(loading && 'animate-spin')} />
@@ -161,7 +161,7 @@ export function PluginsView() {
         {error ? (
           <div
             role="alert"
-            className="flex items-center justify-between gap-2 rounded-sm border border-line bg-[color-mix(in_srgb,var(--state-error)_8%,transparent)] px-3 py-2"
+            className="flex items-center justify-between gap-2 mobile:gap-1.5 rounded-sm border border-line bg-[color-mix(in_srgb,var(--state-error)_8%,transparent)] px-3 py-2"
           >
             <span className="font-mono text-2xs text-[var(--state-error)]">{error}</span>
             <Button size="sm" variant="ghost" disabled={loading} onClick={() => pluginStore.requestList(true)}>

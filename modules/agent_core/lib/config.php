@@ -93,9 +93,11 @@ class config extends Factory
         if (!$reload && [] !== $this->agent_config) {
             $config_data = $this->agent_config;
         } else {
-            $config_data = is_file($this->config_file)
-                ? (json_decode(file_get_contents($this->config_file), true) ?? $this->getDefault())
-                : $this->getDefault();
+            $config_data = $this->readJson($this->config_file);
+
+            if ([] === $config_data) {
+                $config_data = $this->getDefault();
+            }
 
             if (0 < $this->user_port) {
                 $config_data['agent_server']['port'] = $this->user_port;
@@ -173,22 +175,20 @@ class config extends Factory
         }
 
         $config_data = array_merge($this->agent_config, $config_data);
-        $config_json = json_encode($config_data, JSON_PRETTY);
         $config_hash = $config_data['agent_llm']['hw_hash'];
 
         if (!is_dir($this->config_path)) {
             mkdir($this->config_path, 0777, true);
         }
 
-        file_put_contents($this->config_file, $config_json);
+        $this->writeJson($this->config_file, $config_data);
 
-        unset($config_data, $api_key, $key_data, $config_json);
+        unset($config_data, $api_key, $key_data);
         return $config_hash;
     }
 
     /**
      * @return array
-     * @throws \ReflectionException
      */
     public function getDefault(): array
     {
@@ -245,6 +245,74 @@ class config extends Factory
             'memory_limit'   => '4G',
             'agent_debug'    => 'trace'
         ];
+    }
+
+    /**
+     * @param string $file
+     *
+     * @return array
+     */
+    public function readJson(string $file): array
+    {
+        if (!is_file($file)) {
+            return [];
+        }
+
+        $json = file_get_contents($file);
+
+        if (false === $json) {
+            return [];
+        }
+
+        $data = json_decode($json, true);
+
+        if (!is_array($data)) {
+            return [];
+        }
+
+        unset($file, $json);
+        return $data;
+    }
+
+    /**
+     * @param string $target
+     * @param array  $data
+     *
+     * @return int
+     */
+    public function writeJson(string $target, array $data): int
+    {
+        $dir = dirname($target);
+
+        if (!is_dir($dir)) {
+            return -1;
+        }
+
+        $json = json_encode($data, JSON_PRETTY);
+        $temp = tempnam($dir, 'edit-');
+
+        if (false === $temp) {
+            return -1;
+        }
+
+        $bytes = file_put_contents($temp, $json);
+
+        if ($bytes !== strlen($json)) {
+            unlink($temp);
+            return 0;
+        }
+
+        if (!rename($temp, $target)) {
+            unlink($temp);
+            return 0;
+        }
+
+        if (is_file($temp)) {
+            unlink($temp);
+        }
+
+        unset($target, $data, $dir, $json, $temp);
+        return $bytes;
     }
 
     /**

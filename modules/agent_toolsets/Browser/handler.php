@@ -33,7 +33,6 @@ class handler extends Factory
     public int $cmd_id  = 0;
     public int $timeout = 30;
 
-    public array $config       = [];
     public array $curr_id      = [];
     public array $tab_list     = [];
     public array $browser_data = [];
@@ -69,32 +68,7 @@ class handler extends Factory
      */
     private function loadConfig(agent_core $agent_core): array
     {
-        if ([] !== $this->config) {
-            return $this->config;
-        }
-
-        $config_path = $agent_core->core->utils->config->config_path . DIRECTORY_SEPARATOR . 'Browser.json';
-
-        if (!is_file($config_path)) {
-            throw new \Exception('配置文件不存在：' . $config_path);
-        }
-
-        $config = json_decode(file_get_contents($config_path), true);
-
-        if (!is_array($config)) {
-            throw new \Exception('配置文件JSON格式错误：' . $config_path);
-        }
-
-        foreach (['chrome_path', 'chrome_timeout'] as $value) {
-            if (!isset($config[$value]) || '' === $config[$value]) {
-                throw new \Exception('配置项[' . $value . ']缺失或为空。请检查文件：' . $config_path);
-            }
-        }
-
-        $this->config = $config;
-
-        unset($agent_core, $config_path);
-        return $config;
+        return $agent_core->core->utils->loadConfig('Browser', ['chrome_path', 'chrome_timeout']);
     }
 
     /**

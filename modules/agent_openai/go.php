@@ -58,42 +58,7 @@ class go extends Factory
     public function initMain(bool $reload = false): void
     {
         $this->init($reload);
-
-        if (!$this->core->utils->config->agent_config['sandbox_mode']) {
-            $agent_toolsets = $this->core->utils->fetchToolset('modules/agent_toolsets');
-            $this->core->addSkills($agent_toolsets);
-        } else {
-            $agent_toolsets = $this->core->utils->fetchToolset(
-                'modules/agent_toolsets',
-                'System',
-                [
-                    'cleanContext',
-                    'loadSkill',
-                    'notification',
-                    'readFile',
-                    'editFile',
-                    'copyFile',
-                    'deleteFile',
-                    'searchFiles',
-                    'listDirectory',
-                    'createDirectory',
-                    'copyDirectory',
-                    'deleteDirectory'
-                ]
-            );
-
-            $this->core->addSkills($agent_toolsets);
-
-            foreach (['Browser', 'Collaborator', 'HttpFetcher', 'ImageMaker', 'Memory', 'OfficeSuite'] as $core_skill) {
-                $agent_toolsets = $this->core->utils->fetchToolset('modules/agent_toolsets', $core_skill);
-                $this->core->addSkills($agent_toolsets);
-            }
-        }
-
-        $custom_skills = $this->core->utils->fetchToolset('skills');
-        $this->core->addSkills($custom_skills);
-
-        unset($reload, $agent_toolsets, $custom_skills);
+        $this->registerPlugins(false);
     }
 
     /**
@@ -112,35 +77,19 @@ class go extends Factory
         }
 
         $this->init($reload, $llm_params);
+        $this->registerPlugins(true);
+    }
 
-        $agent_toolsets = $this->core->utils->fetchToolset(
-            'modules/agent_toolsets',
-            'System',
-            [
-                'loadSkill',
-                'readFile',
-                'editFile',
-                'copyFile',
-                'deleteFile',
-                'searchFiles',
-                'listDirectory',
-                'createDirectory',
-                'copyDirectory',
-                'deleteDirectory'
-            ]
-        );
-
-        $this->core->addSkills($agent_toolsets);
-
-        foreach (['Browser', 'HttpFetcher', 'OfficeSuite'] as $core_skill) {
-            $agent_toolsets = $this->core->utils->fetchToolset('modules/agent_toolsets', $core_skill);
-            $this->core->addSkills($agent_toolsets);
-        }
-
-        $custom_skills = $this->core->utils->fetchToolset('skills');
-        $this->core->addSkills($custom_skills);
-
-        unset($reload, $agent_toolsets, $core_skill, $custom_skills);
+    /**
+     * @param bool $child
+     *
+     * @return void
+     * @throws \ReflectionException
+     */
+    private function registerPlugins(bool $child): void
+    {
+        $this->core->resetSkills();
+        $this->core->addSkills($this->core->utils->fetchPlugins($child));
     }
 
     /**
@@ -151,6 +100,7 @@ class go extends Factory
     public function reload(): void
     {
         $this->init(true);
+        $this->registerPlugins(false);
 
         try {
             $this->core->utils->procMgr->writeProc($this->core->utils->main_idx, self::CMD_RELOAD);
@@ -284,9 +234,9 @@ class go extends Factory
     {
         ini_set('memory_limit', $this->core->utils->config->agent_config['memory_limit'] ?? '4G');
 
-        $context = context::new();
-
         $this->initMain();
+
+        $context            = context::new();
         $llm_tools          = $this->core->llm_tools;
         $llm_tools['tools'] = $context->buildTools($llm_tools['tools']);
 
@@ -402,7 +352,6 @@ class go extends Factory
         $this->core->initCore($reload);
 
         if ($reload) {
-            $this->core->resetSkills();
             Factory::destroy($this->libOpenAI);
         }
 

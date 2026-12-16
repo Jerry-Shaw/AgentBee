@@ -145,6 +145,7 @@ class go extends Factory
      *
      * @return void
      * @throws \ReflectionException
+     * @throws \Exception
      */
     public function start(): void
     {
@@ -197,10 +198,8 @@ class go extends Factory
         $this->memory       = memory::new();
         $this->session_list = array_column($this->memory->listSessions(0)['sessions'], 'session_id');
 
-        $agent_toolsets = $this->core->utils->fetchToolset('modules/agent_toolsets');
-        $this->core->addSkills($agent_toolsets);
-        $custom_skills = $this->core->utils->fetchToolset('skills');
-        $this->core->addSkills($custom_skills);
+        $this->core->resetSkills();
+        $this->core->addSkills($this->core->utils->fetchPlugins());
 
         try {
             $server_host = 'tcp://' . $this->core->utils->config->agent_config['agent_server']['host'] . ':' . $this->core->utils->config->agent_config['agent_server']['port'];
@@ -563,8 +562,18 @@ class go extends Factory
                         $this->core->utils->setPipeStatus(utils::STATUS_IDLE, $data['sessionId'] ?? 'Unknown-Session-ID');
                         break;
 
-                    // Reload config
+                    case 'toggle':
                     case 'saveConfig':
+                        // Modify plugins
+                        if ('plugin' === $data['type']) {
+                            if ('success' === $response['status']) {
+                                $this->openai->reload();
+                            }
+
+                            break;
+                        }
+
+                        // Reload config
                         $this->init(true);
 
                         $this->core->utils->setChildWorker(

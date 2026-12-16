@@ -31,8 +31,6 @@ class handler extends Factory
     private string $save_path;
     private string $message_id;
 
-    private array $config = [];
-
     /**
      * @param agent_core $agent_core
      *
@@ -42,31 +40,7 @@ class handler extends Factory
     private function loadConfig(agent_core $agent_core): array
     {
         $this->message_id = $agent_core->core->utils->UUIDv4();
-
-        if ([] !== $this->config) {
-            return $this->config;
-        }
-
-        $config_path = $agent_core->core->utils->config->config_path . DIRECTORY_SEPARATOR . 'ImageMaker.json';
-
-        if (!is_file($config_path)) {
-            throw new \Exception('配置文件不存在：' . $config_path);
-        }
-
-        $config = json_decode(file_get_contents($config_path), true);
-
-        if (!is_array($config)) {
-            throw new \Exception('配置文件JSON格式错误：' . $config_path);
-        }
-
-        foreach (['api_url', 'api_key', 'model_id', 'type'] as $value) {
-            if (!isset($config[$value]) || '' === $config[$value]) {
-                throw new \Exception('配置项[' . $value . ']缺失或为空。请检查文件：' . $config_path);
-            }
-        }
-
-        $this->config    = $config;
-        $this->save_path = rtrim($agent_core->core->utils->config->agent_config['workspace_path'], '\\/') . DIRECTORY_SEPARATOR . 'ImageMaker' . DIRECTORY_SEPARATOR;
+        $this->save_path  = rtrim($agent_core->core->utils->config->agent_config['workspace_path'], '\\/') . DIRECTORY_SEPARATOR . 'ImageMaker' . DIRECTORY_SEPARATOR;
 
         if (!is_dir($this->save_path)) {
             try {
@@ -75,8 +49,7 @@ class handler extends Factory
             }
         }
 
-        unset($agent_core, $config_path);
-        return $config;
+        return $agent_core->core->utils->loadConfig('ImageMaker', ['api_url', 'api_key', 'model_id', 'type']);
     }
 
     /**

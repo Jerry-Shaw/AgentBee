@@ -22,7 +22,6 @@ namespace modules\agent_core\lib;
 
 use Nervsys\Core\Factory;
 use Nervsys\Core\Lib\App;
-use Nervsys\Core\Lib\Error;
 use Nervsys\Core\Mgr\OSMgr;
 use Nervsys\Core\Mgr\ProcMgr;
 use Nervsys\Ext\libFileIO;
@@ -37,6 +36,7 @@ class utils extends Factory
     public App       $app;
     public OSMgr     $OSMgr;
     public config    $config;
+    public plugins   $plugins;
     public ProcMgr   $procMgr;
     public libFileIO $libFileIO;
 
@@ -52,6 +52,37 @@ class utils extends Factory
     public array $socket_session  = [];
     public array $message_buffers = [];
 
+    const MAIN_TOOLSETS  = ['Browser', 'Collaborator', 'HttpFetcher', 'ImageMaker', 'Memory', 'OfficeSuite', 'System'];
+    const CHILD_TOOLSETS = ['Browser', 'HttpFetcher', 'OfficeSuite', 'System'];
+
+    const MAIN_SANDBOX_METHODS = [
+        'cleanContext',
+        'loadSkill',
+        'notification',
+        'readFile',
+        'editFile',
+        'copyFile',
+        'deleteFile',
+        'searchFiles',
+        'listDirectory',
+        'createDirectory',
+        'copyDirectory',
+        'deleteDirectory'
+    ];
+
+    const CHILD_SYSTEM_METHODS = [
+        'loadSkill',
+        'readFile',
+        'editFile',
+        'copyFile',
+        'deleteFile',
+        'searchFiles',
+        'listDirectory',
+        'createDirectory',
+        'copyDirectory',
+        'deleteDirectory'
+    ];
+
     /**
      * @throws \ReflectionException
      */
@@ -60,6 +91,7 @@ class utils extends Factory
         $this->app       = App::new();
         $this->OSMgr     = OSMgr::new();
         $this->config    = config::new();
+        $this->plugins   = plugins::new($this);
         $this->procMgr   = ProcMgr::new('socket');
         $this->libFileIO = libFileIO::new();
 
@@ -427,149 +459,118 @@ class utils extends Factory
     }
 
     /**
-     * @param string $dirname
-     * @param string $module
-     * @param array  $tool_names
+     * @param string $name
+     * @param array  $required
      *
      * @return array
-     * @throws \ReflectionException
      */
-    public function fetchToolset(string $dirname, string $module = '', array $tool_names = []): array
+    public function loadConfig(string $name, array $required = []): array
     {
-        $skills   = [];
-        $dir_list = [];
-        $dirname  = strtr($dirname, ['\\' => DIRECTORY_SEPARATOR, '/' => DIRECTORY_SEPARATOR]);
+        $conf_file = $this->config->config_path . DIRECTORY_SEPARATOR . $name . '.json';
 
-        if ('' !== $module) {
-            $dir_list[] = [
-                'name'          => $module,
-                'absolute_path' => $this->app->root_path . DIRECTORY_SEPARATOR . $dirname . DIRECTORY_SEPARATOR . $module
-            ];
-        } else {
-            $contents = $this->libFileIO->getDirContents($this->app->root_path . DIRECTORY_SEPARATOR . $dirname);
-
-            foreach ($contents as $item) {
-                if ($item['is_file']) {
-                    continue;
-                }
-
-                $dir_list[] = [
-                    'name'          => $item['name'],
-                    'absolute_path' => $item['absolute_path']
-                ];
-            }
-
-            unset($contents);
+        if (!is_file($conf_file) || !is_readable($conf_file)) {
+            throw new \RuntimeException('Missing config file: ' . $conf_file);
         }
 
-        foreach ($dir_list as $path) {
-            $json_file = $path['absolute_path'] . DIRECTORY_SEPARATOR . 'module.json';
-            $meta_file = $path['absolute_path'] . DIRECTORY_SEPARATOR . 'skills.php';
+        $conf_data = json_decode(file_get_contents($conf_file), true);
 
-            if (!is_file($json_file) || !is_file($meta_file)) {
-                continue;
-            }
+        if (!is_array($conf_data)) {
+            throw new \RuntimeException('Config file corrupted: ' . $conf_file);
+        }
 
-            $json_data = json_decode(file_get_contents($json_file), true);
-
-            if (
-                !is_array($json_data)
-                || !isset($json_data['entry'])
-                || !isset($json_data['name'])
-                || $json_data['name'] !== $path['name']
-            ) {
-                continue;
-            }
-
-            if (
-                isset($json_data['config'])
-                && '' !== $json_data['config']
-                && !is_file($this->config->config_path . DIRECTORY_SEPARATOR . $json_data['config'])
-            ) {
-                continue;
-            }
-
-            $namespace = '\\' . strtr($dirname, DIRECTORY_SEPARATOR, '\\') . '\\' . $json_data['name'];
-
-            try {
-                $metadata = ($namespace . '\\skills')::META;
-
-                if ([] !== $tool_names) {
-                    $metadata = array_filter(
-                        $metadata,
-                        function (array $item) use ($tool_names): bool
-                        {
-                            return in_array($item['name'] ?? $item['function']['name'], $tool_names, true);
-                        }
-                    );
-                }
-
-                foreach ($metadata as $index => $item) {
-                    if (isset($item['name'])) {
-                        $metadata[$index]['name'] = $json_data['name'] . '-' . $item['name'];
-                    } else {
-                        $metadata[$index]['function']['name'] = $json_data['name'] . '-' . $item['function']['name'];
-                    }
-                }
-
-                $skills[] = [
-                    'name'  => $json_data['name'],
-                    'meta'  => array_values($metadata),
-                    'class' => $namespace . '\\' . strstr($json_data['entry'], '.', true)
-                ];
-            } catch (\Throwable $throwable) {
-                Error::new()->exceptionHandler($throwable, false, false);
-                unset($throwable);
+        foreach ($required as $key) {
+            if (!isset($conf_data[$key]) || '' === $conf_data[$key]) {
+                throw new \RuntimeException('Missing config key: ' . $key . ' in: ' . $conf_file);
             }
         }
 
-        unset($dirname, $module, $tool_names, $dir_list, $item, $path, $json_file, $meta_file, $json_data, $namespace, $metadata, $index);
-        return $skills;
+        unset($name, $required, $conf_file, $key);
+        return $conf_data;
     }
 
     /**
-     * @param string $dirname
+     * @param bool $child
      *
+     * @return array
+     */
+    public function fetchPlugins(bool $child = false): array
+    {
+        $tools    = [];
+        $reserved = [];
+        $plugins  = $this->plugins->scan();
+        $sandbox  = $this->config->agent_config['sandbox_mode'] ?? true;
+        $allowed  = !$child ? self::MAIN_TOOLSETS : self::CHILD_TOOLSETS;
+
+        foreach ($plugins as $id => $plugin) {
+            if (!$plugin['loadable'] || '' === $plugin['tool_class']) {
+                continue;
+            }
+
+            $methods = [];
+
+            if (str_starts_with($id, 'toolsets:')) {
+                $reserved[strtolower($plugin['name'])] = true;
+
+                if (!in_array($plugin['name'], $allowed, true)) {
+                    continue;
+                }
+
+                if ('System' === $plugin['name']) {
+                    $methods = match (true) {
+                        $child => self::CHILD_SYSTEM_METHODS,
+                        $sandbox => self::MAIN_SANDBOX_METHODS,
+                        default => []
+                    };
+                }
+            } elseif (isset($reserved[strtolower($plugin['name'])])) {
+                continue;
+            }
+
+            $tool = $this->readToolset($plugin, $methods);
+
+            if ([] !== $tool['meta']) {
+                $tools[] = $tool;
+            }
+        }
+
+        unset($child, $reserved, $plugins, $sandbox, $allowed, $id, $plugin, $methods, $tool);
+        return $tools;
+    }
+
+    /**
      * @return string
      */
-    public function fetchSkills(string $dirname): string
+    public function fetchSkills(): string
     {
-        $skills   = [];
-        $dir_list = $this->libFileIO->getDirContents($this->app->root_path . DIRECTORY_SEPARATOR . $dirname);
+        $skills  = [];
+        $plugins = $this->plugins->scan();
 
-        foreach ($dir_list as $item) {
-            if ($item['is_file']) {
+        foreach ($plugins as $id => $plugin) {
+            if (!str_starts_with($id, 'skills:') || !$plugin['loadable'] || [] === $plugin['skill_meta']) {
                 continue;
             }
 
-            $md_file = $item['absolute_path'] . DIRECTORY_SEPARATOR . 'SKILL.md';
-
-            if (!is_file($md_file)) {
-                continue;
-            }
-
-            $md_meta = $this->getSkillMeta($md_file);
-
-            if (!isset($md_meta['skill_name']) || $md_meta['skill_name'] !== $item['name']) {
-                continue;
-            }
-
-            $md_meta['resource'] = [];
+            $resources  = [];
+            $skill_meta = $plugin['skill_meta'];
 
             foreach (['requirements.txt', 'package.json', 'scripts/', 'references/', 'examples/', 'assets/'] as $value) {
-                $full_path = $item['absolute_path'] . DIRECTORY_SEPARATOR . $value;
+                $full_path = $plugin['dir'] . DIRECTORY_SEPARATOR . $value;
 
                 if (is_dir($full_path) || is_file($full_path)) {
-                    $md_meta['resource'][] = $value;
+                    $resources[] = $value;
                 }
             }
 
-            $skills[] = $md_meta;
+            if ([] !== $resources) {
+                $skill_meta['resources'] = $resources;
+            }
+
+            $skills[] = $skill_meta;
         }
 
         $prompt = $this->getSkillPrompt($skills);
 
-        unset($dirname, $skills, $dir_list, $item, $md_file, $md_meta, $value, $full_path);
+        unset($skills, $id, $plugin, $resources, $skill_meta, $value, $full_path);
         return $prompt;
     }
 
@@ -703,8 +704,8 @@ class utils extends Factory
                 $list .= ' [适用场景：' . $triggers . ']';
             }
 
-            if ([] !== $meta['resource']) {
-                $list .= ' [依赖及资源：' . implode('、', $meta['resource']) . ']';
+            if (isset($meta['resources']) && [] !== $meta['resources']) {
+                $list .= ' [依赖及资源：' . implode('、', $meta['resources']) . ']';
             }
 
             $list .= PHP_EOL;
@@ -792,7 +793,7 @@ class utils extends Factory
         $prompts[] = '  4. 补全：命中后按记忆日期`date`读当日`misc`和`daily`补全（同读取规则），不足再搜。';
         $prompts[] = '  5. 约束：同条件勿重复。';
 
-        $skills = $this->fetchSkills('skills');
+        $skills = $this->fetchSkills();
         if ('' !== $skills) {
             $prompts[] = '';
             $prompts[] = '## 技能';
@@ -871,7 +872,7 @@ class utils extends Factory
         $prompts[] = '- 失败处理：工具失败修正后重试，最多2次；仍失败如实说明。';
         $prompts[] = '- 执行：目标达成即停，禁止重复调用。';
 
-        $skills = $this->fetchSkills('skills');
+        $skills = $this->fetchSkills();
         if ('' !== $skills) {
             $prompts[] = '';
             $prompts[] = '## 技能';
@@ -1061,5 +1062,40 @@ class utils extends Factory
         fflush(STDOUT);
 
         unset($title, $content, $level, $debug_level, $debug_content);
+    }
+
+    /**
+     * @param array $plugin
+     * @param array $allowed
+     *
+     * @return array
+     */
+    private function readToolset(array $plugin, array $allowed): array
+    {
+        $tool_meta = [];
+        $tool_name = $plugin['name'];
+        $namespace = substr($plugin['tool_class'], 0, strrpos($plugin['tool_class'], '\\'));
+        $meta_data = ($namespace . '\\skills')::META;
+
+        foreach ($meta_data as $item) {
+            $method = $item['name'] ?? $item['function']['name'] ?? '';
+
+            if ('' === $method || ([] !== $allowed && !in_array($method, $allowed, true))) {
+                continue;
+            }
+
+            if (isset($item['name'])) {
+                $item['name'] = $tool_name . '-' . $method;
+            } else {
+                $item['function']['name'] = $tool_name . '-' . $method;
+            }
+
+            $tool_meta[] = $item;
+        }
+
+        $result = ['name' => $tool_name, 'meta' => $tool_meta, 'class' => $plugin['tool_class']];
+
+        unset($plugin, $allowed, $tool_meta, $tool_name, $namespace, $meta_data, $item, $method);
+        return $result;
     }
 }

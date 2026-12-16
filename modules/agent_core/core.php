@@ -97,7 +97,8 @@ final class core extends Factory
      */
     public function resetSkills(): void
     {
-        $this->llm_tools = [];
+        $this->agent_tools = [];
+        $this->llm_tools   = [];
     }
 
     /**

@@ -41,6 +41,85 @@ class message extends Factory
     /**
      * @param array $data_content
      *
+     * @return array
+     */
+    public function process_plugin(array $data_content): array
+    {
+        $id      = $data_content['id'] ?? '';
+        $act     = $data_content['act'] ?? 'unknown';
+        $plugins = $this->utils->plugins;
+
+        $content = [
+            'act'       => $act,
+            'requestId' => $data_content['requestId'] ?? '',
+            'id'        => $id
+        ];
+
+        try {
+            switch ($act) {
+                case 'list':
+                    $result      = [];
+                    $plugin_list = $plugins->listPlugins();
+
+                    foreach ($plugin_list as $item) {
+                        $result[] = [
+                            'id'          => $item['id'],
+                            'name'        => $item['name'],
+                            'kind'        => $item['type'],
+                            'version'     => $item['version'],
+                            'description' => $item['description'],
+                            'author'      => $item['author'],
+                            'enabled'     => $item['enabled'],
+                            'toggleable'  => $item['switchable'],
+                            'config'      => $item['config_mode'],
+                            'configured'  => $item['configured']
+                        ];
+                    }
+
+                    unset($plugin_list, $item);
+                    break;
+
+                case 'toggle':
+                    $result = $plugins->toggle($id, $data_content['enabled']);
+                    break;
+
+                case 'getConfig':
+                case 'getDefaultConfig':
+                    $result = ['config' => (object)$plugins->$act($id)];
+                    break;
+
+                case 'saveConfig':
+                    $result = $plugins->saveConfig($id, $data_content['data']);
+                    unset($result['path']);
+                    break;
+
+                case 'getDoc':
+                    $result = ['doc' => $plugins->getDoc($id)];
+                    break;
+
+                default:
+                    $result = ['error' => '不支持的插件操作'];
+            }
+        } catch (\Throwable $throwable) {
+            $result = ['error' => $throwable->getMessage()];
+            unset($throwable);
+        }
+
+        if (isset($result['error'])) {
+            $content['status'] = 'error';
+            $content['error']  = $result['error'];
+        } else {
+            $content['status']  = 'success';
+            $content['content'] = $result;
+        }
+
+        unset($data_content, $id, $act, $plugins, $result);
+        return ['need_llm' => false, 'content' => $content];
+    }
+
+    /**
+     * @param array $data_content
+     *
      * @return array|string[]
      * @throws \ReflectionException
      * @throws \Exception

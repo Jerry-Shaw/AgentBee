@@ -310,7 +310,7 @@ class go extends Factory
         if ([] === $message_lines) {
             $this->core->utils->wait_until  = [];
             $this->core->utils->wait_status = [];
-            $this->core->utils->debug('System', 'Pipe freed!.', 'trace');
+            $this->core->utils->debug('System', 'Pipe freed!.', 'debug');
             return;
         }
 

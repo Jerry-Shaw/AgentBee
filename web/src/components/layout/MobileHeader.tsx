@@ -31,14 +31,13 @@ export function MobileHeader({
   onOpenSettings,
   onCloseSubView,
 }: MobileHeaderProps) {
-  const { sessions: sessionStore, agent, plugins: pluginStore } = getAppStores();
+  const { sessions: sessionStore, agent } = getAppStores();
   const t = useLabels();
 
   const sessions = useStore(sessionStore.store, (state) => state.sessions);
   const activeSessionId = useStore(sessionStore.store, (state) => state.activeSessionId);
   const streamingSessionIds = useStore(agent.store, (state) => state.streamingSessionIds);
   const connectionState = useStore(agent.store, (state) => state.connectionState);
-  const pluginMode = useStore(pluginStore.store, (state) => state.mode);
   const experts = useSubAgentSummaries();
 
   const active = sessions.find((session) => session.id === activeSessionId);
@@ -55,7 +54,7 @@ export function MobileHeader({
 
   return (
     <header className="shrink-0 border-b border-line pt-[env(safe-area-inset-top)]">
-      <div className="flex h-10 items-center gap-1 px-1.5">
+      <div className="relative flex h-10 items-center gap-1 px-1.5">
         {subViewOpen ? (
           <Button
             size="icon-lg"
@@ -94,16 +93,16 @@ export function MobileHeader({
               {connectionState === 'connected' ? t.connected : connectionState === 'connecting' || connectionState === 'retrying' ? t.connecting : t.notConnected}
             </span>
           </div>
+        ) : pluginsOpen ? (
+          <div className="flex-1">
+            <span className="absolute inset-x-28 top-1/2 -translate-y-1/2 truncate text-center text-base font-medium text-fg">{title}</span>
+          </div>
         ) : <div className="flex min-w-0 flex-1 flex-col items-start">
           <span className="w-full truncate text-sm font-medium text-fg" title={title}>
             {title}
           </span>
           <span className="flex w-full items-center gap-1 truncate text-3xs text-fg-muted">
-            {settingsOpen ? (
-              t.settingsSubtitle
-            ) : pluginsOpen ? (
-              (pluginMode === 'live' ? `${t.pluginsSubtitle} · ${t.pluginLiveBadge}` : t.pluginsSubtitle)
-            ) : null}
+            {t.settingsSubtitle}
           </span>
         </div>}
 

@@ -673,6 +673,8 @@ class utils extends Factory
             'skill_name'  => $skill_name,
             'description' => $description,
             'triggers'    => $triggers,
+            'version'     => trim($md_data['version'][0] ?? ''),
+            'author'      => trim($md_data['author'][0] ?? '')
         ];
 
         unset($md_path, $content, $parts, $md_data, $curr_key, $value, $skill_name, $description, $triggers);

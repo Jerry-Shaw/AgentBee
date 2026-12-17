@@ -130,7 +130,7 @@ export function PluginsView() {
                 onChange={(event) => setQuery(event.target.value)}
                 placeholder={t.pluginSearchPlaceholder}
                 aria-label={t.pluginSearchPlaceholder}
-                className="h-8 pl-8 pr-7 text-xs mobile:h-9! mobile:text-lg"
+                className="h-8 pl-8 pr-7 text-xs mobile:h-9! mobile:text-lg mobile:placeholder:text-sm!"
               />
               {query ? (
                 <button
@@ -250,7 +250,7 @@ function PluginCard({
           <span className="min-w-0 flex-1">
             <span className="flex flex-wrap items-center gap-1.5">
               <strong className="truncate text-sm font-medium text-fg">{plugin.name}</strong>
-              <span className="font-mono text-2xs tabular-nums text-fg-faint">{plugin.version && `v${plugin.version}`}</span>
+              <span className="font-mono text-2xs tabular-nums text-fg-faint">{plugin.version || 'unknown'}</span>
               <span className="rounded-sm border border-line px-1.5 py-px font-mono text-3xs text-fg-muted">
                 {plugin.kind === 'skill' ? t.pluginSkills : t.pluginToolsets}
               </span>

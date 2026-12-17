@@ -119,7 +119,7 @@ export function PluginDetailPanel({ plugin }: { plugin: PluginItem }) {
                 </span>
               </MetaRow>
               <MetaRow label={t.version}>
-                <span className="font-mono text-2xs tabular-nums text-fg">{plugin.version && `v${plugin.version}`}</span>
+                <span className="font-mono text-2xs tabular-nums text-fg">{plugin.version || 'unknown'}</span>
               </MetaRow>
               <MetaRow label={t.pluginStatusHeading}>
                 <span className="inline-flex items-center gap-1.5 font-mono text-2xs text-fg">
@@ -239,7 +239,7 @@ export function PluginDetailPanel({ plugin }: { plugin: PluginItem }) {
               </div>
             ) : docState?.loaded ? (
               docState.content.trim()
-                ? <MarkdownView text={docState.content} />
+                ? <MarkdownView text={docState.content.replace(/^(\uFEFF?---[ \t]*\r?\n)([\s\S]*?)\r?\n---[ \t]*(?=\r?\n|$)/, (_, _open, meta: string) => `~~~yaml\n${meta}\n~~~\n`)} />
                 : <p className="py-8 text-center text-xs text-fg-faint">{t.pluginDocEmpty}</p>
             ) : null}
           </TabsContent>
@@ -260,7 +260,7 @@ export function PluginDetailSheet({ open, onClose }: { open: boolean; onClose: (
     <Sheet open={open && Boolean(plugin)} onOpenChange={(next) => { if (!next) onClose(); }}>
       <SheetContent
         side="right"
-        title={plugin ? `${plugin.name} · v${plugin.version}` : t.plugins}
+        title={plugin ? `${plugin.name} · ${plugin.version || 'unknown'}` : t.plugins}
         className="w-full"
       >
         {plugin ? <PluginDetailPanel plugin={plugin} /> : null}

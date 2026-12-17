@@ -76,7 +76,7 @@ export function PluginsView() {
       <div className="mx-auto grid w-full max-w-[54rem] gap-3">
         {/* 顶部分类 + 搜索 + 刷新工具条 */}
         <div className="flex flex-wrap items-center justify-between gap-2 mobile:gap-1.5">
-          <div className="flex flex-wrap items-center gap-1.5 mobile:w-full">
+          <div className="flex flex-wrap items-center gap-1.5 mobile:contents">
             <Tabs
               value={kindFilter}
               onValueChange={(value) => setKindFilter(value as KindFilter)}
@@ -105,7 +105,7 @@ export function PluginsView() {
                 onClick={() => setOnlyNeedsConfig((prev) => !prev)}
                 className={cn(
                   'inline-flex h-[30px] items-center gap-1.5 rounded-sm border px-2 text-xs transition-colors',
-                  'mobile:h-[30px] mobile:px-2',
+                  'mobile:h-9! mobile:shrink-0 mobile:whitespace-nowrap mobile:px-2',
                   onlyNeedsConfig
                     ? 'border-line-strong bg-card-muted text-fg'
                     : 'border-line bg-transparent text-fg-muted hover:bg-card-muted/60 hover:text-fg',
@@ -118,7 +118,7 @@ export function PluginsView() {
             ) : null}
           </div>
 
-          <div className="flex min-w-0 flex-1 items-center justify-end gap-1.5 sm:max-w-[260px] mobile:w-full mobile:max-w-none">
+          <div className="flex min-w-0 flex-1 items-center justify-end gap-1.5 sm:max-w-[260px] mobile:max-w-none">
             <div className="relative min-w-0 flex-1">
               <Search
                 size={13}

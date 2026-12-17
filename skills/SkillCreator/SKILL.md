@@ -1,8 +1,11 @@
 ---
 name: SkillCreator
-description: 将业务目标整理为可执行、可验证的技能或内部工具，并负责创建、检查、修正和优化相关文件。
+author: 秋水之冰
+version: 3.3.0
+description: 将业务目标整理为可执行、可验证的技能或内部工具，支持创建、检查、修正和优化，也可将外部技能适配并安装到蜂小秘。
 triggers:
   - 创建技能
+  - 安装技能
   - 检查技能
   - 修正技能
   - 优化技能
@@ -11,9 +14,9 @@ triggers:
   - 检查工具模块
   - 优化工具模块
   - create skill
+  - install skill
   - create tool module
   - optimize SKILL.md
-version: "3.2.1"
 ---
 
 # SkillCreator – 技能与工具开发规范
@@ -34,6 +37,8 @@ version: "3.2.1"
 接到任务后第一件事，回答这个问题：**这次要交付的东西属于下面四种形态中的哪一种？** 判定后据此锁定加载单元、调用方式与要执行的模块。
 
 - 形态未定时，最多向用户提 3 个方案，每个写明差异、风险、推荐项；用户未选定，不进入实现。
+
+- **安装技能（install skill）**：先读源技能说明、脚本与依赖 → 按下列四种形态选路 → 沿 A→E 逐步将原流程与调用方式转换为蜂小秘支持的技能描述或工具接口 → 验证通过后再交付。无法映射的能力先列出差异并确认，不得静默省略。
 
 **形态①：纯技能**（流程 / 规范 / 判断规则 / 质量标准）
 - 识别信号 → 要交付的是"怎么做"的规则，不调用新代码能力。
@@ -94,16 +99,17 @@ version: "3.2.1"
 
 **文件规范**
 - 编码 UTF-8；首行独占一行的 `---`，YAML 结束标记同样独占一行；正文起点在结束标记后空一行。
-- 顶层字段至少 `name`、`description`、`triggers`、`version`；正文标题以 YAML `name` 开头；触发词只覆盖适用请求。
+- 顶层字段至少 `name`、`author`、`version`、`description`、`triggers`；正文标题以 YAML `name` 开头；触发词只覆盖适用请求。
 
 ```yaml
 ---
 name: SkillName
+author: 蜂小秘
+version: 1.0.0
 description: 一句话说明处理对象、能力与产出。
 triggers:
   - 中文触发词
   - English trigger
-version: "1.0.0"
 ---
 
 # SkillName – 技能说明
@@ -186,7 +192,7 @@ php modules/agent_bee.php -c=<ModuleName>/<method> [-d=<JSON对象>] [-f=<JSON�
 ```
 
 - `-c` → 模块名/方法名；`-d` → 顶层 JSON，≤24KB；`-f` → 顶层 JSON 文件绝对路径；`-r=json` → 机器解析输出；顶层键合并，`-d` 优先。
-- 方括号可选，不作为实参传入；用入口脚本绝对路径，或把工作目录设为 AgentBee 根目录。
+- 方括号可选，不作为实参传入；用入口脚本绝对路径，或把工作目录设为 蜂小秘 根目录。
 - 每个参数一个独立 `argv` 项，不额外包裹 shell 引号；`-d` 与 `-f` 可单独或组合使用；`-f` 同名键丢弃，不深度合并。
 - 小参数进 `-d`；长文本、列表、复杂对象进 `-f`；超上限必须走文件；调用前自查 JSON，不依赖无效输入的回退行为。
 - `examples/Calculator/` 不是已加载模块，命令示例中的路径与模块名必须替换为实际值。
@@ -194,7 +200,7 @@ php modules/agent_bee.php -c=<ModuleName>/<method> [-d=<JSON对象>] [-f=<JSON�
 argv 示例（样板 `add(int $a, int $b)`）：
 ```json
 [
-  "<AgentBee根目录>/modules/agent_bee.php",
+  "<Agent Root>/modules/agent_bee.php",
   "-c=<ModuleName>/add",
   "-d={\"a\":12,\"b\":30}",
   "-r=json"
@@ -204,7 +210,7 @@ argv 示例（样板 `add(int $a, int $b)`）：
 
 ### 4.4 配置文件（形态③④有配置依赖时读这节）
 
-**适用**：AgentBee 技能与内部工具；外部工具用其真实配置机制。
+**适用**：蜂小秘 技能与内部工具；外部工具用其真实配置机制。
 
 **无配置依赖** → 跳过本节：不加载 `config` 类、不声明 `module.json.config`、不建配置材料。维护既有能力时不得据此删除其他用途代码。
 

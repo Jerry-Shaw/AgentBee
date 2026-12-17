@@ -1,14 +1,10 @@
 {
   "name": "Browser",
-  "version": "2.1.0",
-  "description": "Browser automation via Chrome/Edge DevTools Protocol.",
   "author": "秋水之冰",
-  "email": "27206617@qq.com",
+  "version": "2.1.0",
+  "description": "通过 Chrome/Edge DevTools Protocol 控制浏览器，完成页面导航、DOM 操作、点击输入、截图和网络监听等自动化任务。",
   "entry": "go.php",
   "config": "Browser.json",
   "repo": "",
-  "dependencies": {},
-  "requires": {
-    "php": ">=8.1"
-  }
+  "email": "27206617@qq.com"
 }

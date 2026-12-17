@@ -1,13 +1,9 @@
 {
   "name": "Memory",
+  "author": "AgentBee",
   "version": "2.0.0",
-  "description": "SQLite-based four-layer memory management: system, important, daily, misc (with TTL), plus task scheduling and full-text search (FTS5).",
-  "author": "agent self-developed",
-  "email": "",
+  "description": "基于SQLite的四层记忆管理，涵盖系统、重要、日常和带TTL的杂项记忆，并支持任务调度与全文搜索。",
   "entry": "go.php",
   "repo": "",
-  "dependencies": {},
-  "requires": {
-    "php": ">=8.1"
-  }
+  "email": ""
 }

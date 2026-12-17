@@ -1,13 +1,9 @@
 {
   "name": "Collaborator",
-  "version": "2.0.0",
-  "description": "Collaborator tool placeholders. Methods are intercepted by procWorker and forwarded to the main process for actual execution. No business logic here — purely transparent pass-through declarations.",
   "author": "秋水之冰",
-  "email": "27206617@qq.com",
+  "version": "2.0.0",
+  "description": "蜂小秘可自主召唤协作成员共同完成任务，各成员通过分工或辩论推进工作、在意见分歧中争论协调，从而多角度分析任务并产出更优结果。",
   "entry": "go.php",
   "repo": "",
-  "dependencies": {},
-  "requires": {
-    "php": ">=8.2"
-  }
+  "email": "27206617@qq.com"
 }

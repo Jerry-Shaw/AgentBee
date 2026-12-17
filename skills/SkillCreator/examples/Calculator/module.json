@@ -1,11 +1,8 @@
 {
   "name": "Calculator",
+  "author": "蜂小秘",
   "version": "1.0.0",
-  "description": "基础整数加减乘除工具模块，演示 AgentBee 同步内部工具的标准结构。",
-  "author": "AgentBee self developed",
+  "description": "基础整数加减乘除工具模块，演示同步内部工具的标准结构。",
   "entry": "go.php",
-  "dependencies": {},
-  "requires": {
-    "php": ">=8.1"
-  }
+  "email": ""
 }

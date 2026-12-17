@@ -1,13 +1,9 @@
 {
   "name": "OfficeSuite",
+  "author": "AgentBee",
   "version": "2.0.0",
-  "description": "Document processing module for reading and writing DOCX, XLSX, and PPTX files using native PHP (no external dependencies).",
-  "author": "agent self-developed",
-  "email": "",
+  "description": "基于原生PHP的文档处理模块，支持读写DOCX和XLSX，读取PPTX，无外部依赖。",
   "entry": "go.php",
   "repo": "",
-  "dependencies": {},
-  "requires": {
-    "php": ">=8.1"
-  }
+  "email": ""
 }

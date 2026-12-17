@@ -1,13 +1,9 @@
 {
   "name": "System",
-  "version": "4.0.2",
-  "description": "System-level tools: execute commands, file/dir operations (read/edit/copy/delete/directory), clean context, load skill, etc.",
   "author": "秋水之冰",
-  "email": "27206617@qq.com",
+  "version": "4.0.2",
+  "description": "系统级工具：执行命令，文件/目录操作（读取、编辑、复制、删除、列目录），清理上下文，加载技能等。",
   "entry": "go.php",
   "repo": "",
-  "dependencies": {},
-  "requires": {
-    "php": ">=8.1"
-  }
+  "email": "27206617@qq.com"
 }

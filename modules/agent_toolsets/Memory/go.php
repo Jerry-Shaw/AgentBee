@@ -600,12 +600,12 @@ class go extends Factory
     }
 
     /**
-     * @param int $create_ids
+     * @param array $create_ids
      *
      * @return array
      * @throws \ReflectionException
      */
-    public function get(int $create_ids): array
+    public function get(array $create_ids): array
     {
         $now_time = time();
         $memories = $this->libSQLite

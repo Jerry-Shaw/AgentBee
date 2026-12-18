@@ -143,7 +143,7 @@ class skills
                 'parameters'  => [
                     'type'       => 'object',
                     'properties' => [
-                        'create_ids' => ['type' => 'array', 'items' => ['type' => 'integer', 'minimum' => 0], 'description' => '记忆ID数组',],
+                        'create_ids' => ['type' => 'array', 'items' => ['type' => 'integer', 'minimum' => 1], 'description' => '记忆ID数组',],
                     ],
                     'required'   => ['create_ids'],
                 ],

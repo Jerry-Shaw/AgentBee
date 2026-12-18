@@ -138,6 +138,20 @@ class skills
         [
             'type'     => 'function',
             'function' => [
+                'name'        => 'get',
+                'description' => '按ID数组获取记忆详情（降序），仅限已知ID时调用。无匹配返空数组。',
+                'parameters'  => [
+                    'type'       => 'object',
+                    'properties' => [
+                        'create_ids' => ['type' => 'array', 'items' => ['type' => 'integer', 'minimum' => 0], 'description' => '记忆ID数组',],
+                    ],
+                    'required'   => ['create_ids'],
+                ],
+            ],
+        ],
+        [
+            'type'     => 'function',
+            'function' => [
                 'name'        => 'read',
                 'description' => '按层级数组、日期读取记忆，支持读取多个层级。返回data和匹配总数total或error。',
                 'parameters'  => [
@@ -178,7 +192,7 @@ class skills
             'type'     => 'function',
             'function' => [
                 'name'        => 'delete',
-                'description' => '永久删除已确认的记忆。非空create_ids优先且忽略其他条件；否则按指定范围删除。返回deleted或error。',
+                'description' => '永久删除已确认的记忆。非空记忆ID数组优先且忽略其他条件；否则按指定范围删除。返回deleted或error。',
                 'parameters'  => [
                     'type'       => 'object',
                     'properties' => [

@@ -600,6 +600,30 @@ class go extends Factory
     }
 
     /**
+     * @param int $create_ids
+     *
+     * @return array
+     * @throws \ReflectionException
+     */
+    public function get(int $create_ids): array
+    {
+        $now_time = time();
+        $memories = $this->libSQLite
+            ->table('agent_memory')
+            ->select('level', 'role', 'content', 'date_key AS date', 'create_id', 'session_id')
+            ->where(['create_id', $create_ids])
+            ->order(['create_id' => 'DESC'])
+            ->fetchAll();
+
+        foreach ($memories as &$item) {
+            $item['create_time'] = $this->formatMicroTime($item['create_id'], $now_time);
+        }
+
+        unset($create_ids, $now_time, $item);
+        return $memories;
+    }
+
+    /**
      * @param array  $levels
      * @param int    $date
      * @param int    $offset

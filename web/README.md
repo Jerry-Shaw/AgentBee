@@ -59,7 +59,7 @@ node scripts/build-standalone.mjs
 
 - 启动时尝试自动连接。连接成功后，浏览器在本机一起保存地址和 Token。更换地址或升级时无法确认旧凭据归属，需要重新输入 Token。
 - 会话与历史从服务端读取。当前页面在内存中保留消息，刷新后重新获取。首批读取 30 条，向上翻页每次读取 15 条。纯工具页会继续向前读取后整批显示。
-- 服务端未提供插件接口时，插件页显示本地预览。请勿在预览中输入真实凭据。实时读写要求见[插件协议](./PLUGIN_WS_PROTOCOL.md)。
+- 服务端插件接口加载失败或超时时，页面展示错误信息与重试按钮。实时读写要求见[插件协议](./PLUGIN_WS_PROTOCOL.md)。
 
 ### 文件结构
 
@@ -182,7 +182,7 @@ node scripts/build-standalone.mjs
 
 - The app tries to connect at startup. After a successful connection, the browser stores the URL and token together. Re-enter the token after changing the URL or when an upgrade cannot establish which URL owns the saved token.
 - The page keeps messages in memory and reloads sessions and history from the server on refresh. It requests 30 records initially and 15 per older page. Tool-only pages are fetched together and displayed as one batch.
-- Servers without a plugin handler show a local preview. Keep real credentials out of preview forms. See the [plugin protocol](./PLUGIN_WS_PROTOCOL.md) for live operations.
+- When the server plugin list fails to load or times out, the Plugins view shows an error with a retry action. See the [plugin protocol](./PLUGIN_WS_PROTOCOL.md) for live operations.
 
 ### Files
 

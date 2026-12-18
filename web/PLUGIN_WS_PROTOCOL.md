@@ -1,31 +1,34 @@
 # AgentBee 插件管理 WebSocket 协议
 
-当前 PHP 缺少 `process_plugin`，浏览器会在探测超时后展示内置插件预览。服务端按下述契约返回有效列表后，浏览器进入实时模式。预览编辑只保留在演示范围内。每次 WebSocket 建立后，浏览器重新探测曾打开过的插件目录，并重新读取当前选择的配置和文档。
+PHP 服务端已在 [message.php](../modules/agent_core/lib/message.php) 与 [plugins.php](../modules/agent_core/lib/plugins.php) 中实现 `process_plugin`。连接建立后，浏览器自动请求插件列表并进入实时模式；若列表加载失败或超时（默认 12 秒），界面展示错误提示与重试按钮，不再提供本地预览回退。
 
-## 1. 请求与响应
+每次新建 WebSocket 连接或重新登录后，浏览器会清空插件列表、配置草稿与文档缓存，并在连上后重新拉取实时列表。
 
-插件请求使用顶层 `type: "plugin"`。`content` 包含操作 `act`、每次请求独立生成的 `requestId` 以及操作参数。插件请求按连接处理，省略顶层 `sessionId`。
+## 1. 请求与响应信封
 
-成功与失败响应都在顶层回传相同的 `act`、`requestId`。除 `list` 外，各操作还需在顶层回传目录中的插件 `id`。`status` 表示本次请求的结果，`data.status` 表示插件状态。请求编号用于关联回复，权限由请求 WebSocket 的认证身份和服务器规则判断。
+- 插件请求使用顶层 `type: "plugin"`，省略顶层 `sessionId`。
+- `content` 包含操作 `act`、每次请求独立生成的 `requestId` 以及操作参数。
+- 服务端通过 [go.php](../modules/agent_core/go.php) 展平返回包，成功或失败均在顶层回传相同的 `type: "plugin"`、`act`、`requestId` 和 `id`（`list` 的 `id` 为空字符串或目标列表）。
+- 成功响应在 `content`（兼容旧测试中的 `data`）下返回业务载荷；失败响应设置 `status: "error"` 与 `error`。
+- **路由与业务字段隔离**：前端仅从响应外层信封（顶层或 `msg.content`）读取 `requestId` / `id`，不会把 `content.config` 内部的业务字段（如配置对象自身的 `id` 或 nested `config`）误当成协议路由字段或二次解包。
+- **保存前置约束**：在当前连接上，只有针对该插件成功收到过 `getConfig` 回包后，前端才开放编辑和 `saveConfig`；`getConfig` 失败后再调用 `getDefaultConfig` 只展示只读模板，不会授权覆盖保存。
 
 ```json
 {
   "type": "plugin",
   "act": "getConfig",
   "requestId": "p-config-1",
-  "id": "toolset:ImageMaker",
+  "id": "toolsets:ImageMaker",
   "status": "error",
   "error": "读取插件配置失败"
 }
 ```
 
-浏览器仅在回包对应当前连接中同一操作、请求编号和插件时更新详情。当前连接成功完成 `getConfig` 后，配置才可写入。为兼容旧式探测样例，浏览器在同一连接只发出过一次列表请求时仍识别无编号的 `list` 回复。新接入端统一回传编号。
-
 ## 2. 操作
 
 ### 2.1 `list`
 
-扫描 `modules/agent_toolsets/*` 和 `skills/*`，以工具集和技能的清单声明为准。返回插件元数据，空列表使用 `[]`。
+扫描 `modules/agent_toolsets/*` 和 `skills/*`，返回插件元数据数组（空列表为 `[]`）。PHP 返回 `id` 为 `toolsets:<Name>` / `skills:<Name>`。
 
 ```json
 { "type": "plugin", "content": { "act": "list", "requestId": "p-list-1" } }
@@ -36,53 +39,45 @@
   "type": "plugin",
   "act": "list",
   "requestId": "p-list-1",
+  "id": "",
   "status": "success",
-  "data": [
+  "content": [
     {
-      "id": "toolset:ImageMaker",
+      "id": "toolsets:ImageMaker",
       "name": "ImageMaker",
       "kind": "toolset",
       "version": "1.0.0",
       "description": "生成与编辑图片",
-      "path": "modules/agent_toolsets/ImageMaker",
-      "requiresPhp": ">=8.1",
-      "enabled": true,
+      "author": "秋水之冰",
+      "enabled": false,
       "toggleable": true,
-      "status": "needs_config",
-      "statusDetail": "config/ImageMaker.json",
-      "config_file": "ImageMaker.json",
-      "configConfigured": false,
-      "tools": [{ "name": "ImageMaker-create", "description": "生成图片" }]
+      "config": "required",
+      "configured": false
     },
     {
-      "id": "skill:SkillCreator",
+      "id": "skills:SkillCreator",
       "name": "SkillCreator",
       "kind": "skill",
       "version": "2.2.2",
       "description": "创建和检查技能",
-      "path": "skills/SkillCreator",
+      "author": "",
       "enabled": true,
       "toggleable": true,
-      "status": "active",
-      "hasDoc": true,
-      "triggers": ["创建技能"]
+      "config": "none",
+      "configured": true
     }
   ]
 }
 ```
 
-| 插件状态 | 含义 |
-|---|---|
-| `active` | 已启用且配置就绪 |
-| `needs_config` | 已启用，缺少配置文件或必填配置 |
-| `disabled` | 已禁用 |
-| `error` | 加载失败，细节见 `statusDetail` |
-
-浏览器兼容 `configFile` / `config_file`，以及 `configConfigured` / `config_configured`、`requiresPhp` / `requires_php`、`hasDoc` / `has_doc`。
+关键字段说明：
+- `kind`：`"toolset" | "skill"`（PHP `plugins::scan` 输出 `"toolsets"` 对应 `"toolset"`，`"skills"` 对应 `"skill"`）。
+- `config`：`"none" | "optional" | "required"`。
+- `configured`：`boolean`；当 `config === "required"` 且 `!configured` 时，服务端 [plugins.php](../modules/agent_core/lib/plugins.php) 也会返回 `enabled: false`。前端优先判断 `config === "required" && !configured`，状态展示为 `needs_config`（需先配置后开启），并在 `saveConfig` 成功保存之前阻止直接开启插件；`saveConfig` 成功后若插件原先处于未启用状态，会自动刷新列表以同步服务端 `enabled`。其余情况下 `!enabled` 展示为 `disabled`（已禁用），否则为 `active`（已启用）。
 
 ### 2.2 `toggle`
 
-更新已登记插件的启用状态，由服务端按权限及插件可启停属性校验。
+更新已登记插件的启用状态。核心插件（`toolsets:System`、`toolsets:Memory`）不可禁用。若启用一个未配置的插件，后端会先用默认模板初始化其配置。
 
 ```json
 {
@@ -90,7 +85,7 @@
   "content": {
     "act": "toggle",
     "requestId": "p-toggle-1",
-    "id": "toolset:Browser",
+    "id": "toolsets:Browser",
     "name": "Browser",
     "kind": "toolset",
     "enabled": false
@@ -103,15 +98,16 @@
   "type": "plugin",
   "act": "toggle",
   "requestId": "p-toggle-1",
-  "id": "toolset:Browser",
+  "id": "toolsets:Browser",
   "status": "success",
-  "data": { "enabled": false, "status": "disabled" }
+  "content": { "enabled": false, "configured": false }
 }
 ```
 
-### 2.3 `getConfig` 和 `getDefaultConfig`
+### 2.3 `getConfig` 与 `getDefaultConfig`
 
-`getConfig` 读取 `config/<configFile>`。插件尚未配置时，可以返回清单中的初始配置或空对象 `{}`，供用户首次编辑。`getDefaultConfig` 读取插件自带的默认模板，使用同样的请求及响应结构，`act` 换为 `getDefaultConfig`。默认模板应去除凭据。
+- `getConfig` 读取目标配置文件（已保存的 `config/<Name>.json` 或插件目录默认模板）；`getDefaultConfig` 读取插件自带默认模板。
+- 返回载荷放在 `content.config` 中（必须是 JSON 对象）。
 
 ```json
 {
@@ -119,7 +115,7 @@
   "content": {
     "act": "getConfig",
     "requestId": "p-config-1",
-    "id": "toolset:ImageMaker",
+    "id": "toolsets:ImageMaker",
     "name": "ImageMaker",
     "kind": "toolset"
   }
@@ -131,9 +127,9 @@
   "type": "plugin",
   "act": "getConfig",
   "requestId": "p-config-1",
-  "id": "toolset:ImageMaker",
+  "id": "toolsets:ImageMaker",
   "status": "success",
-  "data": {
+  "content": {
     "config": {
       "org_id": "",
       "api_url": "https://api.openai.com",
@@ -147,7 +143,7 @@
 
 ### 2.4 `saveConfig`
 
-请求的 `data` 是 JSON 对象。根据服务器插件清单解析目标配置文件，在允许的目录内完成写入。采用脱敏占位符时，写入端应识别占位符并保留已有凭据，收到显式的新值时才更新凭据。回执只包含配置结果和插件状态。
+请求的 `data` 必须是非空 JSON 对象。后端校验并写入目标配置文件，随后热重载 OpenAI / 工具集配置。
 
 ```json
 {
@@ -155,7 +151,7 @@
   "content": {
     "act": "saveConfig",
     "requestId": "p-save-1",
-    "id": "toolset:ImageMaker",
+    "id": "toolsets:ImageMaker",
     "name": "ImageMaker",
     "kind": "toolset",
     "data": { "api_url": "https://api.openai.com", "api_key": "<new-key>" }
@@ -168,15 +164,15 @@
   "type": "plugin",
   "act": "saveConfig",
   "requestId": "p-save-1",
-  "id": "toolset:ImageMaker",
+  "id": "toolsets:ImageMaker",
   "status": "success",
-  "data": { "status": "active", "configConfigured": true }
+  "content": { "configured": true }
 }
 ```
 
 ### 2.5 `getDoc`
 
-读取已登记技能的 `SKILL.md`，并校验解析后的路径属于 `skills/`。空文档用 `data.doc: ""` 表示成功。文件读取失败使用错误回包。
+读取插件或技能目录中的 `SKILL.md`。无文档时返回 `{ "doc": "" }`，读取失败返回错误包。
 
 ```json
 {
@@ -184,7 +180,7 @@
   "content": {
     "act": "getDoc",
     "requestId": "p-doc-1",
-    "id": "skill:SkillCreator",
+    "id": "skills:SkillCreator",
     "name": "SkillCreator",
     "kind": "skill"
   }
@@ -196,60 +192,14 @@
   "type": "plugin",
   "act": "getDoc",
   "requestId": "p-doc-1",
-  "id": "skill:SkillCreator",
+  "id": "skills:SkillCreator",
   "status": "success",
-  "data": { "doc": "# SkillCreator\n..." }
+  "content": { "doc": "# SkillCreator\n..." }
 }
 ```
 
-## 3. PHP 接入
+## 3. 服务端实现参考与已知待核对事项
 
-[go.php](../modules/agent_core/go.php) 根据 `type` 构造 `process_<type>` 方法名，传入请求的 `content` 与顶层 `sessionId`。非模型操作返回 `need_llm => false`，将 WebSocket 回包的其余字段放进 PHP 返回值的 `content`。派发器通过 `['type' => $result['type'] ?? $data['type']] + $result['content']` 展平响应。
-
-以下骨架放在 [message.php](../modules/agent_core/lib/message.php) 中。目录、权限、路径和写入校验由相应处理函数实现。
-
-```php
-public function process_plugin(array $data_content, string $session_id = ''): array
-{
-    $act = (string) ($data_content['act'] ?? '');
-    $id = (string) ($data_content['id'] ?? '');
-    $content = [
-        'act' => $act,
-        'requestId' => (string) ($data_content['requestId'] ?? ''),
-    ];
-
-    if ('list' !== $act) {
-        $content['id'] = $id;
-    }
-
-    try {
-        $payload = match ($act) {
-            'list' => $this->listPlugins(),
-            'toggle' => $this->togglePlugin($data_content),
-            'getConfig' => ['config' => (object) $this->getPluginConfig($id, false)],
-            'getDefaultConfig' => ['config' => (object) $this->getPluginConfig($id, true)],
-            'saveConfig' => $this->savePluginConfig($data_content),
-            'getDoc' => ['doc' => $this->getPluginDoc($id)],
-            default => throw new \InvalidArgumentException('Unsupported plugin action'),
-        };
-        $content += ['status' => 'success', 'data' => $payload];
-    } catch (\Throwable $error) {
-        $content += ['status' => 'error', 'error' => 'Plugin request failed'];
-    }
-
-    return ['need_llm' => false, 'type' => 'plugin', 'content' => $content];
-}
-```
-
-接入时将 `plugin` 从 [go.php](../modules/agent_core/go.php) 中带 `sessionId` 的请求广播中排除，包括客户端意外携带 `sessionId` 的情况。派发前按当前 `$socket_id` 校验插件操作权限，处理函数根据服务器清单校验目标和路径。回复只发往发起请求的 WebSocket。[core.php](../modules/agent_core/core.php) 的 `sendMessage($response)` 会向所有就绪客户端广播。
-
-对 `plugin` 的单客户端分支放在展平 `$response` 后、现有广播及按 `act` 进入全局命令分支前。处理完插件响应即返回。原有 `setting/saveConfig` 继续负责全局模型重载。
-
-```php
-$response = ['type' => $result['type'] ?? $data['type']] + $result['content'];
-
-if ('plugin' === $response['type']) {
-    $this->core->sendMessage($response, [$socket_id => 'ready']);
-    return;
-}
-```
+- 当前服务端入口在 [message.php](../modules/agent_core/lib/message.php) 的 `process_plugin()` 与 [plugins.php](../modules/agent_core/lib/plugins.php)，由 [go.php](../modules/agent_core/go.php) 展平并调用 `$this->core->sendMessage($response)`。
+- **单播建议（待服务端核对）**：当前 `go.php` 第 553 行对非 LLM 非流式回复默认调用 `$this->core->sendMessage($response)`（会发给所有就绪客户端），建议服务端针对 `type === 'plugin'` 限定仅向当前发起请求的 `[$socket_id => 'ready']` 发送，避免将配置回包广播给其他在线客户端。
+- **写盘失败反馈（待服务端核对）**：`config::writeJson()` 失败时若返回错误或 `-1`，`plugins::saveConfig()` / `plugins::toggle()` 当前仍直接返回成功结构，建议服务端校验写盘字节数并在失败时抛出异常返回错误。

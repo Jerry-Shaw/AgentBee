@@ -138,6 +138,7 @@ export interface WsAgentState {
   /** 正在流式输出的会话 id：侧栏打「生成中」标记，但不阻止切换。 */
   streamingSessionIds: string[];
   connectionState: ConnectionState;
+  logoutRevision: number;
 }
 
 export interface WsAgentOptions {
@@ -157,6 +158,7 @@ export interface WsAgentOptions {
   onPluginMessage?: (act: string, content: unknown, msg: ServerMessage) => void;
   onMemoryMessage?: (act: string, msg: ServerMessage) => void;
   onSessionMessage?: (act: string, msg: ServerMessage) => void;
+  onLoggedOut?: () => void;
   registerSession: () => void;
   scheduleCreateSession: () => void;
 }
@@ -183,6 +185,7 @@ export function createWsAgent(options: WsAgentOptions) {
     hasPendingTurns: false,
     streamingSessionIds: [],
     connectionState: 'idle',
+    logoutRevision: 0,
   }));
 
   const st = () => store.getState();
@@ -433,8 +436,12 @@ export function createWsAgent(options: WsAgentOptions) {
   function disconnect() {
     verifiedTarget = { ...verifiedTarget, token: '' };
     connectionTarget = { ...connectionTarget, token: '' };
+    connectionIdentity = null;
     saveConnectionTarget(verifiedTarget);
     stopConnection(true);
+    clearPendingTurns();
+    options.onLoggedOut?.();
+    patch({ logoutRevision: st().logoutRevision + 1 });
   }
 
   function stopConnection(clearToken = false) {
@@ -993,8 +1000,9 @@ export function createWsAgent(options: WsAgentOptions) {
       return;
     }
     if (type === 'plugin') {
-      const { act, content } = unwrapActContent(msg);
-      options.onPluginMessage?.(act, content, msg);
+      const act = (isRecord(msg.content) ? asString(msg.content.act) : '') || msg.act || '';
+      const payload = msg.content !== undefined ? msg.content : msg.data;
+      options.onPluginMessage?.(act, payload, msg);
       return;
     }
     if (type === 'memory' || (!type && msg.act === 'listChatGroups')) {

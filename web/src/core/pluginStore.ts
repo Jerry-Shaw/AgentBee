@@ -20,7 +20,7 @@ export interface PluginConfigDraft {
   json: string;
   error: string;
   readError: string;
-  /** 当前连接已成功读取配置，或当前处于已加载的本地预览。 */
+  /** 当前连接已成功读取插件真实配置（仅 `getConfig` 成功后为 true）。 */
   loaded: boolean;
   loading: boolean;
   saving: boolean;
@@ -213,6 +213,10 @@ export function createPluginStore({ transport, probeTimeoutMs = REQUEST_TIMEOUT_
   function togglePlugin(id: string, enabled: boolean): boolean {
     const plugin = findPlugin(id);
     if (!plugin || plugin.toggleable === false || st().togglingIds.includes(id)) return false;
+    if (enabled && pluginNeedsConfiguration(plugin)) {
+      pushToast(t().pluginConfigRequiredToEnable, 'info');
+      return false;
+    }
 
     const sent = requestAction('toggle', plugin, { enabled }, () => {
       removeToggling(id);
@@ -354,7 +358,7 @@ export function createPluginStore({ transport, probeTimeoutMs = REQUEST_TIMEOUT_
     if (!transport.canSend()) return;
     const frame: Record<string, unknown> = isRecord(msg) ? msg : {};
     const wrapper = isRecord(msg.content) ? msg.content : {};
-    const record = isRecord(content) ? content : {};
+    const record = isRecord(content) && content !== wrapper.config ? content : {};
     const requestId = responseField('requestId', frame, wrapper, record);
     if (requestId === null) return;
     const error = normalizeServerError({
@@ -396,15 +400,14 @@ export function createPluginStore({ transport, probeTimeoutMs = REQUEST_TIMEOUT_
       }
       case 'getConfig':
       case 'getDefaultConfig': {
-        const config = parseConfigObject(record.config ?? wrapper.config ?? frame.config);
+        const config = parseConfigObject(wrapper.config ?? record.config ?? frame.config);
         if (error || !config) {
           failConfig(plugin.id, action.act, error || t().pluginInvalidConfig);
           return;
         }
         const current = action.act === 'getConfig';
         patchConfigDraft(plugin.id, {
-          loaded: true,
-          readError: '',
+          ...(current ? { loaded: true, readError: '' } : {}),
           json: stringifyJson(config),
           error: '',
           loading: false,
@@ -423,9 +426,15 @@ export function createPluginStore({ transport, probeTimeoutMs = REQUEST_TIMEOUT_
           status: t().serverConfigSaved,
           statusTone: 'success',
         });
+        const configured = firstBoolean(record.configured) ?? true;
+        const serverEnabled = firstBoolean(record.enabled, frame.enabled);
         patchPlugin(plugin.id, {
-          configured: firstBoolean(record.configured) ?? true,
+          configured,
+          ...(serverEnabled !== undefined ? { enabled: serverEnabled } : {}),
         });
+        if (serverEnabled === undefined && configured && !plugin.enabled) {
+          requestList(true);
+        }
         pushToast(t().serverConfigSaved, 'success');
         return;
       }
@@ -547,9 +556,13 @@ export function normalizePluginItem(raw: unknown): PluginItem | null {
   };
 }
 
+export function pluginNeedsConfiguration(item: PluginItem): boolean {
+  return item.config === 'required' && !item.configured;
+}
+
 export function pluginStatus(item: PluginItem) {
+  if (pluginNeedsConfiguration(item)) return 'needs_config';
   if (!item.enabled) return 'disabled';
-  if (item.config === 'required' && !item.configured) return 'needs_config';
   return 'active';
 }
 

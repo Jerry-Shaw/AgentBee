@@ -56,12 +56,25 @@ export function App() {
     const stopConnection = startAppConnection({ agent, controller, sessions, plugins });
     const stopViewport = installViewportSync();
     let initial = true;
+    let lastLogoutRevision = agent.getState().logoutRevision;
     const updateLogin = () => {
       const state = agent.getState();
+      if (state.logoutRevision !== lastLogoutRevision) {
+        lastLogoutRevision = state.logoutRevision;
+        setView('chat');
+        setDrawerOpen(false);
+        setExpertsOpen(false);
+        setLoginRequired(false);
+        setLoginOpen(true);
+        return;
+      }
       if (state.connected) {
         initial = false;
         setLoginRequired(false);
-      } else if (initial && (state.connectionError || state.connectionState !== 'connecting')) {
+      } else if (
+        initial
+        && (Boolean(state.connectionError) || (!state.connecting && !state.retryScheduled && document.visibilityState !== 'hidden'))
+      ) {
         setLoginRequired(true);
       }
     };

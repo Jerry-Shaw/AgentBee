@@ -272,7 +272,7 @@ describe('startup connection', () => {
     expect(agent.getState()).toMatchObject({ connecting: false, canSend: true, connectionError: null });
     expect(controller.getState().sessionLoading).toBe(true);
     expect(sockets[0].sent.map((frame) => JSON.parse(frame).content.act)).toEqual([
-      'getConfig', 'getModels', 'listSessions',
+      'getConfig', 'getModels', 'listSessions', 'list',
     ]);
   });
 
@@ -1402,5 +1402,102 @@ describe('multi-device feedback messages', () => {
     emit(feedbackEvent());
     emit(feedbackEvent());
     expect(session.messages.filter((item) => item.messageId === 'feedback-1')).toHaveLength(1);
+  });
+});
+
+describe('Web 0.1.161 回归修复', () => {
+  function setupOnlineApp() {
+    const app = startApp({ token: 'secret-token' });
+    const socket = app.sockets[0];
+    socket.open();
+    socket.emit({ type: 'memory', act: 'listSessions', sessions: [{ session_id: 's1', session_name: 'Private session' }] });
+    socket.emit({ type: 'setting', act: 'getConfig', status: 'success', content: { agent_llm: { api_key: 'synthetic-key', model_id: 'test-model' } } });
+    socket.emit({
+      type: 'memory',
+      act: 'read',
+      session_id: 's1',
+      window_type: 0,
+      worker_name: 'AgentBee',
+      data: [{ create_id: 123, role: 'user', message_id: 'old-turn', data: { content: '继续' } }],
+    });
+    const sent = () => socket.sent.map((frame) => JSON.parse(frame));
+    const listReq = sent().filter((p) => p.type === 'plugin' && p.content.act === 'list').at(-1)?.content;
+    socket.emit({
+      type: 'plugin',
+      act: 'list',
+      requestId: listReq.requestId,
+      status: 'success',
+      content: [{ id: 'toolsets:Demo', name: 'Demo', kind: 'toolset', enabled: true, toggleable: true, config: 'required', configured: true }],
+    });
+    return { ...app, socket, sent };
+  }
+
+  it('clears sessions, history, config, plugins, identity and bumps logoutRevision on disconnect, without breaking auto-reconnect', () => {
+    const { agent, controller, plugins, sessions, sockets, socket } = setupOnlineApp();
+    const beforeIdentity = agent.getConnectionIdentity();
+    expect(beforeIdentity).not.toBeNull();
+    expect(agent.getState().logoutRevision).toBe(0);
+
+    // Network drop + auto-reconnect to the same target preserves identity and sessions.
+    socket.finishClose(1006);
+    vi.advanceTimersByTime(1_000);
+    sockets.at(-1)!.open();
+    expect(agent.getConnectionIdentity()).toBe(beforeIdentity);
+    expect(sessions.getState().sessions).toHaveLength(1);
+    expect(agent.getState().logoutRevision).toBe(0);
+
+    // Explicit logout clears everything and forces a new identity even on same-URL empty-token reconnect.
+    agent.disconnect();
+    expect(agent.getState()).toMatchObject({ wsToken: '', logoutRevision: 1 });
+    expect(sessions.getState().sessions).toHaveLength(0);
+    expect(controller.getState().memoryRecords).toHaveLength(0);
+    expect(getBasicSettings(controller.getState().agentConfig).apiKey).toBe('');
+    expect(plugins.getState().plugins).toEqual([]);
+
+    expect(agent.connect()).toBe(true);
+    sockets.at(-1)!.open();
+    expect(agent.getConnectionIdentity()).not.toBe(beforeIdentity);
+    expect(sessions.getState().sessions).toHaveLength(0);
+    expect(getBasicSettings(controller.getState().agentConfig).apiKey).toBe('');
+  });
+
+  it('isolates plugin config business id and nested config object from the protocol envelope', () => {
+    const { plugins, socket, sent } = setupOnlineApp();
+    plugins.selectPlugin('toolsets:Demo');
+    const getReq = sent().filter((p) => p.type === 'plugin' && p.content.act === 'getConfig').at(-1)?.content;
+
+    const businessConfig = { id: 'business-id', config: { nested: true }, label: 'top-level' };
+    socket.emit({
+      type: 'plugin',
+      act: 'getConfig',
+      id: 'toolsets:Demo',
+      requestId: getReq.requestId,
+      status: 'success',
+      content: { config: businessConfig },
+    });
+
+    vi.advanceTimersByTime(12_001);
+    const draft = plugins.getState().configDrafts['toolsets:Demo'];
+    expect(draft).toMatchObject({ loaded: true, loading: false, readError: '' });
+    expect(JSON.parse(draft.json)).toEqual(businessConfig);
+  });
+
+  it('does not merge or delete distinct messageId messages that share identical content', () => {
+    const { agent, controller, sessions, socket } = setupOnlineApp();
+    agent.sendText('继续');
+
+    const visible = mergeLocalAndMemoryMessages(
+      sessions.getActiveSession().messages,
+      controller.getState().memoryRecords,
+    );
+    const userMsgs = visible.filter((m) => m.role === 'user' && m.content === '继续');
+    expect(userMsgs).toHaveLength(2);
+    expect(new Set(userMsgs.map((m) => m.messageId)).size).toBe(2);
+
+    const localId = sessions.getActiveSession().messages.find((m) => m.role === 'user')!.id;
+    controller.deleteMemoryMessage(123);
+    socket.emit({ type: 'memory', act: 'delete', status: 'success', deleted_id: 123 });
+    expect(sessions.getActiveSession().messages.some((m) => m.id === localId)).toBe(true);
+    expect(controller.getState().memoryRecords).toHaveLength(0);
   });
 });

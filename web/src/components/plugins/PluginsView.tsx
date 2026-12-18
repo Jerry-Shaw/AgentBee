@@ -1,4 +1,4 @@
-import { pluginStatus } from '../../core/pluginStore';
+import { pluginNeedsConfiguration, pluginStatus } from '../../core/pluginStore';
 import { useEffect, useMemo, useState } from 'react';
 import { useStore } from 'zustand';
 import { RefreshCw, Search, SlidersHorizontal, X } from 'lucide-react';
@@ -217,6 +217,7 @@ function PluginCard({
   onToggle: (enabled: boolean) => void;
 }) {
   const t = useLabels();
+  const needsConfigFirst = pluginNeedsConfiguration(plugin);
 
   return (
     <article
@@ -261,10 +262,13 @@ function PluginCard({
           </span>
         </button>
 
-        <div className="flex shrink-0 items-center pt-0.5">
+        <div
+          className="flex shrink-0 items-center pt-0.5"
+          title={needsConfigFirst ? t.pluginConfigRequiredToEnable : undefined}
+        >
           <Switch
             checked={plugin.enabled}
-            disabled={plugin.toggleable === false || toggling}
+            disabled={plugin.toggleable === false || needsConfigFirst || toggling}
             aria-label={`${t.pluginEnabledLabel}: ${plugin.name}`}
             onCheckedChange={onToggle}
           />
@@ -284,9 +288,20 @@ function PluginCard({
           {!plugin.toggleable ? <span>{t.pluginCore}</span> : null}
 
           {plugin.config !== 'none' ? (
-          <span className="ml-auto inline-flex max-w-[48%] items-center gap-1 truncate rounded-sm border border-line bg-card-muted/60 px-1.5 py-px text-3xs text-fg-muted">
+          <span
+            className={cn(
+              'ml-auto inline-flex max-w-[48%] items-center gap-1 truncate rounded-sm border px-1.5 py-px text-3xs',
+              needsConfigFirst
+                ? 'border-line-strong bg-card-muted/60 text-[var(--state-needs)]'
+                : 'border-line bg-card-muted/60 text-fg-muted',
+            )}
+          >
             <SlidersHorizontal size={10} className="shrink-0" />
-              <span className="truncate">{plugin.config === 'required' ? t.pluginRequired : t.pluginOptional}</span>
+              <span className="truncate">
+                {needsConfigFirst
+                  ? t.pluginConfigureBeforeEnable
+                  : plugin.config === 'required' ? t.pluginRequired : t.pluginOptional}
+              </span>
           </span>
         ) : plugin.author ? (
           <span className="ml-auto max-w-[40%] truncate text-3xs text-fg-faint">{plugin.author}</span>

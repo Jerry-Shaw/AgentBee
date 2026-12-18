@@ -72,7 +72,7 @@ export function ConnectionBar({ onOpenLogin, onOpenSettings }: {
         </Button>
         <ThemeToggle />
         {connectionState === 'connected' ? (
-          <Button size="sm" variant="outline" className="ml-auto w-auto shrink-0 border-red-500/35 bg-red-500/5 px-3 text-[var(--state-error)] hover:bg-red-500/15 hover:text-[var(--state-error)]" onClick={() => { agent.disconnect(); onOpenLogin(); }}>
+          <Button size="sm" variant="outline" className="ml-auto w-auto shrink-0 border-red-500/35 bg-red-500/5 px-3 text-[var(--state-error)] hover:bg-red-500/15 hover:text-[var(--state-error)]" onClick={() => agent.disconnect()}>
             <LogOut size={13} />
             {t.disconnect}
           </Button>

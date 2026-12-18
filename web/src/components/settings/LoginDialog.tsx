@@ -105,6 +105,7 @@ export function LoginDialog({ open, required, onOpenChange }: LoginDialogProps) 
                 const value = event.target.value;
                 if (!isSameWebSocketUrl(url, value)) setToken('');
                 setUrl(value);
+                onOpenChange(true);
               }}
               placeholder="ws://127.0.0.1:8686"
               inputMode="url"
@@ -121,7 +122,10 @@ export function LoginDialog({ open, required, onOpenChange }: LoginDialogProps) 
               type="password"
               autoFocus
               value={token}
-              onChange={(event) => setToken(event.target.value)}
+              onChange={(event) => {
+                setToken(event.target.value);
+                onOpenChange(true);
+              }}
               placeholder={t.wsTokenPlaceholder}
               spellCheck={false}
               autoComplete="off"

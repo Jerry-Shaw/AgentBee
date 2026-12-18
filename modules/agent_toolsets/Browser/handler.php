@@ -99,23 +99,32 @@ class handler extends Factory
             $start_args[] = '--headless=new';
         }
 
-        $config = $this->loadConfig($agent_core);
+        switch (PHP_OS) {
+            case 'WINNT':
+                $platform = 'Windows NT 10.0; Win64; x64';
+                break;
+            case 'Darwin':
+                $platform = 'Macintosh; Intel Mac OS X 10_15_7';
+                break;
+            default:
+                $platform = 'X11; Linux x86_64';
 
-        $platform = match (PHP_OS) {
-            'WINNT' => 'Windows NT 10.0; Win64; x64',
-            'Darwin' => 'Macintosh; Intel Mac OS X 10_15_7',
-            default => 'X11; Linux x86_64',
-        };
+                if (0 === getmyuid()) {
+                    $start_args[] = '--no-sandbox';
+                }
+
+                break;
+        }
 
         $user_agent = 'Mozilla/5.0 (' . $platform . ') AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36';
-
-        $data_dir = rtrim($agent_core->core->utils->config->agent_config['workspace_path'], '/\\') . DIRECTORY_SEPARATOR
+        $data_dir   = rtrim($agent_core->core->utils->config->agent_config['workspace_path'], '/\\') . DIRECTORY_SEPARATOR
             . 'BrowserData' . DIRECTORY_SEPARATOR
             . $payload_data['session_id'] . DIRECTORY_SEPARATOR;
 
         $start_args[] = '--user-agent=' . $user_agent;
         $start_args[] = '--user-data-dir=' . $data_dir;
 
+        $config      = $this->loadConfig($agent_core);
         $browser_idx = $agent_core->core->utils
             ->procMgr->command(
                 [
@@ -204,7 +213,7 @@ class handler extends Factory
         $agent_core->core->utils->debug('Browser', 'Ready for connections.', 'trace');
         $message = '浏览器已就绪，当前标签页`target_id`：`' . $this->curr_id[$payload_data['session_id']] . '`，可继续操作。';
 
-        unset($payload_data, $agent_core, $start_args, $data_dir, $platform, $user_agent, $browser_idx, $browser_pid, $browser_addr, $i, $err_msg, $marker, $ws_pos, $local_port, $debugger, $tab_list, $ws_addr);
+        unset($payload_data, $agent_core, $start_args, $data_dir, $platform, $user_agent, $config, $browser_idx, $browser_pid, $browser_addr, $i, $err_msg, $marker, $ws_pos, $local_port, $debugger, $tab_list, $ws_addr);
         return $message;
     }
 

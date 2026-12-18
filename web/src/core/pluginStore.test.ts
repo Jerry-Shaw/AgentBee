@@ -1,8 +1,8 @@
-import { pluginStatus } from './pluginStore';
+import { pluginNeedsConfiguration, pluginStatus } from './pluginStore';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ClientPluginAct, ClientPluginRequest, ServerMessage } from '../protocol/types';
 import { createPluginStore, type PluginStore, type PluginTransport } from './pluginStore';
-import { clearToasts } from './toastStore';
+import { clearToasts, toastStore } from './toastStore';
 
 interface SentPluginRequest {
   act: ClientPluginAct;
@@ -73,23 +73,30 @@ describe('pluginStore', () => {
     vi.useRealTimers();
   });
 
-  it('falls back to preview mode when offline or backend has no process_plugin handler', () => {
+  it('stays idle with an error when offline or the list probe times out, then enters live mode on response', () => {
     const mock = createMockTransport(false);
     const store = createPluginStore({ transport: mock.transport, probeTimeoutMs: 200 });
 
-    store.requestList();
-    expect(store.getState().mode).toBe('preview');
-    expect(store.getState().plugins.length).toBeGreaterThanOrEqual(7);
+    expect(store.requestList()).toBe(false);
+    expect(store.getState().mode).toBe('idle');
+    expect(store.getState().error).toBeTruthy();
     expect(mock.sent).toHaveLength(0);
 
     mock.setOnline(true);
-    store.requestList(true);
+    expect(store.requestList(true)).toBe(true);
     expect(store.getState().loading).toBe(true);
     expect(mock.sent).toEqual([{ act: 'list', payload: { requestId: expect.any(String) } }]);
 
     vi.advanceTimersByTime(250);
     expect(store.getState().loading).toBe(false);
-    expect(store.getState().mode).toBe('preview');
+    expect(store.getState().mode).toBe('idle');
+    expect(store.getState().error).toBeTruthy();
+
+    // 超时后仍接受当前请求的迟到列表回包。
+    reply(store, lastRequest(mock, 'list'), [imageMaker]);
+    expect(store.getState().mode).toBe('live');
+    expect(store.getState().error).toBe('');
+    expect(store.getState().plugins).toHaveLength(1);
     store.dispose();
   });
 
@@ -148,13 +155,15 @@ describe('pluginStore', () => {
     store.dispose();
   });
 
-  it('supports preview-mode config edit transitioning ImageMaker from needs_config to active', () => {
-    const mock = createMockTransport(false);
+  it('transitions ImageMaker from needs_config to active after live saveConfig', () => {
+    const mock = createMockTransport(true);
     const store = createPluginStore({ transport: mock.transport });
 
     store.requestList();
+    reply(store, lastRequest(mock, 'list'), [imageMaker]);
     store.selectPlugin('toolset:ImageMaker');
     expect(pluginStatus(store.getState().plugins.find((p) => p.id === 'toolset:ImageMaker')!)).toBe('needs_config');
+    reply(store, lastRequest(mock, 'getConfig'), { config: { api_url: '', api_key: '' } });
 
     store.updateConfigJson('toolset:ImageMaker', JSON.stringify({
       api_url: 'https://api.openai.com',
@@ -162,55 +171,56 @@ describe('pluginStore', () => {
       model_id: 'gpt-image-2',
     }));
     expect(store.saveConfig('toolset:ImageMaker')).toBe(true);
+    reply(store, lastRequest(mock, 'saveConfig'), { configured: true });
     expect(pluginStatus(store.getState().plugins.find((p) => p.id === 'toolset:ImageMaker')!)).toBe('active');
     store.dispose();
   });
 
-  it('loads skill docs in preview and live modes', () => {
+  it('loads skill docs in live mode and reports read errors', () => {
     const mock = createMockTransport(false);
     const store = createPluginStore({ transport: mock.transport });
     store.requestList();
-    store.selectPlugin('skill:SkillCreator');
-    store.requestDoc(skill.id);
-    expect(store.getState().docs['skill:SkillCreator']?.content).toContain('SkillCreator');
+    expect(store.getState().mode).toBe('idle');
+    expect(store.requestDoc(skill.id)).toBe(false);
 
     mock.setOnline(true);
     store.onConnected();
     const list = lastRequest(mock, 'list');
     reply(store, list, [skill]);
-    store.requestDoc(skill.id);
+    expect(store.requestDoc(skill.id)).toBe(true);
     expect(mock.sent.some((item) => item.act === 'getDoc')).toBe(true);
     expect(store.getState().docs[skill.id]?.content).toBe('');
     reply(store, lastRequest(mock, 'getDoc'), { doc: '# Real Skill Doc' });
     expect(store.getState().docs[skill.id]?.content).toBe('# Real Skill Doc');
+
+    expect(store.requestDoc(skill.id)).toBe(true);
+    reply(store, lastRequest(mock, 'getDoc'), {}, { status: 'error', error: 'doc missing' });
+    expect(store.getState().docs[skill.id]).toMatchObject({ loaded: false, error: expect.stringContaining('doc missing') });
     store.dispose();
   });
 
-  it('discards preview edits when the current connection confirms its live list', () => {
+  it('keeps loaded true when loading default template after a successful getConfig', () => {
     const mock = createMockTransport();
     const store = createPluginStore({ transport: mock.transport });
     store.requestList();
-    const list = lastRequest(mock, 'list');
-    vi.advanceTimersByTime(1900);
-    expect(store.getState().mode).toBe('preview');
-
+    reply(store, lastRequest(mock, 'list'), [imageMaker]);
     store.selectPlugin(imageMaker.id);
-    store.updateConfigJson(imageMaker.id, '{"value":"preview"}');
-    expect(store.saveConfig(imageMaker.id)).toBe(true);
-    reply(store, list, [imageMaker]);
-    expect(store.getState().mode).toBe('live');
-    expect(store.getState().plugins[0].config).toBe('required');
-    expect(store.getState().configDrafts[imageMaker.id]).toMatchObject({ loaded: false, json: '', loading: true });
-    expect(store.saveConfig(imageMaker.id)).toBe(false);
-    expect(mock.sent.filter((entry) => entry.act === 'saveConfig')).toEqual([]);
+    reply(store, lastRequest(mock, 'getConfig'), { config: { api_key: 'existing' } });
+    expect(store.getState().configDrafts[imageMaker.id]?.loaded).toBe(true);
 
-    reply(store, lastRequest(mock, 'getConfig'), { config: { from: 'live' } });
+    expect(store.requestDefaultConfig(imageMaker.id)).toBe(true);
+    reply(store, lastRequest(mock, 'getDefaultConfig'), { config: { api_key: '', template: true } });
+    expect(store.getState().configDrafts[imageMaker.id]).toMatchObject({
+      loaded: true,
+      readError: '',
+      json: expect.stringContaining('template'),
+    });
     expect(store.saveConfig(imageMaker.id)).toBe(true);
-    expect(lastRequest(mock, 'saveConfig').payload.data).toEqual({ from: 'live' });
+    expect(lastRequest(mock, 'saveConfig').payload.data).toEqual({ api_key: '', template: true });
     store.dispose();
   });
 
-  it('reprobes on reconnect and ignores the previous connection’s configuration, docs and pending operations', () => {
+  it('resets to idle on disconnect and ignores the previous connection’s configuration, docs and pending operations', () => {
     const mock = createMockTransport();
     const store = createPluginStore({ transport: mock.transport });
     store.requestList();
@@ -230,9 +240,9 @@ describe('pluginStore', () => {
 
     mock.setOnline(false);
     store.onDisconnected();
-    expect(store.getState()).toMatchObject({ mode: 'preview', togglingIds: [], configDrafts: {} });
+    expect(store.getState()).toMatchObject({ mode: 'idle', plugins: [], togglingIds: [], configDrafts: {}, docs: {} });
     expect(store.getState().configDrafts[imageMaker.id]).toBeUndefined();
-    expect(store.getState().docs[skill.id]?.content).not.toContain('Server A');
+    expect(store.getState().docs[skill.id]).toBeUndefined();
     mock.setOnline(true);
     store.onConnected();
     expect(mock.sent.filter((entry) => entry.act === 'list')).toHaveLength(2);
@@ -354,6 +364,67 @@ describe('pluginStore', () => {
     expect(store.saveConfig(imageMaker.id)).toBe(false);
     reply(store, lastRequest(mock, 'getConfig'), { config: { updated: true } });
     expect(store.getState().configDrafts[imageMaker.id]?.json).toContain('updated');
+    store.dispose();
+  });
+
+  it('requires required plugins to be configured before enabling and refreshes list after saveConfig', () => {
+    const mock = createMockTransport(true);
+    const store = createPluginStore({ transport: mock.transport });
+    const requiredUnconfigured = {
+      id: 'toolsets:ImageMaker',
+      name: 'ImageMaker',
+      kind: 'toolset' as const,
+      enabled: false,
+      config: 'required' as const,
+      configured: false,
+    };
+
+    store.requestList();
+    reply(store, lastRequest(mock, 'list'), [requiredUnconfigured]);
+    const item = store.getState().plugins[0];
+    expect(pluginNeedsConfiguration(item)).toBe(true);
+    expect(pluginStatus(item)).toBe('needs_config');
+
+    expect(store.togglePlugin(item.id, true)).toBe(false);
+    expect(mock.sent.filter((entry) => entry.act === 'toggle')).toEqual([]);
+    expect(toastStore.getState().toasts.at(-1)?.tone).toBe('info');
+
+    store.selectPlugin(item.id);
+    reply(store, lastRequest(mock, 'getConfig'), { config: { api_key: '' } });
+    store.updateConfigJson(item.id, '{"api_key":"sk-live"}');
+    expect(store.saveConfig(item.id)).toBe(true);
+    reply(store, lastRequest(mock, 'saveConfig'), { configured: true });
+
+    const refreshList = lastRequest(mock, 'list');
+    expect(mock.sent.filter((entry) => entry.act === 'list')).toHaveLength(2);
+    reply(store, refreshList, [{ ...requiredUnconfigured, enabled: true, configured: true }]);
+    expect(pluginNeedsConfiguration(store.getState().plugins[0])).toBe(false);
+    expect(pluginStatus(store.getState().plugins[0])).toBe('active');
+    store.dispose();
+  });
+
+  it('allows toggling optional plugins even when unconfigured', () => {
+    const mock = createMockTransport(true);
+    const store = createPluginStore({ transport: mock.transport });
+    const optionalUnconfigured = {
+      id: 'toolsets:Browser',
+      name: 'Browser',
+      kind: 'toolset' as const,
+      enabled: false,
+      config: 'optional' as const,
+      configured: false,
+    };
+
+    store.requestList();
+    reply(store, lastRequest(mock, 'list'), [optionalUnconfigured]);
+    const item = store.getState().plugins[0];
+    expect(pluginNeedsConfiguration(item)).toBe(false);
+    expect(pluginStatus(item)).toBe('disabled');
+
+    expect(store.togglePlugin(item.id, true)).toBe(true);
+    expect(mock.sent.filter((entry) => entry.act === 'toggle')).toHaveLength(1);
+    reply(store, lastRequest(mock, 'toggle'), { enabled: true, configured: true });
+    expect(pluginStatus(store.getState().plugins[0])).toBe('active');
     store.dispose();
   });
 });

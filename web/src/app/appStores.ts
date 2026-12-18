@@ -48,6 +48,11 @@ export function createAppStores(): AppStores {
     onSettingMessage: (act, content, msg) => controller?.handleSettingMessage(act, content, msg),
     onSystemMessage: (act, content, msg) => controller?.handleSystemMessage(act, content, msg),
     onPluginMessage: (act, content, msg) => plugins?.handlePluginMessage(act, content, msg),
+    onLoggedOut: () => {
+      sessions.loadSessions();
+      controller?.resetServerState();
+      plugins?.onDisconnected();
+    },
   });
 
   controller = createChatController({ agent, sessions });
@@ -61,7 +66,12 @@ export function startAppConnection({ agent, controller, sessions, plugins }: App
   const stopListeners = agent.start();
   let canSend = agent.getState().canSend;
   let previousIdentity = agent.getConnectionIdentity();
+  let lastLogoutRevision = agent.getState().logoutRevision;
   const unsubscribeAgent = agent.store.subscribe((state) => {
+    if (state.logoutRevision !== lastLogoutRevision) {
+      lastLogoutRevision = state.logoutRevision;
+      previousIdentity = null;
+    }
     if (state.canSend === canSend) return;
     canSend = state.canSend;
     if (canSend) {

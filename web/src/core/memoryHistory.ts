@@ -143,6 +143,7 @@ export function mergeLocalAndMemoryMessages(
     if (matches.has(localIndex) || local.status === 'loading') return;
     const signature = getMessageSignature(local.role, local.content);
     const index = records.findIndex((record, i) => !owners.has(i)
+      && (!local.messageId || !record.messageId)
       && record.role === local.role && record.content.trim().length > 0
       && getMessageSignature(record.role, record.content) === signature);
     if (index < 0) return;

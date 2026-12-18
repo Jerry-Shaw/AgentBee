@@ -502,7 +502,7 @@ class utils extends Factory
         $allowed  = !$child ? self::MAIN_TOOLSETS : self::CHILD_TOOLSETS;
 
         foreach ($plugins as $id => $plugin) {
-            if (!$plugin['loadable'] || '' === $plugin['tool_class']) {
+            if (!$plugin['enabled'] || '' === $plugin['tool_class']) {
                 continue;
             }
 
@@ -546,7 +546,7 @@ class utils extends Factory
         $plugins = $this->plugins->scan();
 
         foreach ($plugins as $id => $plugin) {
-            if (!str_starts_with($id, 'skills:') || !$plugin['loadable'] || [] === $plugin['skill_meta']) {
+            if (!$plugin['enabled'] || [] === $plugin['skill_meta'] || !str_starts_with($id, 'skills:')) {
                 continue;
             }
 

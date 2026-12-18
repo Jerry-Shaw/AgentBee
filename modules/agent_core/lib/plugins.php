@@ -177,7 +177,7 @@ class plugins extends Factory
         $disable_list = $this->getDisabledList();
         $plugin_item  = $this->find($id, $disable_list);
 
-        if (!$plugin_item['switchable']) {
+        if (!$plugin_item['toggleable']) {
             return ['error' => '不允许关闭核心模块'];
         }
 
@@ -318,9 +318,8 @@ class plugins extends Factory
             'type'        => $is_tools ? 'toolset' : 'skill',
             'skill_meta'  => $skill_meta,
             'description' => $mod_data['description'] ?? $skill_meta['description'] ?? '',
-            'enabled'     => $enabled,
-            'loadable'    => $enabled && ('required' !== $config_mode || $configured),
-            'switchable'  => !in_array($id, self::CORE_PLUGINS, true),
+            'enabled'     => $enabled && ('required' !== $config_mode || $configured),
+            'toggleable'  => !in_array($id, self::CORE_PLUGINS, true),
             'tool_class'  => $tool_class,
             'conf_file'   => $conf_file,
             'configured'  => $configured,

@@ -70,6 +70,7 @@ class message extends Factory
                             'description' => $item['description'],
                             'author'      => $item['author'],
                             'enabled'     => $item['enabled'],
+                            'loadable'    => $item['loadable'],
                             'toggleable'  => $item['switchable'],
                             'config'      => $item['config_mode'],
                             'configured'  => $item['configured']

@@ -112,7 +112,7 @@ class skills
                     'properties' => [
                         'file_path'     => ['type' => 'string', 'description' => '本地文件路径。'],
                         'read_range'    => ['type' => 'array', 'items' => ['type' => 'integer'], 'description' => '文本：1、[]：全文读取/搜索；2、[起始行,结束行]：首项为正数，行号从1起，含首尾；3、[倒数起始行,读取行数]：首项为-N，表示倒数第N行，-1为末行；从该行向文件末尾读取指定行数，含该行，行数0读至末尾。二进制：[]：读取全部；[字节偏移,字节数]：偏移为非负整数，从0起，字节数0读至末尾。文本/二进制：范围超出文件头尾时截断。图片：传[]。'],
-                        'pattern'       => ['type' => 'string', 'default' => '', 'description' => '在read_range范围内逐行字面搜索；全文搜索须传read_range=[]，忽略大小写，禁止换行/NUL；空=读取。二进制须为空，图片忽略。'],
+                        'pattern'       => ['type' => 'string', 'default' => '', 'description' => '在read_range内逐行匹配文本，忽略大小写（非正则，符号视作普通字符）。全文搜索传read_range=[]。禁止换行/NUL。空=读取。二进制须为空，图片忽略。'],
                         'context_lines' => ['type' => 'array', 'items' => ['type' => 'integer'], 'default' => [3, 3], 'description' => '搜索上下文[前行数,后行数]，须为两个非负整数；限于read_range，重叠去重。普通文本读取仍校验；图片、二进制忽略。'],
                         'render_image'  => ['type' => 'boolean', 'default' => false, 'description' => '图片是否同时展示给用户；不影响模型载入，其他文件忽略。']
                     ],

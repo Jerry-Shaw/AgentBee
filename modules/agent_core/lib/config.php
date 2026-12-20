@@ -204,7 +204,7 @@ class config extends Factory
                 'org_id'           => '',
                 'api_url'          => 'http://127.0.0.1:8685',
                 'api_key'          => 'sk-xx-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx',
-                'api_type'         => 'completions',
+                'api_type'         => 'responses',
                 'model_id'         => '',
                 'model_ctx'        => 131072,
                 'timeout'          => 3600,

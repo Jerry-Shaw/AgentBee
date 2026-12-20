@@ -272,8 +272,13 @@ class plugins extends Factory
         $is_tools   = is_file($meta_file) && !is_link($meta_file);
         $skill_meta = is_file($skill_file) && !is_link($skill_file) ? $this->utils->getSkillMeta($skill_file) : [];
 
-        if ($is_tools) {
-            // Tools
+        // MUST be Toolset or SKILL, and Toolset MUST have module.json
+        if ((!$is_tools && [] === $skill_meta) || ($is_tools && !is_file($mod_file))) {
+            return [];
+        }
+
+        // Check both module.json and entry_class
+        if (is_file($mod_file)) {
             $mod_data = $this->utils->config->readJson($mod_file);
 
             if (!isset($mod_data['name']) || $mod_data['name'] !== $name) {
@@ -284,17 +289,20 @@ class plugins extends Factory
                 return [];
             }
 
-            $tool_class = $dir . DIRECTORY_SEPARATOR . pathinfo($mod_data['entry'], PATHINFO_FILENAME);
-            $tool_class = substr($tool_class, strlen($this->utils->app->root_path) + 1);
-            $tool_class = '\\' . strtr($tool_class, ['/' => '\\']);
-        } elseif ([] !== $skill_meta) {
+            if ($is_tools) {
+                // Tools
+                $tool_class = $dir . DIRECTORY_SEPARATOR . pathinfo($mod_data['entry'], PATHINFO_FILENAME);
+                $tool_class = substr($tool_class, strlen($this->utils->app->root_path) + 1);
+                $tool_class = '\\' . strtr($tool_class, ['/' => '\\']);
+            }
+        }
+
+        // Check SKILL.md
+        if ([] !== $skill_meta) {
             // Skills
             if (!isset($skill_meta['skill_name']) || $skill_meta['skill_name'] !== $name) {
                 return [];
             }
-        } else {
-            // Disallowed
-            return [];
         }
 
         $conf_file = $mod_data['config'] ?? '';

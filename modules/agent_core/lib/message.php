@@ -88,6 +88,10 @@ class message extends Factory
                     $result = ['config' => (object)$plugins->$act($id)];
                     break;
 
+                case 'deleteConfig':
+                    $result = $plugins->deleteConfig($id);
+                    break;
+
                 case 'saveConfig':
                     $result = $plugins->saveConfig($id, $data_content['data']);
                     unset($result['path']);

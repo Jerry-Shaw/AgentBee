@@ -116,6 +116,23 @@ class plugins extends Factory
     }
 
     /**
+     * @param string $id
+     *
+     * @return false[]
+     */
+    public function deleteConfig(string $id): array
+    {
+        [$template, $target] = $this->getConfigPaths($id);
+
+        if (is_file($target) && !unlink($target)) {
+            throw new \RuntimeException('删除用户配置文件失败');
+        }
+
+        unset($id, $template, $target);
+        return ['configured' => false];
+    }
+
+    /**
      * @return array
      */
     public function scan(): array

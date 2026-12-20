@@ -22,66 +22,69 @@ namespace skills\Calculator;
 
 class skills
 {
-    public const META = [
-        [
-            'type'     => 'function',
-            'function' => [
-                'name'        => 'add',
-                'description' => '计算两个整数的和。成功返回 {status, message, data:{result}}。',
-                'parameters'  => [
-                    'type'       => 'object',
-                    'properties' => [
-                        'a' => ['type' => 'integer', 'description' => '第一个加数'],
-                        'b' => ['type' => 'integer', 'description' => '第二个加数'],
+    static public function getMeta(): array
+    {
+        return [
+            [
+                'type'     => 'function',
+                'function' => [
+                    'name'        => 'add',
+                    'description' => '计算两个整数的和。成功返回 {status, message, data:{result}}。',
+                    'parameters'  => [
+                        'type'       => 'object',
+                        'properties' => [
+                            'a' => ['type' => 'integer', 'description' => '第一个加数'],
+                            'b' => ['type' => 'integer', 'description' => '第二个加数'],
+                        ],
+                        'required'   => ['a', 'b'],
                     ],
-                    'required'   => ['a', 'b'],
                 ],
             ],
-        ],
-        [
-            'type'     => 'function',
-            'function' => [
-                'name'        => 'subtract',
-                'description' => '计算两个整数的差。成功返回 {status, message, data:{result}}。',
-                'parameters'  => [
-                    'type'       => 'object',
-                    'properties' => [
-                        'a' => ['type' => 'integer', 'description' => '被减数'],
-                        'b' => ['type' => 'integer', 'description' => '减数'],
+            [
+                'type'     => 'function',
+                'function' => [
+                    'name'        => 'subtract',
+                    'description' => '计算两个整数的差。成功返回 {status, message, data:{result}}。',
+                    'parameters'  => [
+                        'type'       => 'object',
+                        'properties' => [
+                            'a' => ['type' => 'integer', 'description' => '被减数'],
+                            'b' => ['type' => 'integer', 'description' => '减数'],
+                        ],
+                        'required'   => ['a', 'b'],
                     ],
-                    'required'   => ['a', 'b'],
                 ],
             ],
-        ],
-        [
-            'type'     => 'function',
-            'function' => [
-                'name'        => 'multiply',
-                'description' => '计算两个整数的乘积。成功返回 {status, message, data:{result}}。',
-                'parameters'  => [
-                    'type'       => 'object',
-                    'properties' => [
-                        'a' => ['type' => 'integer', 'description' => '第一个乘数'],
-                        'b' => ['type' => 'integer', 'description' => '第二个乘数'],
+            [
+                'type'     => 'function',
+                'function' => [
+                    'name'        => 'multiply',
+                    'description' => '计算两个整数的乘积。成功返回 {status, message, data:{result}}。',
+                    'parameters'  => [
+                        'type'       => 'object',
+                        'properties' => [
+                            'a' => ['type' => 'integer', 'description' => '第一个乘数'],
+                            'b' => ['type' => 'integer', 'description' => '第二个乘数'],
+                        ],
+                        'required'   => ['a', 'b'],
                     ],
-                    'required'   => ['a', 'b'],
                 ],
             ],
-        ],
-        [
-            'type'     => 'function',
-            'function' => [
-                'name'        => 'divide',
-                'description' => '计算两个整数相除的商。除数不得为零；除零时返回 {status:"error", error}，否则返回 {status, message, data:{result}}。',
-                'parameters'  => [
-                    'type'       => 'object',
-                    'properties' => [
-                        'a' => ['type' => 'integer', 'description' => '被除数'],
-                        'b' => ['type' => 'integer', 'description' => '除数，不得为零'],
+            [
+                'type'     => 'function',
+                'function' => [
+                    'name'        => 'divide',
+                    'description' => '计算两个整数相除的商。除数不得为零；除零时返回 {status:"error", error}，否则返回 {status, message, data:{result}}。',
+                    'parameters'  => [
+                        'type'       => 'object',
+                        'properties' => [
+                            'a' => ['type' => 'integer', 'description' => '被除数'],
+                            'b' => ['type' => 'integer', 'description' => '除数，不得为零'],
+                        ],
+                        'required'   => ['a', 'b'],
                     ],
-                    'required'   => ['a', 'b'],
                 ],
             ],
-        ],
-    ];
+        ];
+    }
 }

@@ -1077,9 +1077,12 @@ class utils extends Factory
     private function readToolset(array $plugin, array $allowed): array
     {
         $tool_meta = [];
-        $tool_name = $plugin['name'];
         $namespace = substr($plugin['tool_class'], 0, strrpos($plugin['tool_class'], '\\'));
-        $meta_data = ($namespace . '\\skills')::META;
+
+        $meta_class = $namespace . '\\skills';
+        $meta_data  = class_exists($meta_class) && method_exists($meta_class, 'getMeta')
+            ? $meta_class::getMeta()
+            : [];
 
         foreach ($meta_data as $item) {
             $method = $item['name'] ?? $item['function']['name'] ?? '';
@@ -1089,17 +1092,17 @@ class utils extends Factory
             }
 
             if (isset($item['name'])) {
-                $item['name'] = $tool_name . '-' . $method;
+                $item['name'] = $plugin['name'] . '-' . $method;
             } else {
-                $item['function']['name'] = $tool_name . '-' . $method;
+                $item['function']['name'] = $plugin['name'] . '-' . $method;
             }
 
             $tool_meta[] = $item;
         }
 
-        $result = ['name' => $tool_name, 'meta' => $tool_meta, 'class' => $plugin['tool_class']];
+        $result = ['name' => $plugin['name'], 'meta' => $tool_meta, 'class' => $plugin['tool_class']];
 
-        unset($plugin, $allowed, $tool_meta, $tool_name, $namespace, $meta_data, $item, $method);
+        unset($plugin, $allowed, $tool_meta, $namespace, $meta_data, $item, $method);
         return $result;
     }
 }

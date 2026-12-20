@@ -158,7 +158,7 @@ export function PluginDetailPanel({ plugin }: { plugin: PluginItem }) {
 
               <div className="flex flex-wrap items-center gap-2">
                 <Button
-                  size="lg"
+                  size="sm"
                   variant="outline"
                   disabled={configDraft?.loading || configDraft?.saving}
                   onClick={() => pluginStore.requestConfig(plugin.id)}
@@ -167,7 +167,7 @@ export function PluginDetailPanel({ plugin }: { plugin: PluginItem }) {
                   {configDraft?.readError ? t.retry : t.getConfig}
                 </Button>
                 <Button
-                  size="lg"
+                  size="sm"
                   variant="outline"
                   disabled={configDraft?.loading || configDraft?.saving}
                   onClick={() => pluginStore.requestDefaultConfig(plugin.id)}
@@ -176,13 +176,23 @@ export function PluginDetailPanel({ plugin }: { plugin: PluginItem }) {
                   {t.getDefaultConfig}
                 </Button>
                 <Button
-                  size="lg"
+                  size="sm"
                   variant="primary"
                   disabled={!configDraft?.loaded || Boolean(configDraft.error) || configDraft.loading || configDraft.saving}
                   onClick={() => pluginStore.saveConfig(plugin.id)}
                 >
                   {configDraft?.saving ? <LoaderCircle size={14} className="animate-spin" /> : <Save size={14} />}
                   {t.saveConfig}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="danger"
+                  disabled={!plugin.configured || configDraft?.loading || configDraft?.saving}
+                  onClick={() => {
+                    if (window.confirm(`${plugin.id}\n${t.confirmDeletePluginConfig}`)) pluginStore.deleteConfig(plugin.id);
+                  }}
+                >
+                  {t.deletePluginConfig}
                 </Button>
               </div>
 

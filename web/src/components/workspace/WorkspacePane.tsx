@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useStore } from 'zustand';
-import { Bot, FileText, Trash2, X } from 'lucide-react';
+import { Bot, FileText, X } from 'lucide-react';
 import { getAppStores } from '../../app/appStores';
 import { clampPaneWidth, persistPaneWidth, readPaneWidth } from '../../lib/paneWidth';
 import { useLabels } from '../../lib/useLabels';
@@ -113,18 +113,6 @@ export function WorkspacePane({ view }: { view: AppView }) {
         subtitle={subtitle}
         actions={
           <>
-            {agent && !file ? (
-              <Button
-                size="icon"
-                variant="ghost"
-                aria-label={t.deleteSubAgent}
-                title={t.deleteSubAgent}
-                className="hover:text-[var(--state-error)]"
-                onClick={() => controller.deleteSubAgent(agent.name)}
-              >
-                <Trash2 size={13} />
-              </Button>
-            ) : null}
             <Button
               size="icon"
               variant="ghost"

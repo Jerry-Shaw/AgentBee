@@ -49,7 +49,7 @@ export interface PluginStoreState {
 type PluginPayload = Omit<ClientPluginRequest['content'], 'act'>;
 type PluginAction = Exclude<ClientPluginAct, 'list'>;
 type ConfigReadAction = 'getConfig' | 'getDefaultConfig';
-type ConfigAction = ConfigReadAction | 'saveConfig';
+type ConfigAction = ConfigReadAction | 'saveConfig' | 'deleteConfig';
 
 interface PendingList {
   requestId: string;
@@ -275,6 +275,19 @@ export function createPluginStore({ transport, probeTimeoutMs = REQUEST_TIMEOUT_
     patchConfigDraft(id, { json: value, error });
   }
 
+  function deleteConfig(id: string): boolean {
+    const plugin = findPlugin(id);
+    const draft = st().configDrafts[id];
+    if (!plugin?.configured || plugin.config === 'none' || draft?.loading || draft?.saving) return false;
+    const sent = requestAction('deleteConfig', plugin, {}, () => failConfig(id, 'deleteConfig', t().pluginConfigTimeout));
+    if (!sent) {
+      failConfig(id, 'deleteConfig', t().pluginSendFailed);
+      return false;
+    }
+    patchConfigDraft(id, { saving: true, status: '' });
+    return true;
+  }
+
   function saveConfig(id: string): boolean {
     const plugin = findPlugin(id);
     const draft = st().configDrafts[id];
@@ -416,6 +429,18 @@ export function createPluginStore({ transport, probeTimeoutMs = REQUEST_TIMEOUT_
         });
         return;
       }
+      case 'deleteConfig': {
+        if (error || record.configured !== false) {
+          failConfig(plugin.id, action.act, error || t().pluginInvalidConfig);
+          return;
+        }
+        patchConfigDraft(plugin.id, emptyConfigDraft());
+        patchPlugin(plugin.id, { configured: false });
+        requestDefaultConfig(plugin.id);
+        requestList(true);
+        pushToast(t().pluginConfigDeleted, 'success');
+        return;
+      }
       case 'saveConfig': {
         if (error) {
           failConfig(plugin.id, action.act, error);
@@ -493,6 +518,7 @@ export function createPluginStore({ transport, probeTimeoutMs = REQUEST_TIMEOUT_
     requestConfig,
     requestDefaultConfig,
     updateConfigJson,
+    deleteConfig,
     saveConfig,
     requestDoc,
     handlePluginMessage,

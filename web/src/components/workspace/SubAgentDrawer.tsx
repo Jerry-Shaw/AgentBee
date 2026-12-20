@@ -45,23 +45,6 @@ export function SubAgentDrawer({ open, onOpenChange }: {
       <SheetContent
         side="right"
         title={showingPanel ? (selected as string) : t.subAgents}
-        action={
-          showingPanel ? (
-            <button
-              type="button"
-              aria-label={t.deleteSubAgent}
-              title={t.deleteSubAgent}
-              onClick={() => {
-                if (!selected) return;
-                controller.deleteSubAgent(selected);
-                setScreen('list');
-              }}
-              className="inline-flex size-11 items-center justify-center rounded-sm text-fg-muted hover:bg-[color-mix(in_srgb,var(--state-error)_14%,transparent)] hover:text-[var(--state-error)]"
-            >
-              <Trash2 size={16} />
-            </button>
-          ) : null
-        }
       >
       {showingPanel ? (
         <div className="flex min-h-0 flex-1 flex-col">

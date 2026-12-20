@@ -293,6 +293,7 @@ export type ClientPluginAct =
   | 'list'
   | 'toggle'
   | 'getConfig'
+  | 'deleteConfig'
   | 'saveConfig'
   | 'getDefaultConfig'
   | 'getDoc';

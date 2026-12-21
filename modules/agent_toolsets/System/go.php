@@ -393,11 +393,25 @@ class go extends Factory
      * @param array  $read_range
      * @param string $pattern
      * @param array  $context_lines
+     * @param bool   $ruler
+     * @param array  $crosshair
+     * @param int    $step
+     * @param int    $margin
      * @param bool   $render_image
      *
      * @return array
      */
-    public function readFile(string $file_path, array $read_range, string $pattern = '', array $context_lines = [3, 3], bool $render_image = false): array
+    public function readFile(
+        string $file_path,
+        array  $read_range,
+        string $pattern = '',
+        array  $context_lines = [3, 3],
+        bool   $ruler = false,
+        array  $crosshair = [],
+        int    $step = 50,
+        int    $margin = 50,
+        bool   $render_image = false
+    ): array
     {
         $result = [
             'action'        => __FUNCTION__,
@@ -405,11 +419,15 @@ class go extends Factory
             'read_range'    => $read_range,
             'pattern'       => $pattern,
             'context_lines' => $context_lines,
+            'ruler'         => $ruler,
+            'crosshair'     => $crosshair,
+            'step'          => $step,
+            'margin'        => $margin,
             'render_image'  => $render_image,
             'handler'       => handler::class
         ];
 
-        unset($file_path, $read_range, $pattern, $context_lines, $render_image);
+        unset($file_path, $read_range, $pattern, $context_lines, $ruler, $crosshair, $step, $margin, $render_image);
         return $result;
     }
 

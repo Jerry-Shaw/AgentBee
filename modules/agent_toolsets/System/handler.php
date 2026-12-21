@@ -673,7 +673,7 @@ class handler extends Factory
         $crosshair = $payload_data['crosshair'] ?? [];
 
         $data_url = ($ruler || 2 === count($crosshair))
-            ? $agent_core->core->utils->markImage($binary_data, $ruler, $crosshair, $payload_data['step'] ?? 50, $payload_data['margin'] ?? 30)
+            ? $agent_core->core->utils->markImage($binary_data, $ruler, $crosshair, $payload_data['step'] ?? 50, $payload_data['margin'] ?? 50)
             : $agent_core->core->utils->resizeImage($binary_data);
 
         $agent_core->core->context->addUserMessage(

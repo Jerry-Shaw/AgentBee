@@ -318,7 +318,7 @@ class utils extends Factory
      * @return string
      * @throws \Exception
      */
-    public function markImage(string $binary, bool $ruler = false, array $crosshair = [], int $step = 50, int $margin = 30): string
+    public function markImage(string $binary, bool $ruler, array $crosshair, int $step, int $margin): string
     {
         if (str_starts_with($binary, 'data:image/')) {
             $base64_pos = strpos($binary, ',');

@@ -31,8 +31,8 @@ class responses extends stream
 
     public string $call_hash = '';
 
-    public string $reason_content    = '';
     public string $assistant_content = '';
+    public string $reasoning_content = '';
 
     public string $message_type  = 'content';
     public string $finish_reason = 'undefined';
@@ -183,7 +183,7 @@ class responses extends stream
         $this->finishStream($metadata);
 
         $this->tool_calls        = [];
-        $this->reason_content    = '';
+        $this->reasoning_content = '';
         $this->assistant_content = '';
         $this->message_type      = 'content';
         $this->finish_reason     = 'undefined';
@@ -223,7 +223,7 @@ class responses extends stream
                     if ('content' === $this->message_type) {
                         $this->assistant_content .= $chunk['delta'];
                     } elseif ('think' === $this->message_type) {
-                        $this->reason_content .= $chunk['delta'];
+                        $this->reasoning_content .= $chunk['delta'];
                     }
 
                     $this->output('stream', $this->message_type, $metadata, $chunk['delta']);
@@ -233,7 +233,7 @@ class responses extends stream
             case 'response.reasoning_summary_text.delta':
                 if (isset($chunk['delta']) && '' !== $chunk['delta']) {
                     if ($this->core->utils->config->agent_config['agent_llm']['keep_reasons'] ?? false) {
-                        $this->reason_content .= $chunk['delta'];
+                        $this->reasoning_content .= $chunk['delta'];
                     }
 
                     $this->output('stream', 'think', $metadata, $chunk['delta']);
@@ -296,7 +296,7 @@ class responses extends stream
 
         switch ($this->finish_reason) {
             case 'stop':
-                if ('' !== $this->assistant_content || '' !== $this->reason_content) {
+                if ('' !== $this->assistant_content || '' !== $this->reasoning_content) {
                     $this->output('context', 'addAssistantMessage', $metadata, $this->buildAssistantEvent());
                 }
 
@@ -329,7 +329,7 @@ class responses extends stream
                 $error_names   = 0;
                 $error_calls   = 0;
                 $tool_calls    = [];
-                $handler_calls = [];
+                $handler_calls = ['calls' => []];
 
                 foreach ($this->tool_calls as $fn_call) {
                     if (!str_contains($fn_call['name'], '-')) {
@@ -384,17 +384,14 @@ class responses extends stream
                             // Async tool calls
                             $result_data['session_id']   = $metadata['sessionId'];
                             $result_data['process_name'] = $metadata['workerName'];
-
-                            $handler_calls[] = [
-                                'tool_calls'   => [
-                                    'id'             => $fn_call['id'],
-                                    'type'           => $fn_call['type'],
-                                    'name'           => $fn_call['name'],
-                                    'arguments'      => $fn_call['arguments'],
-                                    'content'        => $this->assistant_content,
-                                    'reason_content' => $this->reason_content
+                            $handler_calls['calls'][]    = [
+                                'tool' => [
+                                    'id'        => $fn_call['id'],
+                                    'type'      => $fn_call['type'],
+                                    'name'      => $fn_call['name'],
+                                    'arguments' => $fn_call['arguments']
                                 ],
-                                'handler_args' => $result_data,
+                                'args' => $result_data,
                             ];
                         }
                     } catch (\Throwable $throwable) {
@@ -445,17 +442,20 @@ class responses extends stream
                                 'content' => $tool_call['results']['content']
                             ],
                             'content' => $this->assistant_content,
-                            'reasons' => $this->reason_content
+                            'reasons' => $this->reasoning_content
                         ]);
 
                         // Empty assistant content and reasoning content after saving once
                         $this->assistant_content = '';
-                        $this->reason_content    = '';
+                        $this->reasoning_content = '';
                     }
                 }
 
                 // Process async calls (Forward to main process)
-                if ([] !== $handler_calls) {
+                if ([] !== $handler_calls['calls']) {
+                    $handler_calls['content'] = $this->assistant_content;
+                    $handler_calls['reasons'] = $this->reasoning_content;
+
                     $this->output('toolCalls', 'callHandler', $metadata, $handler_calls);
                 }
 
@@ -524,8 +524,8 @@ class responses extends stream
     {
         $event = ['content' => $this->assistant_content];
 
-        if ('' !== $this->reason_content) {
-            $event['reasoning_content'] = $this->reason_content;
+        if ('' !== $this->reasoning_content) {
+            $event['reasoning_content'] = $this->reasoning_content;
         }
 
         return $event;
@@ -543,8 +543,8 @@ class responses extends stream
             'tool_calls' => $tool_calls
         ];
 
-        if ('' !== $this->reason_content) {
-            $event['reasoning_content'] = $this->reason_content;
+        if ('' !== $this->reasoning_content) {
+            $event['reasoning_content'] = $this->reasoning_content;
         }
 
         unset($tool_calls);

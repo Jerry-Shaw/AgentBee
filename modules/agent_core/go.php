@@ -1104,7 +1104,7 @@ class go extends Factory
                     if ('' !== $payload['data']) {
                         $this->core->context->addMessageQueue(
                             $payload['sessionId'],
-                            $payload['messageId'],
+                            $this->core->utils->UUIDv4(),
                             WORKER_MAIN,
                             [
                                 'type'    => 'text',
@@ -1265,7 +1265,7 @@ class go extends Factory
 
                     $this->core->context->addMessageQueue(
                         $payload['sessionId'],
-                        $payload['messageId'],
+                        $this->core->utils->UUIDv4(),
                         WORKER_MAIN,
                         [
                             'type'    => 'text',
@@ -1295,7 +1295,7 @@ class go extends Factory
 
                 $this->core->context->addMessageQueue(
                     $payload['sessionId'],
-                    $payload['messageId'],
+                    $this->core->utils->UUIDv4(),
                     $payload['workerName'],
                     [
                         'type'    => 'text',

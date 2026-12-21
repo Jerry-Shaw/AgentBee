@@ -391,18 +391,18 @@ class completions extends stream
 
                         // Save chat history
                         $this->output('memory', 'saveToolCalls', $metadata, [
-                            'tools'          => [
+                            'tools'   => [
                                 'id'        => $tool_call['tools']['id'],
                                 'name'      => $tool_call['tools']['function']['name'],
                                 'arguments' => $tool_call['tools']['function']['arguments']
                             ],
-                            'results'        => [
+                            'results' => [
                                 'id'      => $tool_call['results']['id'],
                                 'name'    => $tool_call['tools']['function']['name'],
                                 'content' => $tool_call['results']['content']
                             ],
-                            'content'        => $this->assistant_content,
-                            'reason_content' => $this->reason_content
+                            'content' => $this->assistant_content,
+                            'reasons' => $this->reason_content
                         ]);
 
                         // Empty assistant content and reasoning content after saving once

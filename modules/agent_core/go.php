@@ -798,8 +798,8 @@ class go extends Factory
                     $content['content'] = $payload['data']['content'];
                 }
 
-                if (isset($payload['data']['reasoning_content']) && '' !== $payload['data']['reasoning_content']) {
-                    $content['reasoning_content'] = $payload['data']['reasoning_content'];
+                if (isset($payload['data']['reasons']) && '' !== $payload['data']['reasons']) {
+                    $content['reasoning_content'] = $payload['data']['reasons'];
                 }
 
                 $this->memory->saveChat(

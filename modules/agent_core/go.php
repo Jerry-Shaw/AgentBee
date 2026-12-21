@@ -1139,7 +1139,7 @@ class go extends Factory
                         $payload['workerName'],
                         $payload['isSubTalk'],
                         $payload['sessionId'],
-                        $new_messages['message_id'] ?? $payload['messageId']
+                        '' !== $new_messages['message_id'] ? $new_messages['message_id'] : $payload['messageId']
                     )
                 );
 

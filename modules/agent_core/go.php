@@ -383,7 +383,7 @@ class go extends Factory
                 $task_list = [];
             }
 
-            if (!$pending_message && 0 === $new_messages && [] === $task_list) {
+            if (!$pending_message && 0 === $new_messages['new_count'] && [] === $task_list) {
                 continue;
             }
 
@@ -393,8 +393,8 @@ class go extends Factory
             }
 
             // Sending new messages
-            if (0 < $new_messages) {
-                $this->core->utils->debug('System', 'Sending ' . $new_messages . ' new message(s) to #' . $session['session_id'], 'trace');
+            if (0 < $new_messages['new_count']) {
+                $this->core->utils->debug('System', 'Sending ' . $new_messages['new_count'] . ' new message(s) to #' . $session['session_id'], 'trace');
             }
 
             // Run scheduled tasks
@@ -633,7 +633,7 @@ class go extends Factory
                 $this->core->utils->debug('System', 'LLM is busy, ' . count($result['content']) . ' message(s) queued for #' . $data['sessionId'], 'trace');
 
                 foreach ($result['content'] as $msg_line) {
-                    $this->core->context->addMessageQueue($data['sessionId'], WORKER_MAIN, $msg_line);
+                    $this->core->context->addMessageQueue($data['sessionId'], $data['messageId'], WORKER_MAIN, $msg_line);
                 }
 
                 unset($msg_line);
@@ -1059,7 +1059,10 @@ class go extends Factory
 
                 if ('tools' === $payload['type']) {
                     $this->core->utils->debug($payload['sender'], '#' . $payload['sessionId'] . ' ' . $payload['workerName'] . ' is calling tools.', 'trace');
-                    $new_messages = 1;
+                    $new_messages = [
+                        'new_count'  => 1,
+                        'message_id' => $payload['messageId']
+                    ];
                 } else {
                     $this->core->utils->debug($payload['sender'], '#' . $payload['sessionId'] . ' ' . $payload['workerName'] . ' reply ended.', 'trace');
                     $end_message  = $payload;
@@ -1074,7 +1077,7 @@ class go extends Factory
                 $this->setMaxTokens($payload, $llm_params);
 
                 if (WORKER_MAIN === $payload['sender']) {
-                    if (0 === $new_messages) {
+                    if (0 === $new_messages['new_count']) {
                         break;
                     }
 
@@ -1101,6 +1104,7 @@ class go extends Factory
                     if ('' !== $payload['data']) {
                         $this->core->context->addMessageQueue(
                             $payload['sessionId'],
+                            $payload['messageId'],
                             WORKER_MAIN,
                             [
                                 'type'    => 'text',
@@ -1113,11 +1117,11 @@ class go extends Factory
                         );
                     }
 
-                    if (0 === $new_messages) {
+                    if (0 === $new_messages['new_count']) {
                         break;
                     }
 
-                    $this->core->utils->debug($payload['sender'], $payload['workerName'] . ' receiving ' . $new_messages . ' message(s).', 'trace');
+                    $this->core->utils->debug($payload['sender'], $payload['workerName'] . ' receiving ' . $new_messages['new_count'] . ' message(s).', 'trace');
                     $this->core->utils->setChildWorker(WORKER_CHILD, $payload['workerName'], 'status', 'busy');
                 }
 
@@ -1135,7 +1139,7 @@ class go extends Factory
                         $payload['workerName'],
                         $payload['isSubTalk'],
                         $payload['sessionId'],
-                        $payload['messageId']
+                        $new_messages['message_id'] ?? $payload['messageId']
                     )
                 );
 
@@ -1261,6 +1265,7 @@ class go extends Factory
 
                     $this->core->context->addMessageQueue(
                         $payload['sessionId'],
+                        $payload['messageId'],
                         WORKER_MAIN,
                         [
                             'type'    => 'text',
@@ -1290,6 +1295,7 @@ class go extends Factory
 
                 $this->core->context->addMessageQueue(
                     $payload['sessionId'],
+                    $payload['messageId'],
                     $payload['workerName'],
                     [
                         'type'    => 'text',

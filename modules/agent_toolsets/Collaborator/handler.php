@@ -26,6 +26,7 @@ class handler extends Factory
 
             $agent_core->core->context->addMessageQueue(
                 $payload_data['session_id'],
+                $agent_core->core->utils->UUIDv4(),
                 WORKER_MAIN,
                 [
                     'type'    => 'text',
@@ -125,6 +126,7 @@ class handler extends Factory
             // Collaborator closed, notice main worker
             $agent_core->core->context->addMessageQueue(
                 $payload_data['session_id'],
+                $agent_core->core->utils->UUIDv4(),
                 WORKER_MAIN,
                 [
                     'type'    => 'text',
@@ -159,6 +161,7 @@ class handler extends Factory
 
             $agent_core->core->context->addMessageQueue(
                 $payload_data['session_id'],
+                $agent_core->core->utils->UUIDv4(),
                 $worker_info['worker_name'],
                 [
                     'type'    => 'text',

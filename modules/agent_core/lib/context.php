@@ -191,17 +191,21 @@ class context extends Factory
 
     /**
      * @param string $session_id
+     * @param string $message_id
      * @param string $worker_name
      * @param array  $message
      *
      * @return void
      */
-    public function addMessageQueue(string $session_id, string $worker_name, array $message): void
+    public function addMessageQueue(string $session_id, string $message_id, string $worker_name, array $message): void
     {
         $this->message_queue[$session_id][$worker_name]   ??= [];
-        $this->message_queue[$session_id][$worker_name][] = $message;
+        $this->message_queue[$session_id][$worker_name][] = [
+            'message_id' => $message_id,
+            'message'    => $message,
+        ];
 
-        unset($session_id, $worker_name, $message);
+        unset($session_id, $message_id, $worker_name, $message);
     }
 
     /**
@@ -330,32 +334,46 @@ class context extends Factory
      * @param string $session_id
      * @param string $worker_name
      *
-     * @return int Number of messages moved from queue to history.
+     * @return array Number of messages moved from queue to history and the last message_id.
      */
-    public function refreshHistory(string $session_id, string $worker_name): int
+    public function refreshHistory(string $session_id, string $worker_name): array
     {
         if (!isset($this->message_queue[$session_id][$worker_name])) {
-            return 0;
+            return [
+                'new_count'  => 0,
+                'message_id' => ''
+            ];
         }
 
         if ([] === $this->message_queue[$session_id][$worker_name]) {
             unset($this->message_queue[$session_id][$worker_name]);
-            return 0;
+            return [
+                'new_count'  => 0,
+                'message_id' => ''
+            ];
         }
 
-        $messages = [];
-        while (null !== ($message = array_shift($this->message_queue[$session_id][$worker_name]))) {
-            $messages[] = $message;
+        $messages   = [];
+        $new_count  = 0;
+        $message_id = '';
+
+        while (null !== ($msg_data = array_shift($this->message_queue[$session_id][$worker_name]))) {
+            $message_id = $msg_data['message_id'];
+            $messages[] = $msg_data['message'];
+            ++$new_count;
         }
 
-        $count_messages = count($messages);
-
-        if ($count_messages > 0) {
+        if ($new_count > 0) {
             $this->addUserMessage($session_id, $worker_name, $messages);
         }
 
-        unset($this->message_queue[$session_id][$worker_name], $session_id, $worker_name, $messages, $message);
-        return $count_messages;
+        $result = [
+            'new_count'  => $new_count,
+            'message_id' => $message_id
+        ];
+
+        unset($this->message_queue[$session_id][$worker_name], $session_id, $worker_name, $messages, $new_count, $message_id, $msg_data);
+        return $result;
     }
 
     /**

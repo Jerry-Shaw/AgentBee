@@ -306,6 +306,64 @@ class utils extends Factory
     }
 
     /**
+     * Draw ruler grid and/or crosshair on the original image (no resize) and
+     * return a data URL. $crosshair is [x, y] in original pixels or empty.
+     *
+     * @param string $binary
+     * @param bool   $ruler
+     * @param array  $crosshair
+     * @param int    $step
+     * @param int    $margin
+     *
+     * @return string
+     * @throws \Exception
+     */
+    public function markImage(string $binary, bool $ruler = false, array $crosshair = [], int $step = 50, int $margin = 30): string
+    {
+        if (str_starts_with($binary, 'data:image/')) {
+            $base64_pos = strpos($binary, ',');
+
+            if (false !== $base64_pos) {
+                $binary = base64_decode(substr($binary, $base64_pos + 1));
+            }
+
+            unset($base64_pos);
+        }
+
+        $libImage   = libImage::new();
+        $src_image  = $libImage->createImageFromBinary($binary);
+        $image_info = getimagesizefromstring($binary);
+        $image_mime = $image_info['mime'];
+
+        $target = $ruler ? $libImage->gd_drawRuler($src_image, $step, $margin) : $src_image;
+
+        if (2 === count($crosshair)) {
+            $cross_x = (int)$crosshair[0] + ($ruler ? $margin : 0);
+            $cross_y = (int)$crosshair[1] + ($ruler ? $margin : 0);
+            $target  = $libImage->gd_drawCrosshair($target, $cross_x, $cross_y, $ruler ? 0 : $margin, $ruler ? $margin : 0);
+        }
+
+        ob_start();
+        switch ($image_mime) {
+            case 'image/gif':
+                imagegif($target);
+                break;
+            case 'image/jpeg':
+                imagejpeg($target, null, 100);
+                break;
+            default:
+                $image_mime = 'image/png';
+                imagepng($target);
+                break;
+        }
+        $image_bin = ob_get_clean();
+        $data_url  = 'data:' . $image_mime . ';base64,' . base64_encode($image_bin);
+
+        unset($binary, $ruler, $crosshair, $step, $margin, $libImage, $src_image, $image_info, $image_mime, $target, $cross_x, $cross_y, $image_bin);
+        return $data_url;
+    }
+
+    /**
      * Secure target path and prevent path traversal
      *
      * @param string $input_path

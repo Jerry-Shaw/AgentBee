@@ -649,6 +649,7 @@ class handler extends Factory
      * @return array|string[]
      * @throws \Random\RandomException
      * @throws \ReflectionException
+     * @throws \Exception
      */
     private function readImage(array $payload_data, agent_core $agent_core, $handle): array
     {
@@ -668,7 +669,12 @@ class handler extends Factory
 
         $file_path = $payload_data['file_path'];
         $filename  = basename($file_path);
-        $data_url  = $agent_core->core->utils->resizeImage($binary_data);
+        $ruler     = $payload_data['ruler'] ?? false;
+        $crosshair = $payload_data['crosshair'] ?? [];
+
+        $data_url = ($ruler || 2 === count($crosshair))
+            ? $agent_core->core->utils->markImage($binary_data, $ruler, $crosshair, $payload_data['step'] ?? 50, $payload_data['margin'] ?? 30)
+            : $agent_core->core->utils->resizeImage($binary_data);
 
         $agent_core->core->context->addUserMessage(
             $payload_data['session_id'],
@@ -724,7 +730,7 @@ class handler extends Factory
             'message'   => '图片已载入上下文'
         ];
 
-        unset($payload_data, $agent_core, $handle, $binary_data, $image_info, $file_path, $filename, $data_url);
+        unset($payload_data, $agent_core, $handle, $binary_data, $image_info, $file_path, $filename, $ruler, $crosshair, $data_url);
         return $result;
     }
 

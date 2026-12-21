@@ -1069,7 +1069,7 @@ class go extends Factory
                     $this->core->utils->debug($payload['sender'], '#' . $payload['sessionId'] . ' ' . $payload['workerName'] . ' is calling tools.', 'trace');
                     $new_messages = [
                         'new_count'  => 1,
-                        'message_id' => $payload['messageId']
+                        'message_id' => $this->core->utils->UUIDv4()
                     ];
                 } else {
                     $this->core->utils->debug($payload['sender'], '#' . $payload['sessionId'] . ' ' . $payload['workerName'] . ' reply ended.', 'trace');

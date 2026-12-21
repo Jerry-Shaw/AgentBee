@@ -482,6 +482,10 @@ class messages extends stream
                             'content'        => $this->assistant_content,
                             'reason_content' => $this->reason_content
                         ]);
+
+                        // Empty assistant content and reasoning content after saving once
+                        $this->assistant_content = '';
+                        $this->reason_content    = '';
                     }
                 }
 

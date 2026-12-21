@@ -118,6 +118,8 @@ triggers:
 ["<Agent Root>/modules/agent_bee.php", "-c=<ModuleName>/add", "-d={\"a\":12,\"b\":30}", "-r=json"]
 ```
 
+**免重启调试工具集**：工具集形态（`go.php` + `skills.php`，按平台注册）开发期不必重启 Agent 即可边改边测——入口命令每次按磁盘最新 `go.php` 直接调用 public 方法，绕过运行中进程已注册的工具 schema。`php modules/agent_bee.php -c=<ModuleName>/<method> -d={json} -r=json` 验证业务逻辑与返回契约；`skills.php` 的 `getMeta()` 改动需重启或 reload 后才在 LLM 工具列表生效，故先用入口命令把每个方法测通，最后再定稿 `getMeta()`。临时调试报错可在 `dispatch` 的 `catch (\Throwable)` 临时回显异常类名与行号，定稿前改回友好提示。
+
 ### 4.4 配置｜仅蜂小秘用户配置
 
 - **无依赖**：不为工具配置引入 `config` 类、`module.json.config` 或模板，不删除其他用途的代码。

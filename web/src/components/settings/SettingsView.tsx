@@ -47,9 +47,13 @@ export function SettingsView() {
   const settingStatus = useStore(controller.store, (state) => state.settingStatus);
   const settingStatusTone = useStore(controller.store, (state) => state.settingStatusTone);
   const availableModels = useStore(controller.store, (state) => state.availableModels);
+  const serverVersion = useStore(controller.store, (state) => state.serverVersion);
   const canSend = useStore(agent.store, (state) => state.canSend);
 
   const basic = getBasicSettings(agentConfig);
+  const serverVersionText = serverVersion
+    ? (serverVersion.backend || [serverVersion.agent, serverVersion.nervsys].filter(Boolean).join(' · '))
+    : '';
   const connected = connectionState === 'connected';
   const connecting = connectionState === 'connecting';
   const connectionErrorText = connectionError
@@ -63,6 +67,7 @@ export function SettingsView() {
     if (!canSend || requestedConfigRef.current) return;
     requestedConfigRef.current = true;
     controller.requestServerConfig();
+    controller.requestServerVersion();
   }, [canSend, controller]);
 
   return (
@@ -120,9 +125,18 @@ export function SettingsView() {
               </div>
             </Row>
 
-            <Row label={t.version} last>
+            <Row label={t.version}>
               <span className="font-mono text-2xs tabular-nums text-fg-muted" title={__APP_VERSION__}>
                 v{__APP_VERSION__}
+              </span>
+            </Row>
+
+            <Row label={t.serverVersion} last>
+              <span
+                className="font-mono text-2xs tabular-nums text-fg-muted"
+                title={serverVersionText || undefined}
+              >
+                {serverVersionText || '—'}
               </span>
             </Row>
           </TabsContent>

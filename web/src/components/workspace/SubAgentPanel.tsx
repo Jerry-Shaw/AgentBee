@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useStore } from 'zustand';
 import { LoaderCircle, RefreshCw } from 'lucide-react';
 import { getAppStores } from '../../app/appStores';
@@ -20,7 +20,8 @@ import { ChatMessage } from '../chat/ChatMessage';
  * - 子记忆删除走 `deleteChildMemoryMessage`，主窗口的删除入口在这里不出现。
  */
 const PAGE_SIZE = 50;
-const FOLLOW_THRESHOLD_PX = 80;
+const LOAD_OLDER_THRESHOLD_PX = 240;
+const MAX_ANCHOR_CANDIDATES = 5;
 
 export function SubAgentPanel({ agentName }: { agentName: string }) {
   const t = useLabels();
@@ -44,8 +45,16 @@ export function SubAgentPanel({ agentName }: { agentName: string }) {
   const containerRef = useRef<HTMLDivElement>(null);
   /** 用户贴底时才跟随新内容；往上翻过就停手，别抢滚动位置。 */
   const followRef = useRef(true);
-  /** 加载更早内容前记下离底距离，DOM 更新后推回原位。 */
-  const restoreDistanceRef = useRef<number | null>(null);
+  /** 加载更早内容前记下前几个可见 `[data-chat-anchor]` 相对容器顶部的偏移，避免合并或底部流式增长导致跳动。 */
+  const anchorRef = useRef<{
+    candidates: Array<{ element: HTMLElement; offset: number }>;
+    scrollHeight: number;
+    scrollTop: number;
+  } | null>(null);
+  const restorePendingRef = useRef(false);
+  const lastScrollTopRef = useRef(0);
+  const lastFillKeyRef = useRef('');
+  const touchStartYRef = useRef<number | null>(null);
 
   const localMessages = useMemo(
     () => collectChildMessages(session?.messages || [], agentName),
@@ -83,12 +92,37 @@ export function SubAgentPanel({ agentName }: { agentName: string }) {
     const element = containerRef.current;
     if (!element) return;
     element.scrollTop = element.scrollHeight;
+    lastScrollTopRef.current = element.scrollTop;
+    followRef.current = true;
+    anchorRef.current = null;
+    restorePendingRef.current = false;
+  }, []);
+
+  const captureAnchor = useCallback(() => {
+    const element = containerRef.current;
+    if (!element) return;
+    const top = element.getBoundingClientRect().top;
+    const candidates = Array.from(element.querySelectorAll<HTMLElement>('[data-chat-anchor]'))
+      .filter((item) => item.getBoundingClientRect().bottom > top)
+      .slice(0, MAX_ANCHOR_CANDIDATES)
+      .map((item) => ({ element: item, offset: item.getBoundingClientRect().top - top }));
+    anchorRef.current = {
+      candidates,
+      scrollHeight: element.scrollHeight,
+      scrollTop: element.scrollTop,
+    };
+  }, []);
+
+  const pauseFollowing = useCallback(() => {
+    followRef.current = false;
   }, []);
 
   // 换专家：重置分页并直接落底（打开面板就该看到最新一条）。
   useLayoutEffect(() => {
     setVisibleCount(PAGE_SIZE);
-    restoreDistanceRef.current = null;
+    anchorRef.current = null;
+    restorePendingRef.current = false;
+    lastFillKeyRef.current = '';
     followRef.current = true;
     const frame = window.requestAnimationFrame(scrollToBottom);
     return () => window.cancelAnimationFrame(frame);
@@ -99,49 +133,112 @@ export function SubAgentPanel({ agentName }: { agentName: string }) {
     if (followRef.current) scrollToBottom();
   }, [scrollToBottom, signature]);
 
-  // 分页 / 子历史回来后把离底距离还原，读者停在原来那一行。
+  // 分页 / 子历史回来后还原元素锚点，读者停在原来那一行（不受底部流式增长影响）。
   useLayoutEffect(() => {
     const element = containerRef.current;
-    const distance = restoreDistanceRef.current;
-    if (!element || distance === null) return;
-    restoreDistanceRef.current = null;
-    element.scrollTop = Math.max(0, element.scrollHeight - distance);
+    const anchor = anchorRef.current;
+    if (!restorePendingRef.current) return;
+    if (loading) return;
+    restorePendingRef.current = false;
+    anchorRef.current = null;
+    if (!element || !anchor) return;
+    const matched = anchor.candidates.find((candidate) => element.contains(candidate.element));
+    const delta = matched
+      ? matched.element.getBoundingClientRect().top - element.getBoundingClientRect().top - matched.offset
+      : element.scrollHeight - anchor.scrollHeight;
+    if (Math.abs(delta) > 0.5) element.scrollTop += delta;
+    lastScrollTopRef.current = element.scrollTop;
   }, [visibleCount, records.length, loading]);
+
+  const maybeLoadOlder = useCallback((): boolean => {
+    if (loading) return false;
+    if (allMessages.length > visibleCount) {
+      captureAnchor();
+      restorePendingRef.current = true;
+      followRef.current = false;
+      setVisibleCount((count) => count + PAGE_SIZE);
+      return true;
+    }
+    if (!hasMore || historyError) return false;
+    captureAnchor();
+    restorePendingRef.current = true;
+    followRef.current = false;
+    controller.requestChildHistory(true);
+    return true;
+  }, [allMessages.length, captureAnchor, controller, hasMore, historyError, loading, visibleCount]);
+
+  // 快速滚到顶部后若仍停留在预加载区，自动继续拉取下一页，不必反复上下滚动。
+  useEffect(() => {
+    const element = containerRef.current;
+    if (!element || element.clientHeight <= 0) return;
+    if (followRef.current || element.scrollTop >= LOAD_OLDER_THRESHOLD_PX) {
+      lastFillKeyRef.current = '';
+      return;
+    }
+    if (loading || historyError) return;
+    const fillKey = `${key}:${visibleCount}:${records.length}:${records[0]?.create_id ?? 0}`;
+    if (lastFillKeyRef.current === fillKey) return;
+    if (maybeLoadOlder()) lastFillKeyRef.current = fillKey;
+  }, [allMessages.length, historyError, key, loading, maybeLoadOlder, records, visibleCount]);
 
   const onScroll = () => {
     const element = containerRef.current;
     if (!element) return;
-    followRef.current = element.scrollHeight - element.scrollTop - element.clientHeight < FOLLOW_THRESHOLD_PX;
-    if (element.scrollTop >= 80 || loading) return;
+    const previous = lastScrollTopRef.current;
+    lastScrollTopRef.current = element.scrollTop;
 
-    if (allMessages.length > visibleCount) {
-      restoreDistanceRef.current = element.scrollHeight - element.scrollTop;
-      followRef.current = false;
-      setVisibleCount((count) => count + PAGE_SIZE);
-      return;
+    if (element.scrollTop < previous) {
+      pauseFollowing();
+    } else if (
+      element.scrollTop > previous
+      && element.scrollHeight - element.scrollTop - element.clientHeight < 8
+    ) {
+      followRef.current = true;
     }
-    if (!hasMore || historyError) return;
-    restoreDistanceRef.current = element.scrollHeight - element.scrollTop;
-    followRef.current = false;
-    controller.requestChildHistory(true);
+
+    if (element.scrollTop >= LOAD_OLDER_THRESHOLD_PX) return;
+    maybeLoadOlder();
   };
 
   const loadOlder = () => {
     const element = containerRef.current;
     if (!element || loading) return;
-    restoreDistanceRef.current = element.scrollHeight - element.scrollTop;
-    followRef.current = false;
-    if (allMessages.length > visibleCount) {
-      setVisibleCount((count) => count + PAGE_SIZE);
-      return;
-    }
-    controller.requestChildHistory(true);
+    maybeLoadOlder();
   };
 
   return (
     <div
       ref={containerRef}
       onScroll={onScroll}
+      onPointerDown={(event) => {
+        if (event.clientX >= event.currentTarget.getBoundingClientRect().right - 20) {
+          pauseFollowing();
+        }
+      }}
+      onWheel={(event) => {
+        if (event.deltaY < 0) {
+          pauseFollowing();
+          if (event.currentTarget.scrollTop < LOAD_OLDER_THRESHOLD_PX) maybeLoadOlder();
+        }
+      }}
+      onTouchStart={(event) => {
+        touchStartYRef.current = event.touches[0]?.clientY ?? null;
+      }}
+      onTouchMove={(event) => {
+        pauseFollowing();
+        const startY = touchStartYRef.current;
+        const currentY = event.touches[0]?.clientY;
+        if (startY !== null && currentY !== undefined && currentY - startY > 8
+          && event.currentTarget.scrollTop < LOAD_OLDER_THRESHOLD_PX) {
+          maybeLoadOlder();
+        }
+      }}
+      onKeyDown={(event) => {
+        if (['ArrowUp', 'PageUp', 'Home'].includes(event.key)) {
+          pauseFollowing();
+          if (event.currentTarget.scrollTop < LOAD_OLDER_THRESHOLD_PX) maybeLoadOlder();
+        }
+      }}
       aria-label={`${t.subAgents}: ${agentName}`}
       className={cn(
         'min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain px-3 py-3 [scrollbar-gutter:stable]',
@@ -188,17 +285,19 @@ export function SubAgentPanel({ agentName }: { agentName: string }) {
 
       <div className="grid min-w-0 grid-cols-1 gap-3">
         {items.map((message) => (
-          <ChatMessage
-            key={message.id}
-            message={message}
-            serverIdentityOnly
-            copyOnly
-            memoryDeleteDisabled={!canSend}
-            onDeleteMemory={(createId) => controller.deleteChildMemoryMessage(createId)}
-            onPreviewFile={(file) => controller.openFilePreview(file)}
-            childWindow
-            showDebugInfo={showDebugInfo}
-          />
+          <div key={message.id} data-chat-anchor={message.id} className="min-w-0">
+            <ChatMessage
+              message={message}
+              serverIdentityOnly
+              copyOnly
+              memoryDeleteDisabled={!canSend}
+              onDeleteMemory={(createId) => controller.deleteChildMemoryMessage(createId)}
+              onPreviewFile={(file) => controller.openFilePreview(file)}
+              onInteract={pauseFollowing}
+              childWindow
+              showDebugInfo={showDebugInfo}
+            />
+          </div>
         ))}
       </div>
     </div>

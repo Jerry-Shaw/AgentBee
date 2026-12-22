@@ -265,7 +265,14 @@ export interface ClientSettingRequest {
   };
 }
 
-export type ClientSystemAct = 'getModels';
+export type ClientSystemAct = 'getModels' | 'getVersion';
+
+export interface ServerVersionInfo {
+  backend: string;
+  frontend: string;
+  agent: string;
+  nervsys: string;
+}
 
 export interface ClientSystemRequest {
   type: 'system';
@@ -392,4 +399,8 @@ export interface ServerMessage {
   url?: string;
   href?: string;
   encoding?: string;
+  AGENT?: string;
+  Nervsys?: string;
+  backend?: string;
+  frontend?: string;
 }

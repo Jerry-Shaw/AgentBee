@@ -881,13 +881,14 @@ describe('abort event handling', () => {
 
 describe('error event handling', () => {
   it('shows an upstream error wrapped in data.message and ends the turn', () => {
-    const { assistantOf, emit, sendUserText, session } = setupAgent();
+    const { agent, assistantOf, emit, sendUserText, session } = setupAgent();
     const messageId = sendUserText('question');
     emit({ type: 'error', sessionId: session.id, messageId, data: {
       message: { type: 'overloaded_error', message: 'Model is overloaded.' },
     } });
 
-    expect(assistantOf(messageId)?.status).toBe('error');
+    expect(assistantOf(messageId)).toBeUndefined();
+    expect(agent.getState().hasPendingTurns).toBe(false);
     expect(session.messages).toContainEqual(expect.objectContaining({
       role: 'error', content: 'Model is overloaded. (overloaded_error)',
     }));
@@ -1499,5 +1500,39 @@ describe('Web 0.1.161 回归修复', () => {
     socket.emit({ type: 'memory', act: 'delete', status: 'success', deleted_id: 123 });
     expect(sessions.getActiveSession().messages.some((m) => m.id === localId)).toBe(true);
     expect(controller.getState().memoryRecords).toHaveLength(0);
+  });
+
+  it('settles turn 1 without removing a queued turn 2 loading bubble or clearing its pending state', () => {
+    const { agent, assistantOf, emit, sendUserText, session } = setupAgent();
+    const firstId = sendUserText('first question');
+    emit({ type: 'tool_calls', sessionId: session.id, messageId: firstId, data: { id: 'c1', name: 'Read', arguments: '{}' } });
+    emit({ type: 'content', sessionId: session.id, messageId: 'first-tool-reply', data: 'first answer' });
+
+    const secondId = sendUserText('second question');
+    expect(assistantOf(secondId)?.status).toBe('loading');
+
+    emit({ type: 'end', sessionId: session.id, messageId: 'first-tool-reply' });
+
+    expect(assistantOf('first-tool-reply')?.status).toBe('done');
+    expect(assistantOf(firstId)?.status).toBe('done');
+    expect(assistantOf(secondId)?.status).toBe('loading');
+    expect(agent.getState().hasPendingTurns).toBe(true);
+    expect(agent.getState().streamingSessionIds).toContain(session.id);
+  });
+
+  it('does not emit a duplicate connectionClosed system message on disconnect', () => {
+    const { agent, sessions, sockets } = startApp();
+    agent.connect();
+    const socket = sockets.at(-1)!;
+    socket.open();
+    agent.sendText('question');
+    socket.finishClose(1006);
+
+    const systemContents = sessions.getActiveSession().messages
+      .filter((message) => message.role === 'system')
+      .map((message) => message.content);
+    expect(systemContents.some((content) => content.includes('Connection closed. code=1006'))).toBe(true);
+    expect(systemContents.some((content) => content.includes('WebSocket 连接已关闭。'))).toBe(false);
+    expect(agent.getState().hasPendingTurns).toBe(false);
   });
 });

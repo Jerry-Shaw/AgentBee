@@ -5,6 +5,7 @@ import type {
   ClientSettingAct,
   MemoryRecord,
   ServerMessage,
+  ServerVersionInfo,
 } from '../protocol/types';
 import { normalizeServerError } from '../protocol/normalizers';
 import { matchesHistoryIdentity, remainingLiveOutput } from '../utils/historyIdentity';
@@ -94,6 +95,7 @@ export interface ChatControllerState {
   settingStatus: string;
   settingStatusTone: SettingStatusTone;
   availableModels: string[];
+  serverVersion: ServerVersionInfo | null;
 }
 
 export interface ChatControllerOptions {
@@ -130,6 +132,7 @@ export function createChatController(options: ChatControllerOptions) {
     settingStatus: '',
     settingStatusTone: 'success',
     availableModels: [],
+    serverVersion: null,
   }));
   store.setState({ configJson: stringifyConfig(createDefaultAgentConfig()) });
 
@@ -1101,7 +1104,19 @@ export function createChatController(options: ChatControllerOptions) {
       }
     }
 
+    if (act === 'getVersion' || !act) {
+      const version = parseServerVersion(content) || parseServerVersion(msg);
+      if (version) {
+        patch({ serverVersion: version });
+        return;
+      }
+    }
+
     setSettingStatus(msg.message || t().systemResponseReceived);
+  }
+
+  function requestServerVersion(): boolean {
+    return agent.sendSystemAct('getVersion');
   }
 
   // ---------------------------------------------------------------------------
@@ -1127,7 +1142,7 @@ export function createChatController(options: ChatControllerOptions) {
     patch({
       subAgentGroups: {}, childHistories: {}, selectedSubAgentName: null, previewFile: null,
       agentConfig, configJson: stringifyConfig(agentConfig), configJsonError: '',
-      availableModels: [], settingStatus: '', sessionError: '',
+      availableModels: [], serverVersion: null, settingStatus: '', sessionError: '',
     });
   }
 
@@ -1227,6 +1242,7 @@ export function createChatController(options: ChatControllerOptions) {
     saveServerConfig,
     selectComposerModel,
     requestModels,
+    requestServerVersion,
     setSettingStatus,
     clearSettingStatus,
     handleSettingMessage,
@@ -1418,6 +1434,20 @@ function readNestedValue(source: Record<string, unknown>, path: string[]): unkno
   return path.reduce<unknown>((current, key) => (
     isRecord(current) ? current[key] : undefined
   ), source);
+}
+
+function parseServerVersion(value: unknown): ServerVersionInfo | null {
+  if (!isRecord(value)) return null;
+  const backend = typeof value.backend === 'string' ? value.backend.trim() : '';
+  const frontend = typeof value.frontend === 'string' ? value.frontend.trim() : '';
+  const agent = typeof value.AGENT === 'string'
+    ? value.AGENT.trim()
+    : typeof value.agent === 'string' ? value.agent.trim() : '';
+  const nervsys = typeof value.Nervsys === 'string'
+    ? value.Nervsys.trim()
+    : typeof value.nervsys === 'string' ? value.nervsys.trim() : '';
+  if (!backend && !frontend && !agent && !nervsys) return null;
+  return { backend, frontend, agent, nervsys };
 }
 
 function setNestedValue(source: Record<string, unknown>, path: string[], value: unknown) {

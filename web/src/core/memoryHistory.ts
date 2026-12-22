@@ -249,15 +249,15 @@ export function groupToolMessages(messages: ChatMessage[]): ChatMessage[] {
   };
 
   for (const message of messages) {
-    // Never fold a tool-only history record into an in-flight live assistant:
-    // their order is temporal and a later history refresh can otherwise move
-    // the streamed tail above/below the wrong turn.
-    if (pending?.status === 'loading' || message.status === 'loading') flush();
+    // Mirror the streaming rule: a tool-only bubble keeps accumulating into the
+    // next assistant bubble that carries content/reasoning, and only a user
+    // bubble (or a conversation-context change) starts a new bubble. The
+    // transport messageId and the in-flight `loading` status are NOT boundaries,
+    // so a still-streaming content bubble absorbs the preceding tool steps —
+    // exactly like the settled memory view.
     const compatible = pending && isAssistantOrTool(message) &&
-      Boolean(pending.isRemoteHistory) === Boolean(message.isRemoteHistory) &&
       pending.WindowName === message.WindowName &&
       pending.isSubTalk === message.isSubTalk &&
-      !(pending.messageId && message.messageId && pending.messageId !== message.messageId) &&
       (!pending.sender || !message.sender || pending.sender === message.sender);
     if (pending && !compatible) flush();
 

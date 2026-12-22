@@ -14,11 +14,11 @@ export function mergeToolOnlyMessages(messages: ChatMessage[], options: { childW
 
   function sameContext(left: ChatMessage, right: ChatMessage): boolean {
     if (right.role !== 'assistant') return false;
-    if (left.status === 'loading' || right.status === 'loading') return false;
+    if (!isToolOnly(right) && (!left.isRemoteHistory || !right.isRemoteHistory)) return false;
     // History rows have independent message IDs: group them by display boundaries,
     // not transport identity. Keep the ID guard for local/streaming reconciliation.
     const bothHistory = left.isRemoteHistory === true && right.isRemoteHistory === true;
-    if (!bothHistory && left.messageId && right.messageId && left.messageId !== right.messageId) return false;
+    if (!bothHistory && !isToolOnly(right)) return false;
     if (options.childWindow) return (left.WindowName || '') === (right.WindowName || '');
     if ((left.isSubTalk || 0) !== (right.isSubTalk || 0)) return false;
     if ((left.WindowName || '') !== (right.WindowName || '')) return false;

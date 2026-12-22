@@ -1,6 +1,6 @@
 import type { ChatMessage, MemoryRecord, MessageRole, RemoteSession } from '../protocol/types';
 import { decodeMemoryData } from '../protocol/memoryData';
-import { matchesHistoryIdentity, remainingLiveOutput } from '../utils/historyIdentity';
+import { matchesHistoryIdentity, remainingLiveOutput, sameHistoryContext } from '../utils/historyIdentity';
 import { historyPrecedesBlock, unmatchedBlockPlacement } from '../utils/historyPlacement';
 
 /**
@@ -140,12 +140,32 @@ export function mergeLocalAndMemoryMessages(
   });
 
   localMessages.forEach((local, localIndex) => {
-    if (matches.has(localIndex) || local.status === 'loading') return;
+    if (matches.has(localIndex)) return;
+    const assistant = local.role === 'assistant';
+    if (!assistant && local.status === 'loading') return;
+    let start = 0;
+    if (assistant) {
+      for (let j = localIndex - 1; j >= 0; j--) {
+        if (localMessages[j].role !== 'user') continue;
+        const anchor = matches.get(j);
+        if (!anchor) return;
+        start = anchor[anchor.length - 1] + 1;
+        break;
+      }
+      if (!start) {
+        for (let j = records.length - 1; j >= 0; j--) {
+          if (records[j].role === 'user') { start = j + 1; break; }
+        }
+      }
+    }
+    const end = assistant ? records.findIndex((r, i) => i >= start && r.role === 'user') : -1;
     const signature = getMessageSignature(local.role, local.content);
     const index = records.findIndex((record, i) => !owners.has(i)
-      && (!local.messageId || !record.messageId)
+      && i >= start && (end < 0 || i < end)
+      && (assistant || !local.messageId || !record.messageId)
       && record.role === local.role && record.content.trim().length > 0
-      && getMessageSignature(record.role, record.content) === signature);
+      && getMessageSignature(record.role, record.content) === signature
+      && sameHistoryContext(local, record));
     if (index < 0) return;
     matches.set(localIndex, [index]);
     owners.set(index, localIndex);
@@ -182,8 +202,8 @@ export function mergeLocalAndMemoryMessages(
         // 已落库的同轮正文已覆盖本地输出，不再追加空的等待气泡。仅工具步骤仍可继续等待。
         const savedReply = indices.some(index => {
           const record = records[index];
-          return record.messageId && record.messageId === local.messageId
-            && record.content.trim() && !record.payload?.toolEvents?.length;
+          return Boolean(record.content.trim()) || false
+            ;
         });
         if (hasRemainder || (local.status === 'loading' && !savedReply)) {
           messages.push({ ...remainder, id: `${local.id}-live-tail`, isRemoteHistory: false });

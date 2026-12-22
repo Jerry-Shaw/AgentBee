@@ -1,7 +1,11 @@
 import type { ChatMessage, MemoryRecord, ToolEvent } from '../protocol/types';
 
 export function matchesHistoryIdentity(local: ChatMessage, record: MemoryRecord): boolean {
-  if (!record.messageId || local.messageId !== record.messageId || local.role !== record.role) return false;
+  return Boolean(record.messageId && local.messageId?.trim() === record.messageId && sameHistoryContext(local, record));
+}
+
+export function sameHistoryContext(local: ChatMessage, record: MemoryRecord): boolean {
+  if (local.role !== record.role) return false;
   // worker_name identifies the conversation, not the sender of a user message.
   if (record.payload?.WindowName && local.WindowName && record.payload.WindowName !== local.WindowName) return false;
   if (record.payload?.isSubTalk !== undefined && (local.isSubTalk || 0) !== record.payload.isSubTalk) return false;
@@ -22,6 +26,7 @@ export function remainingLiveOutput(local: ChatMessage, records: MemoryRecord[],
   const remainder = (value: string, saved: string) => {
     if (!saved) return value;
     if (deleting) return value.replace(saved, '');
+    if (saved.trim().replace(/\r\n/g, '\n') === value.trim().replace(/\r\n/g, '\n')) return '';
     if (saved.startsWith(value)) return '';
     if (value.startsWith(saved)) return value.slice(saved.length);
     if (saved.includes(value)) return '';

@@ -23,7 +23,8 @@ import { SystemLogGroup } from './SystemLogGroup';
  */
 const HISTORY_PAGE_SIZE = 15;
 const INITIAL_VISIBLE_COUNT = 30;
-const FOLLOW_THRESHOLD_PX = 80;
+const LOAD_OLDER_THRESHOLD_PX = 240;
+const MAX_ANCHOR_CANDIDATES = 5;
 
 interface ChatItem {
   key: string;
@@ -54,9 +55,14 @@ export function ChatPane() {
   const [hasNewContent, setHasNewContent] = useState(false);
 
   const containerRef = useRef<HTMLElement | null>(null);
-  const anchorRef = useRef<{ element: HTMLElement; offset: number } | null>(null);
+  const anchorRef = useRef<{
+    candidates: Array<{ element: HTMLElement; offset: number }>;
+    scrollHeight: number;
+    scrollTop: number;
+  } | null>(null);
   const restorePendingRef = useRef(false);
   const lastScrollTopRef = useRef(0);
+  const touchStartYRef = useRef<number | null>(null);
   /** 同一会话的同一批历史只补拉一次。 */
   const lastFillKeyRef = useRef('');
   /** ResizeObserver 里读到的最新跟随状态（不想因为它重建 observer）。 */
@@ -132,11 +138,15 @@ export function ChatPane() {
     const element = containerRef.current;
     if (!element) return;
     const top = element.getBoundingClientRect().top;
-    const anchor = Array.from(element.querySelectorAll<HTMLElement>('[data-chat-anchor]'))
-      .find((item) => item.getBoundingClientRect().bottom > top);
-    anchorRef.current = anchor
-      ? { element: anchor, offset: anchor.getBoundingClientRect().top - top }
-      : null;
+    const candidates = Array.from(element.querySelectorAll<HTMLElement>('[data-chat-anchor]'))
+      .filter((item) => item.getBoundingClientRect().bottom > top)
+      .slice(0, MAX_ANCHOR_CANDIDATES)
+      .map((item) => ({ element: item, offset: item.getBoundingClientRect().top - top }));
+    anchorRef.current = {
+      candidates,
+      scrollHeight: element.scrollHeight,
+      scrollTop: element.scrollTop,
+    };
   }, []);
 
   // 容器高度变了（移动端软键盘弹出、窗口缩放）但内容没变：仍然贴底的要重新贴底，
@@ -193,15 +203,43 @@ export function ChatPane() {
     if (!restorePendingRef.current) return;
     restorePendingRef.current = false;
     anchorRef.current = null;
-    if (!element || !anchor || !element.contains(anchor.element)) return;
-    const delta = anchor.element.getBoundingClientRect().top
-      - element.getBoundingClientRect().top
-      - anchor.offset;
+    if (!element || !anchor) return;
+    const matched = anchor.candidates.find((candidate) => element.contains(candidate.element));
+    const delta = matched
+      ? matched.element.getBoundingClientRect().top - element.getBoundingClientRect().top - matched.offset
+      : element.scrollHeight - anchor.scrollHeight;
     if (Math.abs(delta) > 0.5) element.scrollTop += delta;
     lastScrollTopRef.current = element.scrollTop;
   }, [visibleCount, memoryRecords]);
 
-  // 历史加载成功后，内容不足一屏就先展开本地消息，再向服务端请求。
+  const pauseFollowing = useCallback(() => setShouldAutoScroll(false), []);
+
+  const maybeLoadOlder = useCallback((): boolean => {
+    if (hasOlderLocal) {
+      captureAnchor();
+      restorePendingRef.current = true;
+      setVisibleCount((count) => count + HISTORY_PAGE_SIZE);
+      return true;
+    }
+    if (memoryHasMore && !memoryLoading && !memoryReadMode && !memoryError
+      && canSend && activeSessionId && historyLoadedSessionId === activeSessionId) {
+      return controller.requestMemoryHistory();
+    }
+    return false;
+  }, [
+    activeSessionId,
+    canSend,
+    captureAnchor,
+    controller,
+    hasOlderLocal,
+    historyLoadedSessionId,
+    memoryError,
+    memoryHasMore,
+    memoryLoading,
+    memoryReadMode,
+  ]);
+
+  // 历史加载成功后，内容不足一屏或仍停在顶部预加载区时自动继续补拉，避免快速滚顶后卡死。
   useEffect(() => {
     if (historyLoadedSessionId !== activeSessionId) {
       lastFillKeyRef.current = '';
@@ -209,8 +247,15 @@ export function ChatPane() {
     }
 
     const element = containerRef.current;
-    if (!element || element.clientHeight <= 0 || element.scrollHeight > element.clientHeight + 1
-      || memoryLoading || memoryReadMode || memoryError || !canSend || !activeSessionId) return;
+    if (!element || element.clientHeight <= 0) return;
+
+    const shortContent = element.scrollHeight <= element.clientHeight + 1;
+    const stuckAtTop = !shouldAutoScroll && element.scrollTop < LOAD_OLDER_THRESHOLD_PX;
+    if (!shortContent && !stuckAtTop) {
+      lastFillKeyRef.current = '';
+      return;
+    }
+    if (memoryLoading || memoryReadMode || memoryError || !canSend || !activeSessionId) return;
 
     if (hasOlderLocal) {
       captureAnchor();
@@ -220,7 +265,7 @@ export function ChatPane() {
     }
 
     if (!memoryHasMore || !memoryRecords.length) return;
-    const key = `${activeSessionId}:${memoryRecords.length}:${memoryRecords[0]?.create_id ?? 0}`;
+    const key = `${activeSessionId}:${visibleCount}:${memoryRecords.length}:${memoryRecords[0]?.create_id ?? 0}`;
     if (lastFillKeyRef.current === key) return;
     if (controller.requestMemoryHistory()) lastFillKeyRef.current = key;
   }, [
@@ -236,9 +281,9 @@ export function ChatPane() {
     memoryLoading,
     memoryReadMode,
     memoryRecords,
+    shouldAutoScroll,
+    visibleCount,
   ]);
-
-  const pauseFollowing = useCallback(() => setShouldAutoScroll(false), []);
 
   const onScroll = useCallback(() => {
     const element = containerRef.current;
@@ -256,31 +301,9 @@ export function ChatPane() {
       setHasNewContent(false);
     }
 
-    if (element.scrollTop >= FOLLOW_THRESHOLD_PX) return;
-
-    if (hasOlderLocal) {
-      captureAnchor();
-      restorePendingRef.current = true;
-      setVisibleCount((count) => count + HISTORY_PAGE_SIZE);
-      return;
-    }
-    if (memoryHasMore && !memoryLoading && !memoryReadMode && !memoryError
-      && canSend && activeSessionId && historyLoadedSessionId === activeSessionId) {
-      controller.requestMemoryHistory();
-    }
-  }, [
-    activeSessionId,
-    canSend,
-    captureAnchor,
-    controller,
-    hasOlderLocal,
-    historyLoadedSessionId,
-    memoryError,
-    memoryHasMore,
-    memoryLoading,
-    memoryReadMode,
-    pauseFollowing,
-  ]);
+    if (element.scrollTop >= LOAD_OLDER_THRESHOLD_PX) return;
+    maybeLoadOlder();
+  }, [maybeLoadOlder, pauseFollowing]);
 
   const retryHistory = () => {
     controller.retryMemoryHistory();
@@ -300,10 +323,29 @@ export function ChatPane() {
             pauseFollowing();
           }
         }}
-        onWheel={(event) => { if (event.deltaY < 0) pauseFollowing(); }}
-        onTouchMove={pauseFollowing}
+        onWheel={(event) => {
+          if (event.deltaY < 0) {
+            pauseFollowing();
+            if (event.currentTarget.scrollTop < LOAD_OLDER_THRESHOLD_PX) maybeLoadOlder();
+          }
+        }}
+        onTouchStart={(event) => {
+          touchStartYRef.current = event.touches[0]?.clientY ?? null;
+        }}
+        onTouchMove={(event) => {
+          pauseFollowing();
+          const startY = touchStartYRef.current;
+          const currentY = event.touches[0]?.clientY;
+          if (startY !== null && currentY !== undefined && currentY - startY > 8
+            && event.currentTarget.scrollTop < LOAD_OLDER_THRESHOLD_PX) {
+            maybeLoadOlder();
+          }
+        }}
         onKeyDown={(event) => {
-          if (['ArrowUp', 'PageUp', 'Home'].includes(event.key)) pauseFollowing();
+          if (['ArrowUp', 'PageUp', 'Home'].includes(event.key)) {
+            pauseFollowing();
+            if (event.currentTarget.scrollTop < LOAD_OLDER_THRESHOLD_PX) maybeLoadOlder();
+          }
         }}
         className="h-full min-h-0 min-w-0 overflow-y-auto overscroll-contain px-3 py-3 [scrollbar-gutter:stable] max-[820px]:px-2.5"
       >
@@ -334,6 +376,27 @@ export function ChatPane() {
               {sessionIsEmpty ? t.empty : t.noEarlierMemory}
             </p>
           ) : null}
+
+          {items.length > 0 && memoryLoading ? (
+            <div className="mb-2 flex items-center justify-center gap-1.5 py-1 text-fg-faint" role="status">
+              <LoaderCircle size={13} className="animate-spin" />
+              <span className="text-2xs">{t.loadingMemory}</span>
+            </div>
+          ) : items.length > 0 && !memoryError
+            && (hasOlderLocal || (memoryHasMore && historyLoadedSessionId === activeSessionId && canSend)) ? (
+              <div className="mb-2 flex justify-center">
+                <button
+                  type="button"
+                  onClick={() => {
+                    pauseFollowing();
+                    maybeLoadOlder();
+                  }}
+                  className="rounded-full border border-line px-2.5 py-1 text-2xs text-fg-muted hover:bg-card-muted hover:text-fg"
+                >
+                  {t.loadMore}
+                </button>
+              </div>
+            ) : null}
 
           <div className="grid min-w-0 grid-cols-1 gap-3">
             {items.map((item) => (

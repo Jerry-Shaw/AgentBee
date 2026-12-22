@@ -13,12 +13,11 @@ export function mergeToolOnlyMessages(messages: ChatMessage[], options: { childW
   }
 
   function sameContext(left: ChatMessage, right: ChatMessage): boolean {
+    // A tool-only bubble merges forward into the next assistant bubble — content,
+    // reasoning, or another tool step — mirroring the memory-render grouping.
+    // Only a user bubble or a conversation-context change breaks the run; the
+    // transport messageId is intentionally NOT a boundary here.
     if (right.role !== 'assistant') return false;
-    if (!isToolOnly(right) && (!left.isRemoteHistory || !right.isRemoteHistory)) return false;
-    // History rows have independent message IDs: group them by display boundaries,
-    // not transport identity. Keep the ID guard for local/streaming reconciliation.
-    const bothHistory = left.isRemoteHistory === true && right.isRemoteHistory === true;
-    if (!bothHistory && !isToolOnly(right)) return false;
     if (options.childWindow) return (left.WindowName || '') === (right.WindowName || '');
     if ((left.isSubTalk || 0) !== (right.isSubTalk || 0)) return false;
     if ((left.WindowName || '') !== (right.WindowName || '')) return false;

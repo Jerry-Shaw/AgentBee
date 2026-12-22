@@ -240,7 +240,8 @@ export function createWsAgent(options: WsAgentOptions) {
   }
 
   /** pendingTurns 变了之后调：侧栏的黄点、发送禁用态都从这里来。 */
-  function syncTurns() {
+  const liveMain = new Set<string>();
+function syncTurns() {
     const ids = new Set<string>();
     pendingTurns.forEach((turn) => {
       if (turn?.sessionId) ids.add(turn.sessionId);
@@ -338,7 +339,7 @@ export function createWsAgent(options: WsAgentOptions) {
         connectionError: makeConnectionIssue('initialization', url),
       });
       socket = null;
-      options.addMessage('error', 'WebSocket connection could not be initialized. Check the URL and token.');
+      options.addMessage('system', 'WebSocket connection could not be initialized. Check the URL and token.');
       if (automatic) pauseAutoConnect('Auto connection stopped because the WebSocket token is invalid. Waiting for manual connection.');
       return false;
     }
@@ -415,7 +416,7 @@ export function createWsAgent(options: WsAgentOptions) {
 
   function reportInvalidConnection(issue: ConnectionIssue) {
     patch({ connectionError: issue });
-    options.addMessage('error', 'Use a valid ws:// or wss:// address for this page.');
+    options.addMessage('system', 'Use a valid ws:// or wss:// address for this page.');
   }
 
   function detachSocket() {
@@ -535,7 +536,7 @@ export function createWsAgent(options: WsAgentOptions) {
     }
 
     if (queuedTextSend) {
-      options.addMessage('error', 'Another message is already waiting for the connection.');
+      options.addMessage('system', 'Another message is already waiting for the connection.');
       onDispatched?.(false);
       return false;
     }
@@ -543,7 +544,7 @@ export function createWsAgent(options: WsAgentOptions) {
     const target = connectionTarget;
     const sessionId = options.ensureConversationSession().id;
     if (!sameConnectionTarget(connectionTarget, target)) {
-      options.addMessage('error', QUEUED_TARGET_CHANGED);
+      options.addMessage('system', QUEUED_TARGET_CHANGED);
       onDispatched?.(false);
       return false;
     }
@@ -627,7 +628,7 @@ export function createWsAgent(options: WsAgentOptions) {
     const queued = takeQueuedTextSend();
     if (!queued) return;
     dispatchText(queued.sessionId, queued.text, queued.attachments, (dispatched) => {
-      if (!dispatched) options.addMessage('error', 'The waiting message could not be sent to its session.');
+      if (!dispatched) options.addMessage('system', 'The waiting message could not be sent to its session.');
       queued.onDispatched?.(dispatched);
     });
   }
@@ -636,7 +637,7 @@ export function createWsAgent(options: WsAgentOptions) {
     const queued = takeQueuedTextSend();
     if (!queued) return;
     queued.onDispatched?.(false);
-    if (message) options.addMessage('error', message);
+    if (message) options.addMessage('system', message);
   }
 
   function takeQueuedTextSend() {
@@ -684,7 +685,7 @@ export function createWsAgent(options: WsAgentOptions) {
   function resendEditedText(userMessageId: string, text: string) {
     const transport = socket;
     if (!canSendNow() || st().reconnectPending) {
-      options.addMessage('error', 'Not connected, edited message was not sent.');
+      options.addMessage('system', 'Not connected, edited message was not sent.');
       return;
     }
 
@@ -746,7 +747,7 @@ export function createWsAgent(options: WsAgentOptions) {
   function sendSettingAct(act: ClientSettingAct, content?: unknown) {
     if (act === 'saveConfig' && st().reconnectPending) return false;
     if (!canSendNow()) {
-      options.addMessage('error', 'Not connected, setting request was not sent.');
+      options.addMessage('system', 'Not connected, setting request was not sent.');
       return false;
     }
     return sendJson({
@@ -757,7 +758,7 @@ export function createWsAgent(options: WsAgentOptions) {
 
   function sendSystemAct(act: ClientSystemAct, content?: unknown) {
     if (!canSendNow()) {
-      options.addMessage('error', 'Not connected, system request was not sent.');
+      options.addMessage('system', 'Not connected, system request was not sent.');
       return false;
     }
     return sendJson({
@@ -817,7 +818,7 @@ export function createWsAgent(options: WsAgentOptions) {
     target: { sessionId?: string; window_type?: 0 | 1; worker_name?: string; requestId?: string } = {},
   ) {
     if (!canSendNow()) {
-      options.addMessage('error', 'Not connected, memory history was not loaded.');
+      options.addMessage('system', 'Not connected, memory history was not loaded.');
       return false;
     }
     const sessionId = currentSessionId(target.sessionId);
@@ -854,7 +855,7 @@ export function createWsAgent(options: WsAgentOptions) {
     content?: Record<string, unknown>,
   ): boolean {
     if (!canSendNow()) {
-      options.addMessage('error', 'Not connected, session request was not sent.');
+      options.addMessage('system', 'Not connected, session request was not sent.');
       return false;
     }
     const payload: ClientMessage = SESSION_REQUEST_TYPE === 'session'
@@ -896,7 +897,7 @@ export function createWsAgent(options: WsAgentOptions) {
 
   function deleteMemory(createId: number) {
     if (!canSendNow()) {
-      options.addMessage('error', 'Not connected, memory history was not deleted.');
+      options.addMessage('system', 'Not connected, memory history was not deleted.');
       return false;
     }
     if (!Number.isSafeInteger(createId) || createId <= 0) return false;
@@ -920,6 +921,7 @@ export function createWsAgent(options: WsAgentOptions) {
   }
 
   function removePendingTurn(messageId: string) {
+liveMain.delete(messageId);
     const turn = pendingTurns.get(messageId);
     pendingTurns.delete(messageId);
     turn?.onDispatched?.(false);
@@ -1060,7 +1062,11 @@ export function createWsAgent(options: WsAgentOptions) {
       if (!messageId) {
         const candidates = Array.from(pendingTurns.entries())
           .filter(([, turn]) => turn.sessionId === sessionId);
-        if (candidates.length !== 1) return;
+        if (msg.isSubTalk !== 1 && ['end','done','finish','error'].includes(type)) {
+if (type === 'error') options.addMessage('error', normalizeServerError(msg) || normalizePayload(msg), {}, sessionId);
+return finishAssistantMessage(makeId(), type === 'error' ? 'error' : 'done', msg);
+}
+if (candidates.length !== 1) return;
         messageId = candidates[0][0];
       }
       const knownSessionId = pendingTurns.get(messageId)?.sessionId
@@ -1239,7 +1245,14 @@ export function createWsAgent(options: WsAgentOptions) {
       assistant = created;
     }
 
-    if (msg && !assistant.time && !assistant.isRemoteHistory) {
+    if (msg && !isSubTalk) {
+if (assistant.status !== 'loading' && !assistant.isRemoteHistory) options.sink.patchMessage(session.id, assistant.id, { status: 'loading' });
+if (!liveMain.has(resolvedMessageId)) {
+liveMain.add(resolvedMessageId);
+if (pendingTurns.has(resolvedMessageId)) syncTurns();
+}
+}
+if (msg && !assistant.time && !assistant.isRemoteHistory) {
       const time = streamReceivedTimes.get(msg) || nowTime();
       options.sink.patchMessage(session.id, assistant.id, { time });
       assistant = { ...assistant, time };
@@ -1315,20 +1328,59 @@ export function createWsAgent(options: WsAgentOptions) {
     status: 'done' | 'error' | 'stopped',
     msg?: ServerMessage,
   ) {
-    flushPendingStreamUpdates(messageId);
-    const { messageId: resolvedMessageId, session } = resolveTurnSession(messageId);
-    if (resolvedMessageId) clearNoResponseTimer(resolvedMessageId);
-    if (session && resolvedMessageId) {
-      const assistant = session.messages.find((message) => (
-        message.role === 'assistant' && message.messageId === resolvedMessageId
-        && (msg?.isSubTalk === undefined || (message.isSubTalk === 1) === (msg.isSubTalk === 1))
-      ));
-      if (assistant?.status === 'loading') {
-        options.sink.patchMessage(session.id, assistant.id, { ...senderMetaPatch(msg), status });
+    const mainEnd = !!msg && msg.isSubTalk !== 1 && status !== 'stopped';
+flushPendingStreamUpdates(mainEnd ? undefined : messageId);
+const { messageId: resolvedMessageId, session } = resolveTurnSession(messageId);
+    // 结束消息可能只带 sessionId、或带的 messageId 与前端 pendingTurns 的 key 对不上
+    // （工具轮次后服务端会换成新的 message_id）。这种情况下回退到按 sessionId 定位会话。
+    const fallbackSessionId = (msg?.sessionId || msg?.session_id || '').trim();
+    const targetSession = session || (fallbackSessionId ? findSession(fallbackSessionId) : null);
+    const isSubTalk = msg?.isSubTalk === 1;
+    // 要清理的轮次：先放精确解析出的，再对主进程结束消息按会话兜底。
+    const toClear = new Set<string>();
+    if (resolvedMessageId) toClear.add(resolvedMessageId);
+
+    if (targetSession && mainEnd) {
+for (const item of targetSession.messages) {
+if (item.role !== 'assistant' || item.isSubTalk === 1) continue;
+if (item.messageId && pendingTurns.get(item.messageId)?.sessionId === targetSession.id) toClear.add(item.messageId);
+if (item.status !== 'loading') continue;
+if (!hasAssistantOutput(item)) options.sink.removeMessages(targetSession.id, m => m.id === item.id);
+else options.sink.patchMessage(targetSession.id, item.id, { ...(item.messageId === resolvedMessageId ? senderMetaPatch(msg) : {}), status });
+}
+for (const id of liveMain) if (pendingTurns.get(id)?.sessionId === targetSession.id) toClear.add(id);
+options.sink.touchSession(targetSession.id);
+} else if (targetSession) {
+      let assistant = resolvedMessageId
+        ? targetSession.messages.find((message) => (
+          message.role === 'assistant' && message.messageId === resolvedMessageId
+          && (message.isSubTalk === 1) === isSubTalk
+        ))
+        : undefined;
+      // 主进程结束：messageId 对不上时，收尾该会话里唯一一条 loading 的主进程气泡。
+      if (!assistant && !isSubTalk) {
+        const loading = targetSession.messages.filter((message) => (
+          message.role === 'assistant' && message.status === 'loading' && message.isSubTalk !== 1
+        ));
+        if (loading.length === 1) assistant = loading[0];
       }
-      options.sink.touchSession(session.id);
+      if (assistant?.status === 'loading') {
+        options.sink.patchMessage(targetSession.id, assistant.id, { ...senderMetaPatch(msg), status });
+      }
+      // 主进程结束：精确 messageId 没命中 pendingTurns 时，按会话清掉残留轮次，熄灭黄灯。
+      if (!isSubTalk && (!resolvedMessageId || !pendingTurns.has(resolvedMessageId))) {
+        pendingTurns.forEach((turn, id) => {
+          if (turn?.sessionId === targetSession.id) toClear.add(id);
+        });
+      }
+      options.sink.touchSession(targetSession.id);
     }
-    if (resolvedMessageId) removePendingTurn(resolvedMessageId);
+
+    toClear.forEach((id) => {
+liveMain.delete(id);
+      clearNoResponseTimer(id);
+      removePendingTurn(id);
+    });
     syncTurns();
     options.registerSession();
   }
@@ -1346,11 +1398,24 @@ export function createWsAgent(options: WsAgentOptions) {
     const { session } = resolveTurnSession(messageId);
     if (session) {
       setUserSendStatus(session.id, messageId, 'failed');
-      options.sink.updateMessages(session.id, (message) => (
+      const assistant = session.messages.find((message) => (
         message.role === 'assistant' && message.messageId === messageId && message.status === 'loading'
-          ? { ...message, status: hasAssistantOutput(message) ? 'stopped' : 'error', statusMessage }
-          : message
       ));
+      if (assistant && hasAssistantOutput(assistant)) {
+        // 已有产出：保留这半截回答，只收尾为 stopped；超时/断连提示交给系统事件。
+        options.sink.updateMessages(session.id, (message) => (
+          message.role === 'assistant' && message.messageId === messageId && message.status === 'loading'
+            ? { ...message, status: 'stopped' }
+            : message
+        ));
+      } else {
+        // 空气泡：直接删掉，避免单独渲染一条「等待超时 / 连接关闭」。
+        options.sink.removeMessages(session.id, (message) => (
+          message.role === 'assistant' && message.messageId === messageId && !hasAssistantOutput(message)
+        ));
+      }
+      // 超时 / 断连统一作为系统事件记录，不单独渲染。
+      options.addMessage('system', statusMessage, {}, session.id);
     }
     clearNoResponseTimer(messageId);
     removePendingTurn(messageId);

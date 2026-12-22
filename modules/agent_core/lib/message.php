@@ -196,10 +196,26 @@ class message extends Factory
 
         switch ($act) {
             case 'getVersion':
+                // Read frontend version
+                $frontend_ver = '1.0.0';
+                $package_file = $this->utils->app->root_path . DIRECTORY_SEPARATOR . 'web' . DIRECTORY_SEPARATOR . 'package.json';
+
+                if (is_file($package_file)) {
+                    $package_info = json_decode(file_get_contents($package_file), true);
+
+                    if (is_array($package_info) && isset($package_info['version'])) {
+                        $frontend_ver = $package_info['version'];
+                    }
+
+                    unset($package_info);
+                }
+
                 $content = [
-                    'AGENT'   => AGENT_NAME . ' v' . AGENT_VERSION,
-                    'Nervsys' => NS_NAMESPACE . ' v' . NS_VER,
+                    'frontend' => 'v' . $frontend_ver,
+                    'backend'  => 'v' . AGENT_VERSION,
                 ];
+
+                unset($frontend_ver, $package_file);
                 break;
 
             case 'getModels':

@@ -672,11 +672,27 @@ describe('后端版本', () => {
 
     controller.handleSystemMessage('', '', {
       type: 'system',
+      frontend: 'v0.1.170',
+      backend: 'v3.0.0',
+    });
+
+    expect(controller.getState().serverVersion).toEqual({
+      backend: 'v3.0.0',
+      frontend: 'v0.1.170',
+      agent: '',
+      nervsys: '',
+    });
+    expect(controller.getState().settingStatus).toBe('kept-status');
+
+    controller.handleSystemMessage('', '', {
+      type: 'system',
       AGENT: 'AgentBee v3.0.0',
       Nervsys: 'Nervsys v8.3.2',
     });
 
     expect(controller.getState().serverVersion).toEqual({
+      backend: '',
+      frontend: '',
       agent: 'AgentBee v3.0.0',
       nervsys: 'Nervsys v8.3.2',
     });

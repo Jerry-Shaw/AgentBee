@@ -52,7 +52,7 @@ export function SettingsView() {
 
   const basic = getBasicSettings(agentConfig);
   const serverVersionText = serverVersion
-    ? [serverVersion.agent, serverVersion.nervsys].filter(Boolean).join(' · ')
+    ? (serverVersion.backend || [serverVersion.agent, serverVersion.nervsys].filter(Boolean).join(' · '))
     : '';
   const connected = connectionState === 'connected';
   const connecting = connectionState === 'connecting';

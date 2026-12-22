@@ -1438,14 +1438,16 @@ function readNestedValue(source: Record<string, unknown>, path: string[]): unkno
 
 function parseServerVersion(value: unknown): ServerVersionInfo | null {
   if (!isRecord(value)) return null;
+  const backend = typeof value.backend === 'string' ? value.backend.trim() : '';
+  const frontend = typeof value.frontend === 'string' ? value.frontend.trim() : '';
   const agent = typeof value.AGENT === 'string'
     ? value.AGENT.trim()
     : typeof value.agent === 'string' ? value.agent.trim() : '';
   const nervsys = typeof value.Nervsys === 'string'
     ? value.Nervsys.trim()
     : typeof value.nervsys === 'string' ? value.nervsys.trim() : '';
-  if (!agent && !nervsys) return null;
-  return { agent, nervsys };
+  if (!backend && !frontend && !agent && !nervsys) return null;
+  return { backend, frontend, agent, nervsys };
 }
 
 function setNestedValue(source: Record<string, unknown>, path: string[], value: unknown) {

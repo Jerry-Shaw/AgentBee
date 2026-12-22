@@ -338,7 +338,7 @@ export function createSessionStore(options: SessionStoreOptions = {}) {
     const titled = applyFirstMessageTitle(withMessage, message, resolveDefaultTitle());
 
     if (commitSession(titled)) {
-      touchSession(titled.id);
+      if (isConversation) touchSession(titled.id);
     } else {
       // 兜底会话不在列表里：改它必须换掉 `fallbackSession` 引用，否则界面不会重渲染。
       store.setState({ fallbackSession: titled });

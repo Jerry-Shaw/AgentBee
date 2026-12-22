@@ -520,6 +520,22 @@ describe('connection logs', () => {
     expect(store.getState().sessions).toHaveLength(1);
     expect(store.getActiveSession().title).toBe('你好');
   });
+
+  it('does not reorder sessions or rewrite updatedAt when logging system or error messages', () => {
+    const store = setup();
+    store.applyRemoteSessions([
+      { session_id: 'newest', session_name: '最新会话', create_time: '2026-09-15 10:00:00' },
+      { session_id: 'older', session_name: '旧会话', create_time: '2026-09-14 09:00:00' },
+    ]);
+    store.switchSession('older');
+    const beforeUpdatedAt = store.getSessionById('older')?.updatedAt;
+
+    store.addMessage('system', 'Connection closed. code=1006');
+    store.addMessage('error', 'Not connected.');
+
+    expect(ids(store)).toEqual(['newest', 'older']);
+    expect(store.getSessionById('older')?.updatedAt).toBe(beforeUpdatedAt);
+  });
 });
 
 describe('引用不变性（React 重渲染的前提）', () => {

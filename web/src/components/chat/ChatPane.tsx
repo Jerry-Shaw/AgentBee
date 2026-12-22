@@ -248,7 +248,10 @@ export function ChatPane() {
 
     if (element.scrollTop < previous) {
       pauseFollowing();
-    } else if (element.scrollHeight - element.scrollTop - element.clientHeight < 8) {
+    } else if (
+      element.scrollTop > previous
+      && element.scrollHeight - element.scrollTop - element.clientHeight < 8
+    ) {
       setShouldAutoScroll(true);
       setHasNewContent(false);
     }
@@ -292,6 +295,11 @@ export function ChatPane() {
         ref={containerRef as React.RefObject<HTMLElement>}
         aria-label={t.conversation}
         onScroll={onScroll}
+        onPointerDown={(event) => {
+          if (event.clientX >= event.currentTarget.getBoundingClientRect().right - 20) {
+            pauseFollowing();
+          }
+        }}
         onWheel={(event) => { if (event.deltaY < 0) pauseFollowing(); }}
         onTouchMove={pauseFollowing}
         onKeyDown={(event) => {
@@ -373,7 +381,10 @@ export function ChatPane() {
       .find((message) => message?.id === messageId && message.role === 'user');
     if (!source) return;
     if (source.isRemoteHistory) {
-      if (source.content.trim()) agent.sendText(source.content);
+      if (source.content.trim()) {
+        agent.sendText(source.content);
+        scrollToBottom();
+      }
       return;
     }
     if (!source.content.trim() && !source.attachments?.length) return;
@@ -387,6 +398,7 @@ export function ChatPane() {
       .find((message) => message?.id === messageId && message.role === 'user' && message.isRemoteHistory);
     if (history) {
       agent.sendText(content);
+      scrollToBottom();
       return;
     }
     const updated = sessions.updateMessageContent(messageId, content);

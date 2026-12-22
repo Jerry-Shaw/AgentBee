@@ -661,3 +661,28 @@ describe('专家分组', () => {
     expect(controller.getState().subAgentGroups.s1).toEqual([]);
   });
 });
+
+describe('后端版本', () => {
+  it('requests, parses, and resets serverVersion without clobbering settingStatus', () => {
+    const { agent, controller } = setup();
+    controller.setSettingStatus('kept-status');
+
+    expect(controller.requestServerVersion()).toBe(true);
+    expect(agent.sendSystemAct).toHaveBeenCalledWith('getVersion');
+
+    controller.handleSystemMessage('', '', {
+      type: 'system',
+      AGENT: 'AgentBee v3.0.0',
+      Nervsys: 'Nervsys v8.3.2',
+    });
+
+    expect(controller.getState().serverVersion).toEqual({
+      agent: 'AgentBee v3.0.0',
+      nervsys: 'Nervsys v8.3.2',
+    });
+    expect(controller.getState().settingStatus).toBe('kept-status');
+
+    controller.resetServerState();
+    expect(controller.getState().serverVersion).toBeNull();
+  });
+});

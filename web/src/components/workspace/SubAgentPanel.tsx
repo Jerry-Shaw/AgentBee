@@ -44,8 +44,10 @@ export function SubAgentPanel({ agentName }: { agentName: string }) {
   const containerRef = useRef<HTMLDivElement>(null);
   /** 用户贴底时才跟随新内容；往上翻过就停手，别抢滚动位置。 */
   const followRef = useRef(true);
-  /** 加载更早内容前记下离底距离，DOM 更新后推回原位。 */
-  const restoreDistanceRef = useRef<number | null>(null);
+  /** 加载更早内容前记下第一个可见 `[data-chat-anchor]` 相对容器顶部的偏移，避免底部流式增长导致跳动。 */
+  const anchorRef = useRef<{ element: HTMLElement; offset: number } | null>(null);
+  const restorePendingRef = useRef(false);
+  const lastScrollTopRef = useRef(0);
 
   const localMessages = useMemo(
     () => collectChildMessages(session?.messages || [], agentName),
@@ -83,12 +85,32 @@ export function SubAgentPanel({ agentName }: { agentName: string }) {
     const element = containerRef.current;
     if (!element) return;
     element.scrollTop = element.scrollHeight;
+    lastScrollTopRef.current = element.scrollTop;
+    followRef.current = true;
+    anchorRef.current = null;
+    restorePendingRef.current = false;
+  }, []);
+
+  const captureAnchor = useCallback(() => {
+    const element = containerRef.current;
+    if (!element) return;
+    const top = element.getBoundingClientRect().top;
+    const anchor = Array.from(element.querySelectorAll<HTMLElement>('[data-chat-anchor]'))
+      .find((item) => item.getBoundingClientRect().bottom > top);
+    anchorRef.current = anchor
+      ? { element: anchor, offset: anchor.getBoundingClientRect().top - top }
+      : null;
+  }, []);
+
+  const pauseFollowing = useCallback(() => {
+    followRef.current = false;
   }, []);
 
   // 换专家：重置分页并直接落底（打开面板就该看到最新一条）。
   useLayoutEffect(() => {
     setVisibleCount(PAGE_SIZE);
-    restoreDistanceRef.current = null;
+    anchorRef.current = null;
+    restorePendingRef.current = false;
     followRef.current = true;
     const frame = window.requestAnimationFrame(scrollToBottom);
     return () => window.cancelAnimationFrame(frame);
@@ -99,29 +121,49 @@ export function SubAgentPanel({ agentName }: { agentName: string }) {
     if (followRef.current) scrollToBottom();
   }, [scrollToBottom, signature]);
 
-  // 分页 / 子历史回来后把离底距离还原，读者停在原来那一行。
+  // 分页 / 子历史回来后还原元素锚点，读者停在原来那一行（不受底部流式增长影响）。
   useLayoutEffect(() => {
     const element = containerRef.current;
-    const distance = restoreDistanceRef.current;
-    if (!element || distance === null) return;
-    restoreDistanceRef.current = null;
-    element.scrollTop = Math.max(0, element.scrollHeight - distance);
+    const anchor = anchorRef.current;
+    if (!restorePendingRef.current) return;
+    if (loading) return;
+    restorePendingRef.current = false;
+    anchorRef.current = null;
+    if (!element || !anchor || !element.contains(anchor.element)) return;
+    const delta = anchor.element.getBoundingClientRect().top
+      - element.getBoundingClientRect().top
+      - anchor.offset;
+    if (Math.abs(delta) > 0.5) element.scrollTop += delta;
+    lastScrollTopRef.current = element.scrollTop;
   }, [visibleCount, records.length, loading]);
 
   const onScroll = () => {
     const element = containerRef.current;
     if (!element) return;
-    followRef.current = element.scrollHeight - element.scrollTop - element.clientHeight < FOLLOW_THRESHOLD_PX;
-    if (element.scrollTop >= 80 || loading) return;
+    const previous = lastScrollTopRef.current;
+    lastScrollTopRef.current = element.scrollTop;
+
+    if (element.scrollTop < previous) {
+      pauseFollowing();
+    } else if (
+      element.scrollTop > previous
+      && element.scrollHeight - element.scrollTop - element.clientHeight < 8
+    ) {
+      followRef.current = true;
+    }
+
+    if (element.scrollTop >= FOLLOW_THRESHOLD_PX || loading) return;
 
     if (allMessages.length > visibleCount) {
-      restoreDistanceRef.current = element.scrollHeight - element.scrollTop;
+      captureAnchor();
+      restorePendingRef.current = true;
       followRef.current = false;
       setVisibleCount((count) => count + PAGE_SIZE);
       return;
     }
     if (!hasMore || historyError) return;
-    restoreDistanceRef.current = element.scrollHeight - element.scrollTop;
+    captureAnchor();
+    restorePendingRef.current = true;
     followRef.current = false;
     controller.requestChildHistory(true);
   };
@@ -129,7 +171,8 @@ export function SubAgentPanel({ agentName }: { agentName: string }) {
   const loadOlder = () => {
     const element = containerRef.current;
     if (!element || loading) return;
-    restoreDistanceRef.current = element.scrollHeight - element.scrollTop;
+    captureAnchor();
+    restorePendingRef.current = true;
     followRef.current = false;
     if (allMessages.length > visibleCount) {
       setVisibleCount((count) => count + PAGE_SIZE);
@@ -142,6 +185,16 @@ export function SubAgentPanel({ agentName }: { agentName: string }) {
     <div
       ref={containerRef}
       onScroll={onScroll}
+      onPointerDown={(event) => {
+        if (event.clientX >= event.currentTarget.getBoundingClientRect().right - 20) {
+          pauseFollowing();
+        }
+      }}
+      onWheel={(event) => { if (event.deltaY < 0) pauseFollowing(); }}
+      onTouchMove={pauseFollowing}
+      onKeyDown={(event) => {
+        if (['ArrowUp', 'PageUp', 'Home'].includes(event.key)) pauseFollowing();
+      }}
       aria-label={`${t.subAgents}: ${agentName}`}
       className={cn(
         'min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain px-3 py-3 [scrollbar-gutter:stable]',
@@ -188,17 +241,19 @@ export function SubAgentPanel({ agentName }: { agentName: string }) {
 
       <div className="grid min-w-0 grid-cols-1 gap-3">
         {items.map((message) => (
-          <ChatMessage
-            key={message.id}
-            message={message}
-            serverIdentityOnly
-            copyOnly
-            memoryDeleteDisabled={!canSend}
-            onDeleteMemory={(createId) => controller.deleteChildMemoryMessage(createId)}
-            onPreviewFile={(file) => controller.openFilePreview(file)}
-            childWindow
-            showDebugInfo={showDebugInfo}
-          />
+          <div key={message.id} data-chat-anchor={message.id} className="min-w-0">
+            <ChatMessage
+              message={message}
+              serverIdentityOnly
+              copyOnly
+              memoryDeleteDisabled={!canSend}
+              onDeleteMemory={(createId) => controller.deleteChildMemoryMessage(createId)}
+              onPreviewFile={(file) => controller.openFilePreview(file)}
+              onInteract={pauseFollowing}
+              childWindow
+              showDebugInfo={showDebugInfo}
+            />
+          </div>
         ))}
       </div>
     </div>

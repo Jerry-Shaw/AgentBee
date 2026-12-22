@@ -15,6 +15,7 @@ import { cn } from '../../lib/cn';
 import { useLabels } from '../../lib/useLabels';
 import { MarkdownView } from '../chat/MarkdownView';
 import { Button } from '../ui/button';
+import { ConfirmDialog } from '../settings/ConfirmDialog';
 import { Sheet, SheetContent } from '../ui/sheet';
 import { Switch } from '../ui/switch';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../ui/tabs';
@@ -31,14 +32,16 @@ export function PluginDetailPanel({ plugin }: { plugin: PluginItem }) {
   const docState = useStore(pluginStore.store, (state) => state.docs[plugin.id]);
 
   const [tab, setTab] = useState<DetailTab>('overview');
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const hasConfig = plugin.config !== 'none';
   const toggling = togglingIds.includes(plugin.id);
   const needsConfigFirst = pluginNeedsConfiguration(plugin);
   const tabAvailable = tab !== 'config' || hasConfig;
 
-  // 切换插件时回到概览页并清搜索词。
+  // 切换插件时回到概览页并清确认弹窗。
   useEffect(() => {
     setTab('overview');
+    setConfirmDeleteOpen(false);
   }, [plugin.id]);
 
 
@@ -160,6 +163,7 @@ export function PluginDetailPanel({ plugin }: { plugin: PluginItem }) {
                 <Button
                   size="sm"
                   variant="outline"
+                  className="max-[820px]:h-11 max-[820px]:px-3"
                   disabled={configDraft?.loading || configDraft?.saving}
                   onClick={() => pluginStore.requestConfig(plugin.id)}
                 >
@@ -169,6 +173,7 @@ export function PluginDetailPanel({ plugin }: { plugin: PluginItem }) {
                 <Button
                   size="sm"
                   variant="outline"
+                  className="max-[820px]:h-11 max-[820px]:px-3"
                   disabled={configDraft?.loading || configDraft?.saving}
                   onClick={() => pluginStore.requestDefaultConfig(plugin.id)}
                 >
@@ -178,6 +183,7 @@ export function PluginDetailPanel({ plugin }: { plugin: PluginItem }) {
                 <Button
                   size="sm"
                   variant="primary"
+                  className="max-[820px]:h-11 max-[820px]:px-3"
                   disabled={!configDraft?.loaded || Boolean(configDraft.error) || configDraft.loading || configDraft.saving}
                   onClick={() => pluginStore.saveConfig(plugin.id)}
                 >
@@ -187,10 +193,9 @@ export function PluginDetailPanel({ plugin }: { plugin: PluginItem }) {
                 <Button
                   size="sm"
                   variant="danger"
+                  className="max-[820px]:h-11 max-[820px]:px-3"
                   disabled={!plugin.configured || configDraft?.loading || configDraft?.saving}
-                  onClick={() => {
-                    if (window.confirm(`${plugin.id}\n${t.confirmDeletePluginConfig}`)) pluginStore.deleteConfig(plugin.id);
-                  }}
+                  onClick={() => setConfirmDeleteOpen(true)}
                 >
                   {t.deletePluginConfig}
                 </Button>
@@ -260,6 +265,20 @@ export function PluginDetailPanel({ plugin }: { plugin: PluginItem }) {
             ) : null}
           </TabsContent>
       </Tabs>
+      <ConfirmDialog
+        open={confirmDeleteOpen}
+        title={t.deletePluginConfig}
+        message={`${plugin.id}\n${t.confirmDeletePluginConfig}`}
+        confirmLabel={t.deletePluginConfig}
+        cancelLabel={t.cancel}
+        destructive
+        busy={Boolean(configDraft?.saving)}
+        onCancel={() => setConfirmDeleteOpen(false)}
+        onConfirm={() => {
+          setConfirmDeleteOpen(false);
+          pluginStore.deleteConfig(plugin.id);
+        }}
+      />
     </div>
   );
 }

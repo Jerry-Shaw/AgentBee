@@ -239,9 +239,10 @@ export function createWsAgent(options: WsAgentOptions) {
     });
   }
 
-  /** pendingTurns 变了之后调：侧栏的黄点、发送禁用态都从这里来。 */
   const liveMain = new Set<string>();
-function syncTurns() {
+
+  /** pendingTurns 变了之后调：侧栏的黄点、发送禁用态都从这里来。 */
+  function syncTurns() {
     const ids = new Set<string>();
     pendingTurns.forEach((turn) => {
       if (turn?.sessionId) ids.add(turn.sessionId);
@@ -339,7 +340,7 @@ function syncTurns() {
         connectionError: makeConnectionIssue('initialization', url),
       });
       socket = null;
-      options.addMessage('system', 'WebSocket connection could not be initialized. Check the URL and token.');
+      options.addMessage('error', 'WebSocket connection could not be initialized. Check the URL and token.');
       if (automatic) pauseAutoConnect('Auto connection stopped because the WebSocket token is invalid. Waiting for manual connection.');
       return false;
     }
@@ -416,7 +417,7 @@ function syncTurns() {
 
   function reportInvalidConnection(issue: ConnectionIssue) {
     patch({ connectionError: issue });
-    options.addMessage('system', 'Use a valid ws:// or wss:// address for this page.');
+    options.addMessage('error', 'Use a valid ws:// or wss:// address for this page.');
   }
 
   function detachSocket() {
@@ -536,7 +537,7 @@ function syncTurns() {
     }
 
     if (queuedTextSend) {
-      options.addMessage('system', 'Another message is already waiting for the connection.');
+      options.addMessage('error', 'Another message is already waiting for the connection.');
       onDispatched?.(false);
       return false;
     }
@@ -544,7 +545,7 @@ function syncTurns() {
     const target = connectionTarget;
     const sessionId = options.ensureConversationSession().id;
     if (!sameConnectionTarget(connectionTarget, target)) {
-      options.addMessage('system', QUEUED_TARGET_CHANGED);
+      options.addMessage('error', QUEUED_TARGET_CHANGED);
       onDispatched?.(false);
       return false;
     }
@@ -628,7 +629,7 @@ function syncTurns() {
     const queued = takeQueuedTextSend();
     if (!queued) return;
     dispatchText(queued.sessionId, queued.text, queued.attachments, (dispatched) => {
-      if (!dispatched) options.addMessage('system', 'The waiting message could not be sent to its session.');
+      if (!dispatched) options.addMessage('error', 'The waiting message could not be sent to its session.');
       queued.onDispatched?.(dispatched);
     });
   }
@@ -637,7 +638,7 @@ function syncTurns() {
     const queued = takeQueuedTextSend();
     if (!queued) return;
     queued.onDispatched?.(false);
-    if (message) options.addMessage('system', message);
+    if (message) options.addMessage('error', message);
   }
 
   function takeQueuedTextSend() {
@@ -685,7 +686,7 @@ function syncTurns() {
   function resendEditedText(userMessageId: string, text: string) {
     const transport = socket;
     if (!canSendNow() || st().reconnectPending) {
-      options.addMessage('system', 'Not connected, edited message was not sent.');
+      options.addMessage('error', 'Not connected, edited message was not sent.');
       return;
     }
 
@@ -921,7 +922,7 @@ function syncTurns() {
   }
 
   function removePendingTurn(messageId: string) {
-liveMain.delete(messageId);
+    liveMain.delete(messageId);
     const turn = pendingTurns.get(messageId);
     pendingTurns.delete(messageId);
     turn?.onDispatched?.(false);
@@ -1062,11 +1063,11 @@ liveMain.delete(messageId);
       if (!messageId) {
         const candidates = Array.from(pendingTurns.entries())
           .filter(([, turn]) => turn.sessionId === sessionId);
-        if (msg.isSubTalk !== 1 && ['end','done','finish','error'].includes(type)) {
-if (type === 'error') options.addMessage('error', normalizeServerError(msg) || normalizePayload(msg), {}, sessionId);
-return finishAssistantMessage(makeId(), type === 'error' ? 'error' : 'done', msg);
-}
-if (candidates.length !== 1) return;
+        if (msg.isSubTalk !== 1 && ['end', 'done', 'finish', 'error'].includes(type)) {
+          if (type === 'error') options.addMessage('error', normalizeServerError(msg) || normalizePayload(msg), {}, sessionId);
+          return finishAssistantMessage(makeId(), type === 'error' ? 'error' : 'done', msg);
+        }
+        if (candidates.length !== 1) return;
         messageId = candidates[0][0];
       }
       const knownSessionId = pendingTurns.get(messageId)?.sessionId
@@ -1246,13 +1247,15 @@ if (candidates.length !== 1) return;
     }
 
     if (msg && !isSubTalk) {
-if (assistant.status !== 'loading' && !assistant.isRemoteHistory) options.sink.patchMessage(session.id, assistant.id, { status: 'loading' });
-if (!liveMain.has(resolvedMessageId)) {
-liveMain.add(resolvedMessageId);
-if (pendingTurns.has(resolvedMessageId)) syncTurns();
-}
-}
-if (msg && !assistant.time && !assistant.isRemoteHistory) {
+      if (assistant.status !== 'loading' && !assistant.isRemoteHistory) {
+        options.sink.patchMessage(session.id, assistant.id, { status: 'loading' });
+      }
+      if (!liveMain.has(resolvedMessageId)) {
+        liveMain.add(resolvedMessageId);
+        if (pendingTurns.has(resolvedMessageId)) syncTurns();
+      }
+    }
+    if (msg && !assistant.time && !assistant.isRemoteHistory) {
       const time = streamReceivedTimes.get(msg) || nowTime();
       options.sink.patchMessage(session.id, assistant.id, { time });
       assistant = { ...assistant, time };
@@ -1328,29 +1331,86 @@ if (msg && !assistant.time && !assistant.isRemoteHistory) {
     status: 'done' | 'error' | 'stopped',
     msg?: ServerMessage,
   ) {
-    const mainEnd = !!msg && msg.isSubTalk !== 1 && status !== 'stopped';
-flushPendingStreamUpdates(mainEnd ? undefined : messageId);
-const { messageId: resolvedMessageId, session } = resolveTurnSession(messageId);
+    const mainEnd = Boolean(msg && msg.isSubTalk !== 1 && status !== 'stopped');
+    flushPendingStreamUpdates(mainEnd ? undefined : messageId);
+    const { messageId: resolvedMessageId, session } = resolveTurnSession(messageId);
     // 结束消息可能只带 sessionId、或带的 messageId 与前端 pendingTurns 的 key 对不上
     // （工具轮次后服务端会换成新的 message_id）。这种情况下回退到按 sessionId 定位会话。
     const fallbackSessionId = (msg?.sessionId || msg?.session_id || '').trim();
     const targetSession = session || (fallbackSessionId ? findSession(fallbackSessionId) : null);
     const isSubTalk = msg?.isSubTalk === 1;
-    // 要清理的轮次：先放精确解析出的，再对主进程结束消息按会话兜底。
+    // 要清理的轮次：先放精确解析出的，再对主进程结束消息按当前用户回合段兜底。
     const toClear = new Set<string>();
     if (resolvedMessageId) toClear.add(resolvedMessageId);
 
     if (targetSession && mainEnd) {
-for (const item of targetSession.messages) {
-if (item.role !== 'assistant' || item.isSubTalk === 1) continue;
-if (item.messageId && pendingTurns.get(item.messageId)?.sessionId === targetSession.id) toClear.add(item.messageId);
-if (item.status !== 'loading') continue;
-if (!hasAssistantOutput(item)) options.sink.removeMessages(targetSession.id, m => m.id === item.id);
-else options.sink.patchMessage(targetSession.id, item.id, { ...(item.messageId === resolvedMessageId ? senderMetaPatch(msg) : {}), status });
-}
-for (const id of liveMain) if (pendingTurns.get(id)?.sessionId === targetSession.id) toClear.add(id);
-options.sink.touchSession(targetSession.id);
-} else if (targetSession) {
+      const messages = targetSession.messages;
+      let matchIndex = resolvedMessageId
+        ? messages.findIndex((item) => (
+          item.role === 'assistant' && item.isSubTalk !== 1 && item.messageId === resolvedMessageId
+        ))
+        : -1;
+      if (matchIndex < 0) {
+        matchIndex = messages.findIndex((item) => (
+          item.role === 'assistant' && item.isSubTalk !== 1 && item.status === 'loading'
+        ));
+      }
+
+      if (matchIndex >= 0) {
+        let segmentStart = 0;
+        for (let i = matchIndex - 1; i >= 0; i -= 1) {
+          if (messages[i].role === 'user' && messages[i].isSubTalk !== 1) {
+            segmentStart = i + 1;
+            break;
+          }
+        }
+        let segmentEnd = messages.length;
+        for (let i = matchIndex + 1; i < messages.length; i += 1) {
+          if (messages[i].role === 'user' && messages[i].isSubTalk !== 1) {
+            segmentEnd = i;
+            break;
+          }
+        }
+
+        if (segmentStart > 0) {
+          const userMsgId = messages[segmentStart - 1].messageId;
+          if (userMsgId && pendingTurns.get(userMsgId)?.sessionId === targetSession.id) {
+            toClear.add(userMsgId);
+          }
+        }
+
+        for (let i = segmentStart; i < segmentEnd; i += 1) {
+          const item = messages[i];
+          if (item.role !== 'assistant' || item.isSubTalk === 1) continue;
+          if (item.messageId && pendingTurns.get(item.messageId)?.sessionId === targetSession.id) {
+            toClear.add(item.messageId);
+          }
+          if (item.status !== 'loading') continue;
+          if (!hasAssistantOutput(item)) {
+            options.sink.removeMessages(targetSession.id, (m) => m.id === item.id);
+          } else {
+            options.sink.patchMessage(targetSession.id, item.id, {
+              ...(item.messageId === resolvedMessageId ? senderMetaPatch(msg) : {}),
+              status,
+            });
+          }
+        }
+
+        const hasLaterLoading = messages.slice(segmentEnd).some((item) => (
+          item.role === 'assistant' && item.isSubTalk !== 1 && item.status === 'loading'
+        ));
+        if (!hasLaterLoading) {
+          for (const id of liveMain) {
+            if (pendingTurns.get(id)?.sessionId === targetSession.id) toClear.add(id);
+          }
+        }
+      } else {
+        for (const id of liveMain) {
+          if (pendingTurns.get(id)?.sessionId === targetSession.id) toClear.add(id);
+        }
+      }
+      options.sink.touchSession(targetSession.id);
+    } else if (targetSession) {
       let assistant = resolvedMessageId
         ? targetSession.messages.find((message) => (
           message.role === 'assistant' && message.messageId === resolvedMessageId
@@ -1377,7 +1437,7 @@ options.sink.touchSession(targetSession.id);
     }
 
     toClear.forEach((id) => {
-liveMain.delete(id);
+      liveMain.delete(id);
       clearNoResponseTimer(id);
       removePendingTurn(id);
     });
@@ -1389,12 +1449,13 @@ liveMain.delete(id);
     flushPendingStreamUpdates();
     if (!pendingTurns.size) return;
 
-    pendingTurns.forEach((_, messageId) => interruptTurn(messageId, getMessages().connectionClosed));
+    // 断线信息已由 onclose 的 `Connection closed.` 系统日志及连接状态栏的 `connectionError` 承接，避免重复写入。
+    pendingTurns.forEach((_, messageId) => interruptTurn(messageId));
     syncTurns();
     options.registerSession();
   }
 
-  function interruptTurn(messageId: string, statusMessage: string) {
+  function interruptTurn(messageId: string, statusMessage?: string) {
     const { session } = resolveTurnSession(messageId);
     if (session) {
       setUserSendStatus(session.id, messageId, 'failed');
@@ -1414,8 +1475,10 @@ liveMain.delete(id);
           message.role === 'assistant' && message.messageId === messageId && !hasAssistantOutput(message)
         ));
       }
-      // 超时 / 断连统一作为系统事件记录，不单独渲染。
-      options.addMessage('system', statusMessage, {}, session.id);
+      // 仅在有明确提示（如 responseTimeout）时写入系统事件，避免与 onclose 的断线日志重复。
+      if (statusMessage) {
+        options.addMessage('system', statusMessage, {}, session.id);
+      }
     }
     clearNoResponseTimer(messageId);
     removePendingTurn(messageId);

@@ -1066,6 +1066,12 @@ class go extends Factory
                 $this->last_response[$payload['sessionId']] = time();
 
                 if ('tools' === $payload['type']) {
+                    if ($this->core->context->waitMessageQueue($payload['sessionId'])) {
+                        $this->core->utils->debug($payload['sender'], '#' . $payload['sessionId'] . ' suspended, waiting for next message in queue.', 'trace');
+                        $this->core->context->messagePending($payload['sessionId'], 5);
+                        break;
+                    }
+
                     $this->core->utils->debug($payload['sender'], '#' . $payload['sessionId'] . ' ' . $payload['workerName'] . ' is calling tools.', 'trace');
                     $new_messages = [
                         'new_count'  => 1,

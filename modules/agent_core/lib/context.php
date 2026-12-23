@@ -228,6 +228,25 @@ class context extends Factory
     }
 
     /**
+     * @param string $exclude_session_id
+     *
+     * @return bool
+     */
+    public function waitMessageQueue(string $exclude_session_id = ''): bool
+    {
+        $message_queue = $this->message_queue;
+
+        if ('' !== $exclude_session_id) {
+            unset($message_queue[$exclude_session_id]);
+        }
+
+        $wait_message = (0 < count($message_queue));
+
+        unset($exclude_session_id, $message_queue);
+        return $wait_message;
+    }
+
+    /**
      * @param string $session_id
      * @param string $worker_name
      *

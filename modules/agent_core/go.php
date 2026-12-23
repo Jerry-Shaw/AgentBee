@@ -361,7 +361,7 @@ class go extends Factory
             // Reset status to IDLE when now time is newer than wait until time with message pending status
             if (!$this->core->utils->isPipeIdle($session['session_id']) && $this->core->utils->wait_until[$session['session_id']] < $now_time) {
                 $this->core->utils->setPipeStatus(utils::STATUS_IDLE, $session['session_id'], true);
-                $this->core->context->messagePending($session['session_id'], true);
+                $this->core->context->messagePending($session['session_id'], 15);
             }
 
             // Remove session from list when active duration is too long
@@ -412,7 +412,7 @@ class go extends Factory
 
             if (!$this->core->utils->isPipeIdle($session['session_id'])) {
                 $this->core->utils->debug('System', 'Pipe busy for #' . $session['session_id'], 'trace');
-                $this->core->context->messagePending($session['session_id'], true);
+                $this->core->context->messagePending($session['session_id'], 15);
                 continue;
             }
 
@@ -557,7 +557,7 @@ class go extends Factory
                     case 'reset':
                         $this->openai->reload();
                         $this->openai->getModels(true);
-                        $this->core->context->messagePending($data['sessionId'], false);
+                        $this->core->context->messagePending($data['sessionId'], 0);
                         $this->core->context->removeHistory($data['sessionId'], WORKER_MAIN);
                         $this->core->utils->setPipeStatus(utils::STATUS_IDLE, $data['sessionId'] ?? 'Unknown-Session-ID');
                         break;
@@ -1090,7 +1090,7 @@ class go extends Factory
                     }
 
                     if (!$this->core->utils->isPipeIdle()) {
-                        $this->core->context->messagePending($payload['sessionId'], true);
+                        $this->core->context->messagePending($payload['sessionId'], 15);
                         break;
                     }
                 } else {
@@ -1167,7 +1167,7 @@ class go extends Factory
 
                 if (WORKER_MAIN === $payload['sender']) {
                     if (!$this->core->utils->isPipeIdle()) {
-                        $this->core->context->messagePending($payload['sessionId'], true);
+                        $this->core->context->messagePending($payload['sessionId'], 15);
                         break;
                     }
                 } else {
@@ -1221,7 +1221,7 @@ class go extends Factory
                     $this->core->sendMessage($payload);
                 } else {
                     // Retry on other uncaught errors
-                    $this->core->context->messagePending($payload['sessionId'], true);
+                    $this->core->context->messagePending($payload['sessionId'], 15);
                 }
 
                 unset($error);

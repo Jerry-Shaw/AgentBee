@@ -531,19 +531,19 @@ class context extends Factory
 
     /**
      * @param string $session_id
-     * @param bool   $pending
+     * @param int    $pending_seconds // 0: disable pending
      *
      * @return void
      */
-    public function messagePending(string $session_id, bool $pending = true): void
+    public function messagePending(string $session_id, int $pending_seconds): void
     {
-        if ($pending) {
-            $this->message_pending[$session_id] = time();
+        if (0 < $pending_seconds) {
+            $this->message_pending[$session_id] = time() + $pending_seconds;
         } else {
             unset($this->message_pending[$session_id]);
         }
 
-        unset($session_id, $pending);
+        unset($session_id, $pending_seconds);
     }
 
     /**
@@ -554,7 +554,7 @@ class context extends Factory
     public function isMessagePending(string $session_id): bool
     {
         if (isset($this->message_pending[$session_id])) {
-            $on_send = time() - $this->message_pending[$session_id] > 20;
+            $on_send = time() > $this->message_pending[$session_id];
         } else {
             $on_send = false;
         }

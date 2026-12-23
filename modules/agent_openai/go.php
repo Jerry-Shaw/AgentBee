@@ -157,7 +157,7 @@ class go extends Factory
             }
 
             // Send full context to Agent LLM
-            $this->core->context->messagePending($session_id, false);
+            $this->core->context->messagePending($session_id, 0);
 
             if (WORKER_MAIN === $worker) {
                 $this->core->utils->setPipeStatus(utils::STATUS_BUSY, $session_id);
@@ -179,7 +179,7 @@ class go extends Factory
             $this->core->utils->debug('Process', '#' . $session_id . ' sending completed.', 'trace');
         } catch (\Throwable $throwable) {
             $this->core->utils->debug('Process', '#' . $session_id . ' ERROR: ' . $throwable->getMessage(), 'trace');
-            $this->core->context->messagePending($session_id, true);
+            $this->core->context->messagePending($session_id, 15);
 
             // Mark pipe as dirty on partial writes
             $this->pipe_dirty = true;

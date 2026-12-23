@@ -45,68 +45,62 @@ class message extends Factory
      */
     public function process_plugin(array $data_content): array
     {
-        $id      = $data_content['id'] ?? '';
-        $act     = $data_content['act'] ?? 'unknown';
-        $plugins = $this->utils->plugins;
+        $id  = $data_content['id'] ?? '';
+        $act = $data_content['act'] ?? 'unknown';
 
         $content = [
+            'id'        => $id,
             'act'       => $act,
-            'requestId' => $data_content['requestId'] ?? '',
-            'id'        => $id
+            'requestId' => $data_content['requestId'] ?? ''
         ];
 
-        try {
-            switch ($act) {
-                case 'list':
-                    $result      = [];
-                    $plugin_list = $plugins->listPlugins();
+        switch ($act) {
+            case 'list':
+                $result      = [];
+                $plugin_list = $this->utils->plugins->listPlugins();
 
-                    foreach ($plugin_list as $item) {
-                        $result[] = [
-                            'id'          => $item['id'],
-                            'name'        => $item['name'],
-                            'kind'        => $item['type'],
-                            'version'     => $item['version'],
-                            'description' => $item['description'],
-                            'author'      => $item['author'],
-                            'enabled'     => $item['enabled'],
-                            'toggleable'  => $item['toggleable'],
-                            'config'      => $item['config_mode'],
-                            'configured'  => $item['configured']
-                        ];
-                    }
+                foreach ($plugin_list as $item) {
+                    $result[] = [
+                        'id'          => $item['id'],
+                        'name'        => $item['name'],
+                        'kind'        => $item['type'],
+                        'version'     => $item['version'],
+                        'description' => $item['description'],
+                        'author'      => $item['author'],
+                        'enabled'     => $item['enabled'],
+                        'toggleable'  => $item['toggleable'],
+                        'config'      => $item['config_mode'],
+                        'configured'  => $item['configured']
+                    ];
+                }
 
-                    unset($plugin_list, $item);
-                    break;
+                unset($plugin_list, $item);
+                break;
 
-                case 'toggle':
-                    $result = $plugins->toggle($id, $data_content['enabled']);
-                    break;
+            case 'toggle':
+                $result = $this->utils->plugins->toggle($id, $data_content['enabled']);
+                break;
 
-                case 'getConfig':
-                case 'getDefaultConfig':
-                    $result = ['config' => (object)$plugins->$act($id)];
-                    break;
+            case 'getConfig':
+            case 'getDefaultConfig':
+                $result = ['config' => $this->utils->plugins->$act($id)];
+                break;
 
-                case 'deleteConfig':
-                    $result = $plugins->deleteConfig($id);
-                    break;
+            case 'deleteConfig':
+                $result = $this->utils->plugins->deleteConfig($id);
+                break;
 
-                case 'saveConfig':
-                    $result = $plugins->saveConfig($id, $data_content['data']);
-                    unset($result['path']);
-                    break;
+            case 'saveConfig':
+                $result = $this->utils->plugins->saveConfig($id, $data_content['data']);
+                unset($result['path']);
+                break;
 
-                case 'getDoc':
-                    $result = ['doc' => $plugins->getDoc($id)];
-                    break;
+            case 'getDoc':
+                $result = ['doc' => $this->utils->plugins->getDoc($id)];
+                break;
 
-                default:
-                    $result = ['error' => '不支持的插件操作'];
-            }
-        } catch (\Throwable $throwable) {
-            $result = ['error' => $throwable->getMessage()];
-            unset($throwable);
+            default:
+                $result = ['error' => 'Unsupported act: ' . $act];
         }
 
         if (isset($result['error'])) {
@@ -117,8 +111,12 @@ class message extends Factory
             $content['content'] = $result;
         }
 
-        unset($data_content, $id, $act, $plugins, $result);
-        return ['need_llm' => false, 'content' => $content];
+        unset($data_content, $id, $act, $result);
+        return [
+            'need_llm' => false,
+            'content'  => $content,
+            'type'     => 'plugin'
+        ];
     }
 
     /**
@@ -169,19 +167,18 @@ class message extends Factory
             default:
                 $content = [
                     'status' => 'error',
-                    'error'  => 'Unsupported act: ' . $data_content['act']
+                    'act'    => $act,
+                    'error'  => 'Unsupported act: ' . $act
                 ];
                 break;
         }
 
-        $result = [
+        unset($data_content, $act);
+        return [
             'need_llm' => false,
             'content'  => $content,
             'type'     => 'setting'
         ];
-
-        unset($data_content, $act, $content);
-        return $result;
     }
 
     /**
@@ -211,8 +208,9 @@ class message extends Factory
                 }
 
                 $content = [
-                    'frontend' => 'v' . $frontend_ver,
+                    'act'      => $act,
                     'backend'  => 'v' . AGENT_VERSION,
+                    'frontend' => 'v' . $frontend_ver
                 ];
 
                 unset($frontend_ver, $package_file);
@@ -224,29 +222,28 @@ class message extends Factory
                 break;
 
             case 'reasoningEfforts':
-                $content        = [
+                $content = [
                     'status' => 'success',
+                    'act'    => $act,
                     'data'   => ['none', 'minimal', 'low', 'medium', 'high', 'xhigh']
                 ];
-                $content['act'] = $act;
                 break;
 
             default:
                 $content = [
                     'status' => 'error',
-                    'error'  => 'Unsupported act: ' . $data_content['act']
+                    'act'    => $act,
+                    'error'  => 'Unsupported act: ' . $act
                 ];
                 break;
         }
 
-        $result = [
+        unset($data_content, $act);
+        return [
             'need_llm' => false,
             'content'  => $content,
             'type'     => 'system'
         ];
-
-        unset($data_content, $act, $content);
-        return $result;
     }
 
     /**
@@ -327,10 +324,8 @@ class message extends Factory
                         ? $data_content['memory']->createSession($session_id, $session_name)
                         : $data_content['memory']->renameSession($session_id, $session_name);
                 } else {
-                    $content = ['status' => 'error', 'error' => '缺少会话ID'];
+                    $content = ['status' => 'error', 'act' => $act, 'error' => '缺少会话ID'];
                 }
-
-                $content['act'] = $act;
                 break;
 
             case 'deleteSession':
@@ -340,28 +335,26 @@ class message extends Factory
                     $context->removeMessageQueue($session_id, WORKER_MAIN);
                     $content = $data_content['memory']->deleteSession($session_id);
                 } else {
-                    $content = ['status' => 'error', 'error' => '缺少会话ID'];
+                    $content = ['status' => 'error', 'act' => $act, 'error' => '缺少会话ID'];
                 }
 
-                $content['act'] = $act;
                 break;
 
             default:
                 $content = [
                     'status' => 'error',
-                    'error'  => 'Unsupported act: ' . $data_content['act']
+                    'act'    => $act,
+                    'error'  => 'Unsupported act: ' . $act
                 ];
                 break;
         }
 
-        $result = [
+        unset($data_content, $session_id, $act);
+        return [
             'need_llm' => false,
             'content'  => $content,
             'type'     => 'memory'
         ];
-
-        unset($data_content, $session_id, $act, $content);
-        return $result;
     }
 
     /**

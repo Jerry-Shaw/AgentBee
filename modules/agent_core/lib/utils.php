@@ -259,6 +259,7 @@ class utils extends Factory
      *
      * @return string
      * @throws \ReflectionException
+     * @throws \Exception
      */
     public function resizeImage(string $binary, int $width = 2048, int $height = 2048): string
     {
@@ -277,7 +278,7 @@ class utils extends Factory
 
         $libImage   = libImage::new();
         $src_image  = $libImage->createImageFromBinary($binary);
-        $new_image  = $libImage->gd_resize($src_image, $width, $height);
+        $new_image  = (0 === $width && 0 === $height) ? $src_image : $libImage->gd_resize($src_image, $width, $height);
         $image_info = getimagesizefromstring($binary);
         $image_mime = $image_info['mime'];
 

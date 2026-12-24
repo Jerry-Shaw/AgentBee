@@ -113,16 +113,24 @@ class skills
                         'type'       => 'object',
                         'properties' => [
                             'file_path'     => ['type' => 'string', 'description' => '本地文件路径。'],
-                            'read_range'    => ['type' => 'array', 'items' => ['type' => 'integer'], 'description' => '文本：1、[]：全文读取/搜索；2、[起始行,结束行]：首项为正数，行号从1起，含首尾；3、[倒数起始行,读取行数]：首项为-N，表示倒数第N行，-1为末行；从该行向文件末尾读取指定行数，含该行，行数0读至末尾。二进制：[]：读取全部；[字节偏移,字节数]：偏移为非负整数，从0起，字节数0读至末尾。文本/二进制：范围超出文件头尾时截断。图片：传[]。'],
+                            'read_range'    => ['type' => 'array', 'items' => ['type' => 'integer'], 'default' => [], 'description' => '文本：1、[]：全文读取/搜索；2、[起始行,结束行]：首项为正数，行号从1起，含首尾；3、[倒数起始行,读取行数]：首项为-N，表示倒数第N行，-1为末行；从该行向文件末尾读取指定行数，含该行，行数0读至末尾。二进制：[]：读取全部；[字节偏移,字节数]：偏移为非负整数，从0起，字节数0读至末尾。文本/二进制：范围超出文件头尾时截断。图片：传[]。'],
                             'pattern'       => ['type' => 'string', 'default' => '', 'description' => '在read_range内逐行匹配文本，忽略大小写（非正则，符号视作普通字符）。全文搜索传read_range=[]。禁止换行/NUL。空=读取。二进制须为空，图片忽略。'],
                             'context_lines' => ['type' => 'array', 'items' => ['type' => 'integer'], 'default' => [3, 3], 'description' => '搜索上下文[前行数,后行数]，须为两个非负整数；限于read_range，重叠去重。普通文本读取仍校验；图片、二进制忽略。'],
-                            'ruler'         => ['type' => 'boolean', 'default' => false, 'description' => '四周留白带网格标尺：原图叠加坐标网格与像素刻度，刻度读数即该图像素坐标。仅图片有效。'],
-                            'crosshair'     => ['type' => 'array', 'items' => ['type' => 'integer'], 'default' => [], 'description' => '四周留白带坐标十字线：在原图像素坐标[x,y]画红十字并标注x=、y=，可与ruler共存；空数组=不画。仅图片有效。'],
-                            'step'          => ['type' => 'integer', 'default' => 50, 'description' => '网格间隔像素，仅ruler生效。'],
-                            'margin'        => ['type' => 'integer', 'default' => 50, 'description' => '四周留白像素，容纳刻度与标签；ruler/crosshair共用。'],
-                            'render_image'  => ['type' => 'boolean', 'default' => false, 'description' => '将图片展示给用户；不影响模型载入。仅图片有效。']
+                            'image_options' => [
+                                'type'        => 'object',
+                                'default'     => [],
+                                'description' => '图片专用选项，仅图片有效；非图片文件忽略。',
+                                'properties'  => [
+                                    'ruler'     => ['type' => 'boolean', 'default' => false, 'description' => '四周留白带网格标尺：原图叠加坐标网格与像素刻度，刻度读数即该图像素坐标。'],
+                                    'crosshair' => ['type' => 'array', 'items' => ['type' => 'integer'], 'default' => [], 'description' => '四周留白带坐标十字线：在原图像素坐标[x,y]画红十字并标注x=、y=，可与ruler共存；空数组=不画。'],
+                                    'original'  => ['type' => 'boolean', 'default' => false, 'description' => '图片不缩放，按原图尺寸载入视觉上下文；ruler/crosshair生效时忽略。'],
+                                    'step'      => ['type' => 'integer', 'default' => 50, 'description' => '网格间隔像素，仅ruler生效。'],
+                                    'margin'    => ['type' => 'integer', 'default' => 50, 'description' => '四周留白像素，容纳刻度与标签；ruler/crosshair共用。'],
+                                    'render'    => ['type' => 'boolean', 'default' => false, 'description' => '将图片展示给对方；不影响模型载入。']
+                                ]
+                            ]
                         ],
-                        'required'   => ['file_path', 'read_range']
+                        'required'   => ['file_path']
                     ]
                 ]
             ],

@@ -84,7 +84,7 @@ class handler extends Factory
             if ('' !== $agent_core->core->utils->getImageType($file_sample)) {
                 $result = $this->readImage($payload_data, $agent_core, $handle);
             } elseif (str_contains($file_sample, "\0")) {
-                $range = $payload_data['read_range'];
+                $range = $payload_data['read_range'] ?? [];
 
                 if (
                     !array_is_list($range)
@@ -101,7 +101,7 @@ class handler extends Factory
 
                 $result = $this->readBinaryFile($handle, $file_path, $range[0] ?? 0, $range[1] ?? 0);
             } else {
-                $range   = $payload_data['read_range'];
+                $range   = $payload_data['read_range'] ?? [];
                 $pattern = $payload_data['pattern'];
                 $context = $payload_data['context_lines'];
 
@@ -117,7 +117,7 @@ class handler extends Factory
                         || (0 > $range[0] && 2 === count($range) && 0 > $range[1])
                     )
                 ) {
-                    return ['status' => 'error', 'error' => 'read_range格式错误。支持：1、[起始行，结束行](1≤起始≤结束)；2、[倒数行号，读取行数](首项为负数，为从末尾往前数的行号；行数传0为读至末尾)。'];
+                    return ['status' => 'error', 'error' => 'read_range格式错误。支持：1、[]：全文读取/搜索；2、[起始行,结束行]：首项为正数，行号从1起，含首尾；3、[倒数行号,读取行数]：首项为-N，表示倒数第N行，-1为末行；从该行向文件末尾读取指定行数，含该行，行数0读至末尾。'];
                 }
 
                 if (
@@ -669,12 +669,20 @@ class handler extends Factory
 
         $file_path = $payload_data['file_path'];
         $filename  = basename($file_path);
-        $ruler     = $payload_data['ruler'] ?? false;
-        $crosshair = $payload_data['crosshair'] ?? [];
+        $ruler     = $payload_data['image_options']['ruler'] ?? false;
+        $crosshair = $payload_data['image_options']['crosshair'] ?? [];
+        $original  = $payload_data['image_options']['original'] ?? false;
+        $step      = $payload_data['image_options']['step'] ?? 50;
+        $margin    = $payload_data['image_options']['margin'] ?? 50;
+        $render    = $payload_data['image_options']['render'] ?? false;
 
-        $data_url = ($ruler || 2 === count($crosshair))
-            ? $agent_core->core->utils->markImage($binary_data, $ruler, $crosshair, $payload_data['step'] ?? 50, $payload_data['margin'] ?? 50)
-            : $agent_core->core->utils->resizeImage($binary_data);
+        if ($ruler || 2 === count($crosshair)) {
+            $data_url = $agent_core->core->utils->markImage($binary_data, $ruler, $crosshair, $step, $margin);
+        } elseif ($original) {
+            $data_url = $agent_core->core->utils->resizeImage($binary_data, 0, 0);
+        } else {
+            $data_url = $agent_core->core->utils->resizeImage($binary_data);
+        }
 
         $agent_core->core->context->addUserMessage(
             $payload_data['session_id'],
@@ -685,7 +693,7 @@ class handler extends Factory
             ]
         );
 
-        if ($payload_data['render_image']) {
+        if ($render) {
             $message = $agent_core->core->utils->getMarker(
                 WORKER_MAIN,
                 WORKER_MAIN,
@@ -730,7 +738,7 @@ class handler extends Factory
             'message'   => '图片已载入上下文'
         ];
 
-        unset($payload_data, $agent_core, $handle, $binary_data, $image_info, $file_path, $filename, $ruler, $crosshair, $data_url);
+        unset($payload_data, $agent_core, $handle, $binary_data, $image_info, $file_path, $filename, $ruler, $crosshair, $original, $step, $margin, $render, $data_url);
         return $result;
     }
 

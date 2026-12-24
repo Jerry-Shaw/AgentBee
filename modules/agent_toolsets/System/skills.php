@@ -130,25 +130,27 @@ class skills
                 'type'     => 'function',
                 'function' => [
                     'name'        => 'editFile',
-                    'description' => '创建、覆写或编辑文件，支持全文写入、原文替换和按行增删改。按行编辑前先用readFile核对行号。返回最终字节数bytes_written及逐项结果edits，含replace时另返回替换次数replacements。',
+                    'description' => '创建、覆写或编辑文件。注意：write/write_base64为全文清空覆写，建议备份。按行操作前须用readFile核对行号。返回bytes_written及edits结果，含replace时返回replacements。',
                     'parameters'  => [
                         'type'       => 'object',
                         'properties' => [
-                            'file_path' => ['type' => 'string', 'description' => '目标路径；新建文件首项须为write或write_base64，自动创建父目录。'],
+                            'file_path' => ['type' => 'string', 'description' => '目标路径。新建文件首项须为write或write_base64，自动创建父目录。'],
                             'edits'     => [
-                                'type'        => 'array', 'minItems' => 1,
-                                'description' => '依次执行的编辑列表，多余字段忽略；任一项失败均不提交文件。除write_base64外，原文件及文本输入须为无NUL的UTF-8，仅支持LF/CRLF，结果单行≤16MB，换行统一LF。行号按上一步结果计算，从1起；空文件0行，末尾换行不另计行。行操作保留BOM；全文写入以new为准。编辑符号链接将替换链接本身，不写穿目标。',
+                                'type'        => 'array',
+                                'minItems'    => 1,
+                                'description' => '依次执行的编辑列表。任一项失败则整体不提交。除write_base64外，文本须为无NUL的UTF-8，换行统一为LF，单行≤16MB。行号基于上一步结果，从1起。编辑符号链接将替换链接本身。',
                                 'items'       => [
-                                    'type'       => 'object', 'additionalProperties' => true,
-                                    'properties' => [
-                                        'op'    => ['type' => 'string', 'enum' => ['write', 'write_base64', 'replace', 'insert_lines', 'replace_lines'], 'description' => '必填：操作方式。write：全文重写；write_base64：Base64解码后原样覆写字节，不校验编码；replace：替换所有非重叠匹配；insert_lines：在指定行前插入；replace_lines：替换指定行段。'],
-                                        'old'   => ['type' => 'string', 'description' => 'replace必填：非空原文，区分大小写，可跨行或匹配BOM，换行按LF比对；未命中则失败。'],
-                                        'new'   => ['type' => 'string', 'description' => '必填：写入内容，不额外解码转义。write_base64须用标准Base64，含必要填充，无空白或data URI前缀。空串：全文写入为清空文件，替换为删除匹配文本或指定行段，插入为不添加内容。行操作自动补齐必要的分隔LF；末尾追加不补尾LF，替换至末尾仅在原文件有尾LF且new非空时补齐。'],
-                                        'line'  => ['type' => 'integer', 'minimum' => 1, 'description' => 'insert_lines必填：插入位置，范围1至总行数+1；总行数+1表示追加。'],
-                                        'start' => ['type' => 'integer', 'minimum' => 1, 'description' => 'replace_lines必填：起始行，包含本行。'],
-                                        'end'   => ['type' => 'integer', 'minimum' => 1, 'description' => 'replace_lines必填：结束行，包含本行；start≤end≤总行数。']
+                                    'type'                 => 'object',
+                                    'additionalProperties' => true,
+                                    'properties'           => [
+                                        'op'    => ['type' => 'string', 'enum' => ['write', 'write_base64', 'replace', 'insert_lines', 'replace_lines'], 'description' => '每项必填。write：全文覆写；write_base64：Base64解码覆写；replace：替换所有非重叠匹配；insert_lines：指定行前插入；replace_lines：替换指定行段。'],
+                                        'old'   => ['type' => 'string', 'description' => 'replace必填。非空原文，区分大小写，可跨行或匹配BOM，换行按LF比对。'],
+                                        'new'   => ['type' => 'string', 'description' => '必填。写入内容（不额外解码转义）。write_base64须为标准Base64（含填充，无前缀）。空串处理：write清空文件，replace/replace_lines删除目标，insert_lines不添加。行操作自动补齐必要分隔LF。'],
+                                        'line'  => ['type' => 'integer', 'minimum' => 1, 'description' => 'insert_lines必填。插入位置（1至总行数+1，+1表示追加）。'],
+                                        'start' => ['type' => 'integer', 'minimum' => 1, 'description' => 'replace_lines必填。起始行（包含）。'],
+                                        'end'   => ['type' => 'integer', 'minimum' => 1, 'description' => 'replace_lines必填。结束行（包含），start≤end≤总行数。']
                                     ],
-                                    'required'   => ['op', 'new']
+                                    'required'             => ['op', 'new']
                                 ]
                             ]
                         ],

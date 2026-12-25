@@ -71,6 +71,31 @@ class responses extends stream
                     break;
 
                 case 'assistant':
+                    if (isset($event['reasoning_content']) && '' !== $event['reasoning_content']) {
+                        $messages[] = [
+                            'type'    => 'reasoning',
+                            'summary' => [
+                                [
+                                    'type' => 'summary_text',
+                                    'text' => $event['reasoning_content']
+                                ]
+                            ],
+                        ];
+                    }
+
+                    if (isset($event['content']) && '' !== $event['content']) {
+                        $messages[] = [
+                            'type'    => 'message',
+                            'role'    => 'assistant',
+                            'content' => [
+                                [
+                                    'type' => 'output_text',
+                                    'text' => $event['content']
+                                ]
+                            ]
+                        ];
+                    }
+
                     if (isset($event['tool_calls']) && [] !== $event['tool_calls']) {
                         $messages[] = [
                             'type'      => 'function_call',

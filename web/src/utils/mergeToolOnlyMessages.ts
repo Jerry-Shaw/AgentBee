@@ -1,19 +1,25 @@
 import type { ChatMessage, ToolEvent } from '../protocol/types';
 
+function joinThink(parts: Array<string | undefined>): string {
+  return parts.map(part => (part || '').trim()).filter(Boolean).join('\n\n');
+}
+
 /** Display-only grouping: never mutate stored messages or cross a conversation boundary. */
 export function mergeToolOnlyMessages(messages: ChatMessage[], options: { childWindow?: boolean } = {}): ChatMessage[] {
   const output: ChatMessage[] = [];
   let pending: ChatMessage[] = [];
 
-  function isToolOnly(message: ChatMessage): boolean {
-    return message.role === 'assistant' && Boolean(message.toolEvents?.length)
-      && !message.content?.trim() && !message.think?.trim()
+  // Intermediate assistant steps carry reasoning and/or tool calls without final output.
+  function isProcessOnly(message: ChatMessage): boolean {
+    return message.role === 'assistant'
+      && Boolean(message.toolEvents?.length || message.think?.trim())
+      && !message.content?.trim()
       && !message.images?.length && !message.files?.length && !message.attachments?.length
       && !message.statusMessage?.trim() && message.status !== 'stopped' && message.status !== 'error';
   }
 
   function sameContext(left: ChatMessage, right: ChatMessage): boolean {
-    // A tool-only bubble merges forward into the next assistant bubble — content,
+    // A process-only bubble merges forward into the next assistant bubble — content,
     // reasoning, or another tool step — mirroring the memory-render grouping.
     // Only a user bubble or a conversation-context change breaks the run; the
     // transport messageId is intentionally NOT a boundary here.
@@ -28,9 +34,12 @@ export function mergeToolOnlyMessages(messages: ChatMessage[], options: { childW
   }
 
   function combine(target: ChatMessage, prefix: ChatMessage[]): ChatMessage {
+    const toolEvents = [...prefix.flatMap(message => message.toolEvents || []), ...(target.toolEvents || [])];
+    const think = joinThink([...prefix.map(message => message.think), target.think]);
     return {
       ...target,
-      toolEvents: [...prefix.flatMap(message => message.toolEvents || []), ...(target.toolEvents || [])],
+      ...(think ? { think } : {}),
+      ...(toolEvents.length ? { toolEvents } : {}),
     };
   }
 
@@ -55,7 +64,7 @@ export function mergeToolOnlyMessages(messages: ChatMessage[], options: { childW
       continue;
     }
     if (pending.length && !sameContext(pending[pending.length - 1], message)) flush();
-    if (isToolOnly(message)) {
+    if (isProcessOnly(message)) {
       pending.push(message);
     } else if (pending.length) {
       output.push(combine(message, pending));

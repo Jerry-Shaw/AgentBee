@@ -342,7 +342,7 @@ export function ChatMessage({
               markdown
               onToggle={() => onInteract?.()}
             >
-              <MarkdownView text={message.think} className="min-w-0 text-xs" />
+              <MarkdownView text={message.think} className="markdown-muted min-w-0" />
             </FoldBlock>
           ) : null}
 

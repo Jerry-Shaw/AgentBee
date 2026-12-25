@@ -231,47 +231,64 @@ export function mergeLocalAndMemoryMessages(
   return groupToolMessages(messages);
 }
 
-/** Accumulate consecutive tool-only records into the next assistant response. */
+function joinThink(parts: Array<string | undefined>): string {
+  return parts.map((part) => (part || '').trim()).filter(Boolean).join('\n\n');
+}
+
+/** Accumulate consecutive intermediate thinking/tool records into the next assistant response. */
 export function groupToolMessages(messages: ChatMessage[]): ChatMessage[] {
   const grouped: ChatMessage[] = [];
   let pending: ChatMessage | undefined;
-  const hasText = (message: ChatMessage) =>
-    Boolean(message.content?.trim() || message.think?.trim());
+  const hasFinalOutput = (message: ChatMessage) =>
+    Boolean(
+      message.content?.trim()
+      || message.images?.length
+      || message.files?.length
+      || message.attachments?.length
+      || message.statusMessage?.trim()
+      || message.status === 'stopped'
+      || message.status === 'error',
+    );
   const isAssistantOrTool = (message: ChatMessage) =>
     message.role === 'assistant' || message.role === 'tool';
+  const combine = (target: ChatMessage, prefix: ChatMessage): ChatMessage => {
+    const toolEvents = [...(prefix.toolEvents || []), ...(target.toolEvents || [])];
+    const think = joinThink([prefix.think, target.think]);
+    return {
+      ...target,
+      ...(think ? { think } : {}),
+      ...(toolEvents.length ? { toolEvents } : {}),
+    };
+  };
   const flush = () => {
     if (pending) grouped.push(pending);
     pending = undefined;
   };
 
   for (const message of messages) {
-    // Mirror the streaming rule: a tool-only bubble keeps accumulating into the
-    // next assistant bubble that carries content/reasoning, and only a user
-    // bubble (or a conversation-context change) starts a new bubble. The
-    // transport messageId and the in-flight `loading` status are NOT boundaries,
-    // so a still-streaming content bubble absorbs the preceding tool steps —
-    // exactly like the settled memory view.
+    // Mirror the streaming rule: process-only bubbles (thinking and/or tool calls
+    // without final content) keep accumulating into the next assistant bubble, and
+    // only a user bubble (or a conversation-context change) starts a new bubble.
     const compatible = pending && isAssistantOrTool(message) &&
       pending.WindowName === message.WindowName &&
       pending.isSubTalk === message.isSubTalk &&
       (!pending.sender || !message.sender || pending.sender === message.sender);
     if (pending && !compatible) flush();
 
-    const toolOnly = isAssistantOrTool(message) && !hasText(message) &&
-      Boolean(message.toolEvents?.length) && !message.images?.length &&
-      !message.files?.length && !message.attachments?.length;
-    if (toolOnly) {
+    const processOnly = isAssistantOrTool(message) && !hasFinalOutput(message) &&
+      Boolean(message.toolEvents?.length || message.think?.trim());
+    if (processOnly) {
       pending = pending
-        ? { ...pending, toolEvents: [...(pending.toolEvents || []), ...(message.toolEvents || [])] }
-        : { ...message, toolEvents: [...(message.toolEvents || [])] };
+        ? combine(message, pending)
+        : {
+          ...message,
+          ...(message.toolEvents?.length ? { toolEvents: [...message.toolEvents] } : {}),
+        };
       continue;
     }
 
-    if (pending && message.role === 'assistant' && hasText(message)) {
-      grouped.push({
-        ...message,
-        toolEvents: [...(pending.toolEvents || []), ...(message.toolEvents || [])],
-      });
+    if (pending && message.role === 'assistant' && hasFinalOutput(message)) {
+      grouped.push(combine(message, pending));
       pending = undefined;
       continue;
     }

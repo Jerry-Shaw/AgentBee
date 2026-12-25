@@ -44,6 +44,8 @@ export interface SessionState {
    * **绝不塞进 `sessions`**——一旦塞进去就会被持久化，刷新后变成凭空多出来的一条。
    */
   fallbackSession: ChatSession;
+  /** 本地系统事件（跨 fallbackSession 与真实会话保留，退出/切服时清空）。 */
+  systemEvents: ChatMessage[];
 }
 
 export function createSessionStore(options: SessionStoreOptions = {}) {
@@ -51,6 +53,7 @@ export function createSessionStore(options: SessionStoreOptions = {}) {
     sessions: [],
     activeSessionId: '',
     fallbackSession: createEmptySession(resolveDefaultTitle()),
+    systemEvents: [],
   }));
 
   let saveTimer: number | null = null;
@@ -270,6 +273,7 @@ export function createSessionStore(options: SessionStoreOptions = {}) {
       sessions: [],
       activeSessionId: '',
       fallbackSession: createEmptySession(resolveDefaultTitle()),
+      systemEvents: [],
     });
     ensureSession();
   }
@@ -306,6 +310,7 @@ export function createSessionStore(options: SessionStoreOptions = {}) {
       sessions: [],
       activeSessionId: '',
       fallbackSession: createEmptySession(resolveDefaultTitle()),
+      systemEvents: [],
     });
     ensureSession();
   }
@@ -342,6 +347,9 @@ export function createSessionStore(options: SessionStoreOptions = {}) {
     } else {
       // 兜底会话不在列表里：改它必须换掉 `fallbackSession` 引用，否则界面不会重渲染。
       store.setState({ fallbackSession: titled });
+    }
+    if (role === 'system' && !extra.isRemoteHistory) {
+      store.setState({ systemEvents: [...state().systemEvents, message].slice(-50) });
     }
     scheduleCreateSession();
     return message;

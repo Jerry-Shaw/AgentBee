@@ -178,6 +178,22 @@ body {
   overflow-wrap: anywhere;
 }
 
+.markdown-body.markdown-muted {
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--text-faint);
+}
+
+.markdown-body.markdown-muted h1,
+.markdown-body.markdown-muted h2,
+.markdown-body.markdown-muted h3,
+.markdown-body.markdown-muted h4,
+.markdown-body.markdown-muted strong,
+.markdown-body.markdown-muted a,
+.markdown-body.markdown-muted code {
+  color: var(--text-muted);
+}
+
 .markdown-body > div > :first-child,
 .markdown-body > :first-child {
   margin-top: 0;

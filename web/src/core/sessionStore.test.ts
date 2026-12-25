@@ -512,6 +512,7 @@ describe('connection logs', () => {
     // 日志不能把「首次落点」用掉：仍然要定位到最近的一条，且不留下幽灵会话。
     expect(ids(store)).toEqual(['newest', 'older']);
     expect(store.getState().activeSessionId).toBe('newest');
+    expect(store.getState().systemEvents.map((event) => event.content)).toContain('WebSocket connected.');
   });
 
   it('still opens a session for the first user message', () => {

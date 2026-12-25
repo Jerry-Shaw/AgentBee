@@ -41,6 +41,8 @@ export function ChatPane() {
   const activeSessionId = useStore(sessions.store, (state) => state.activeSessionId);
   /** 列表为空时也必须有东西可渲染：连接/错误日志落在 fallbackSession 里。 */
   const fallbackSession = useStore(sessions.store, (state) => state.fallbackSession);
+  /** 固定在会话区顶部的本地系统事件（跨 fallbackSession 与真实会话保留）。 */
+  const systemEvents = useStore(sessions.store, (state) => state.systemEvents);
   const memoryRecords = useStore(controller.store, (state) => state.memoryRecords);
   const memoryHasMore = useStore(controller.store, (state) => state.memoryHasMore);
   const memoryLoading = useStore(controller.store, (state) => state.memoryLoading);
@@ -76,32 +78,21 @@ export function ChatPane() {
     [activeSession?.messages],
   );
 
-  const hasOlderLocal = localMain.length > visibleCount;
+  // 本地系统事件从对话流拆出，固定展示在会话区顶部，不参与分页、历史合并与「有新内容」提示。
+  const conversationLocal = useMemo(
+    () => localMain.filter((message) => !(message.role === 'system' && !message.isRemoteHistory)),
+    [localMain],
+  );
+
+  const hasOlderLocal = conversationLocal.length > visibleCount;
 
   const items = useMemo<ChatItem[]>(() => {
-    const slice = localMain.slice(Math.max(0, localMain.length - visibleCount));
+    const slice = conversationLocal.slice(Math.max(0, conversationLocal.length - visibleCount));
     const merged = mergeToolOnlyMessages(mergeLocalAndMemoryMessages(slice, memoryRecords));
-    const result: ChatItem[] = [];
-    let pendingSystem: ChatMessageType[] = [];
-
-    const flush = () => {
-      if (!pendingSystem.length) return;
-      result.push({ key: `system-${pendingSystem[0].id}`, type: 'system-group', messages: pendingSystem });
-      pendingSystem = [];
-    };
-
-    merged.forEach((message) => {
-      if (message.isSubTalk === 1) return;
-      if (message.role === 'system' && !message.isRemoteHistory) {
-        pendingSystem.push(message);
-        return;
-      }
-      flush();
-      result.push({ key: message.id, type: 'message', message });
-    });
-    flush();
-    return result;
-  }, [localMain, memoryRecords, visibleCount]);
+    return merged
+      .filter((message) => message.isSubTalk !== 1 && !(message.role === 'system' && !message.isRemoteHistory))
+      .map((message) => ({ key: message.id, type: 'message', message }));
+  }, [conversationLocal, memoryRecords, visibleCount]);
 
   /**
    * 只在「末尾那条消息有变化」时变化。
@@ -310,10 +301,11 @@ export function ChatPane() {
   };
 
   /** 这个会话一条历史都没有（本地没有、服务端也没有）：显示空态引导，而不是「没有更早记录」。 */
-  const sessionIsEmpty = !localMain.length && !memoryRecords.length;
+  const sessionIsEmpty = !conversationLocal.length && !memoryRecords.length;
 
   return (
-    <div className="relative min-h-0 min-w-0 flex-1">
+    <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+      <SystemLogGroup key={activeSessionId} messages={systemEvents} />
       <section
         ref={containerRef as React.RefObject<HTMLElement>}
         aria-label={t.conversation}
@@ -347,7 +339,7 @@ export function ChatPane() {
             if (event.currentTarget.scrollTop < LOAD_OLDER_THRESHOLD_PX) maybeLoadOlder();
           }
         }}
-        className="h-full min-h-0 min-w-0 overflow-y-auto overscroll-contain px-3 py-3 [scrollbar-gutter:stable] max-[820px]:px-2.5"
+        className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain px-3 py-3 [scrollbar-gutter:stable] max-[820px]:px-2.5"
       >
         <div className="mx-auto w-full min-w-0 max-w-[46rem]">
           {memoryLoading && !items.length ? (
@@ -401,9 +393,7 @@ export function ChatPane() {
           <div className="grid min-w-0 grid-cols-1 gap-3">
             {items.map((item) => (
               <div key={item.key} data-chat-anchor={item.key} className="min-w-0">
-                {item.type === 'system-group' ? (
-                  <SystemLogGroup messages={item.messages || []} />
-                ) : item.message ? (
+                {item.message ? (
                   <ChatMessage
                     message={item.message}
                     memoryDeleteDisabled={!canSend || memoryReadMode !== null}

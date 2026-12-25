@@ -84,7 +84,7 @@ final class core extends Factory
         $message_overhead = count($history) * 6;
 
         $raw_inputs = $params_tokens + $history_tokens + $message_overhead;
-        $inputs     = (int)ceil($raw_inputs * 1.03) + 64;
+        $inputs     = (int)ceil($raw_inputs * 1.05) + 64;
         $capacity   = $this->utils->config->agent_config['agent_llm']['model_ctx'] ?? 131072;
         $remaining  = (int)($capacity - $inputs);
 

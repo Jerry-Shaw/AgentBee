@@ -4,6 +4,7 @@
  * Agent System toolset for AgentBee core
  *
  * Copyright 2026 秋水之冰 <27206617@qq.com>
+ *  Copyright 蜂小秘
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -108,25 +109,28 @@ class skills
                 'type'     => 'function',
                 'function' => [
                     'name'        => 'readFile',
-                    'description' => '读取/搜索文本、载入图片或读取二进制。文本自动转UTF-8，支持LF/CRLF，单行≤16MB。返回file_type；带行号的文本content、total_lines，搜索另含total_matches；二进制含十六进制content、total_bytes；图片默认按长边2048px缩放载入视觉上下文。',
+                    'description' => '读取或搜索单个文件，自动识别文本、图片、二进制。文本返回content与total_lines，图片直接载入视觉上下文，二进制返回十六进制content与total_bytes。搜索返回total_matches（命中行数）、matches_returned，多关键词附pattern_hits。不限制输出体量，大文件先收窄read_range或pattern。',
                     'parameters'  => [
                         'type'       => 'object',
                         'properties' => [
                             'file_path'     => ['type' => 'string', 'description' => '本地文件路径。'],
-                            'read_range'    => ['type' => 'array', 'items' => ['type' => 'integer'], 'default' => [], 'description' => '文本：1、[]：全文读取/搜索；2、[起始行,结束行]：首项为正数，行号从1起，含首尾；3、[倒数起始行,读取行数]：首项为-N，表示倒数第N行，-1为末行；从该行向文件末尾读取指定行数，含该行，行数0读至末尾。二进制：[]：读取全部；[字节偏移,字节数]：偏移为非负整数，从0起，字节数0读至末尾。文本/二进制：范围超出文件头尾时截断。图片：传[]。'],
-                            'pattern'       => ['type' => 'string', 'default' => '', 'description' => '在read_range内逐行匹配文本，忽略大小写（非正则，符号视作普通字符）。全文搜索传read_range=[]。禁止换行/NUL。空=读取。二进制须为空，图片忽略。'],
-                            'context_lines' => ['type' => 'array', 'items' => ['type' => 'integer'], 'default' => [3, 3], 'description' => '搜索上下文[前行数,后行数]，须为两个非负整数；限于read_range，重叠去重。普通文本读取仍校验；图片、二进制忽略。'],
+                            'pattern'       => ['type' => ['string', 'array'], 'default' => '', 'description' => '要查找的内容，字符串或最多8个字符串（任一命中即算OR）；空=只读不搜索。默认按字面量，需模式匹配时配regex。'],
+                            'read_range'    => ['type' => 'array', 'items' => ['type' => 'integer'], 'default' => [], 'description' => '读取范围，默认[]＝全文。文本[起始行,结束行]：行号从1起含端点，0读到末尾；[-N,行数]＝从倒数第N行读N行。二进制[字节偏移,字节数]。'],
+                            'regex'         => ['type' => 'boolean', 'default' => false, 'description' => 'true＝pattern按正则解析。'],
+                            'max_matches'   => ['type' => 'integer', 'default' => 40, 'minimum' => 1, 'maximum' => 200, 'description' => '最多返回多少处命中的内容，未返回的命中仍计入total_matches。'],
+                            'context_lines' => ['type' => 'array', 'items' => ['type' => 'integer'], 'default' => [3, 3], 'description' => '命中行附带上下文[前行数,后行数]。'],
+                            'line_numbers'  => ['type' => 'boolean', 'default' => true, 'description' => '是否在每行前加"N: "行号；连续阅读可传false。editFile按行操作靠行号，改动前勿关。'],
                             'image_options' => [
                                 'type'        => 'object',
                                 'default'     => [],
-                                'description' => '图片专用选项，仅图片有效；非图片文件忽略。',
+                                'description' => '图片专用选项。',
                                 'properties'  => [
-                                    'ruler'     => ['type' => 'boolean', 'default' => false, 'description' => '四周留白带网格标尺：原图叠加坐标网格与像素刻度，刻度读数即该图像素坐标。'],
-                                    'crosshair' => ['type' => 'array', 'items' => ['type' => 'integer'], 'default' => [], 'description' => '四周留白带坐标十字线：在原图像素坐标[x,y]画红十字并标注x=、y=，可与ruler共存；空数组=不画。'],
-                                    'original'  => ['type' => 'boolean', 'default' => false, 'description' => '图片不缩放，按原图尺寸载入视觉上下文；ruler/crosshair生效时忽略。'],
-                                    'step'      => ['type' => 'integer', 'default' => 50, 'description' => '网格间隔像素，仅ruler生效。'],
-                                    'margin'    => ['type' => 'integer', 'default' => 50, 'description' => '四周留白像素，容纳刻度与标签；ruler/crosshair共用。'],
-                                    'render'    => ['type' => 'boolean', 'default' => false, 'description' => '将图片展示给对方；不影响模型载入。']
+                                    'ruler'     => ['type' => 'boolean', 'default' => false, 'description' => '叠加坐标网格与像素刻度，用于按坐标定位。'],
+                                    'crosshair' => ['type' => 'array', 'items' => ['type' => 'integer'], 'default' => [], 'description' => '在像素坐标[x,y]画十字标记。'],
+                                    'original'  => ['type' => 'boolean', 'default' => false, 'description' => '按原图尺寸载入，不缩放。'],
+                                    'step'      => ['type' => 'integer', 'default' => 50, 'description' => '网格间隔像素。'],
+                                    'margin'    => ['type' => 'integer', 'default' => 50, 'description' => '四周留白像素。'],
+                                    'render'    => ['type' => 'boolean', 'default' => false, 'description' => '把图片展示给用户。']
                                 ]
                             ]
                         ],

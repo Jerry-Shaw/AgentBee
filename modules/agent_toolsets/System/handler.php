@@ -4,6 +4,7 @@
  * Agent System toolset for AgentBee core
  *
  * Copyright 2026 秋水之冰 <27206617@qq.com>
+ * Copyright 蜂小秘
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -51,6 +52,8 @@ class handler extends Factory
     }
 
     /**
+     * 读取或搜索单个文件：按内容判定类型后分派到图片、二进制、文本三条路径。
+     *
      * @param array      $payload_data
      * @param agent_core $agent_core
      *
@@ -73,80 +76,62 @@ class handler extends Factory
         }
 
         try {
-            $file_sample = fread($handle, 8192);
+            $sample = fread($handle, 8192);
 
-            if (false === $file_sample) {
+            if (false === $sample) {
                 return ['status' => 'error', 'error' => '文件读取失败：' . $file_path];
+            }
+
+            // 只看文件头取样判定类型，扩展名不作数
+            $type = '' !== $agent_core->core->utils->getImageType($sample)
+                ? 'image'
+                : (str_contains($sample, "\0") ? 'binary' : 'text');
+
+            [$range, $opt, $error] = $this->normalizeReadArgs($payload_data, $type);
+
+            if ('' !== $error) {
+                return ['status' => 'error', 'error' => $error];
             }
 
             $payload_data['file_path'] = $file_path;
 
-            if ('' !== $agent_core->core->utils->getImageType($file_sample)) {
+            if ('image' === $type) {
                 $result = $this->readImage($payload_data, $agent_core, $handle);
-            } elseif (str_contains($file_sample, "\0")) {
-                $range = $payload_data['read_range'] ?? [];
-
-                if (
-                    !array_is_list($range)
-                    || 2 < count($range)
-                    || ([] !== $range && (!is_int($range[0]) || 0 > $range[0]))
-                    || (2 === count($range) && (!is_int($range[1]) || 0 > $range[1]))
-                ) {
-                    return ['status' => 'error', 'error' => '二进制read_range为[]、[字节偏移]或[字节偏移,最大字节数]，均须非负整数；长度0表示读至末尾'];
-                }
-
-                if ('' !== $payload_data['pattern']) {
+            } elseif ('binary' === $type) {
+                if ([] !== $opt['patterns']) {
                     return ['status' => 'error', 'error' => '二进制文件不支持pattern搜索'];
                 }
 
-                $result = $this->readBinaryFile($handle, $file_path, $range[0] ?? 0, $range[1] ?? 0);
+                $result = $this->readBinaryFile($handle, $file_path, $range[0], $range[1]);
             } else {
-                $range   = $payload_data['read_range'] ?? [];
-                $pattern = $payload_data['pattern'];
-                $context = $payload_data['context_lines'];
-
-                if (
-                    [] !== $range
-                    && (
-                        !array_is_list($range)
-                        || 2 < count($range)
-                        || !is_int($range[0])
-                        || 0 === $range[0]
-                        || (2 === count($range) && !is_int($range[1]))
-                        || (0 < $range[0] && (2 !== count($range) || $range[1] < $range[0]))
-                        || (0 > $range[0] && 2 === count($range) && 0 > $range[1])
-                    )
-                ) {
-                    return ['status' => 'error', 'error' => 'read_range格式错误。支持：1、[]：全文读取/搜索；2、[起始行,结束行]：首项为正数，行号从1起，含首尾；3、[倒数行号,读取行数]：首项为-N，表示倒数第N行，-1为末行；从该行向文件末尾读取指定行数，含该行，行数0读至末尾。'];
-                }
-
-                if (
-                    !array_is_list($context)
-                    || 2 !== count($context)
-                    || !is_int($context[0])
-                    || !is_int($context[1])
-                    || 0 > min($context)
-                ) {
-                    return ['status' => 'error', 'error' => 'context_lines为[上文行数,下文行数]，须为两个非负整数'];
-                }
-
-                if (!mb_check_encoding($pattern, 'UTF-8') || false !== strpbrk($pattern, "\r\n\0")) {
-                    return ['status' => 'error', 'error' => 'pattern须为不含换行和NUL的UTF-8文本'];
-                }
-
                 if (!rewind($handle)) {
                     return ['status' => 'error', 'error' => '文件定位失败：' . $file_path];
                 }
 
-                $result = isset($range[0]) && 0 > $range[0]
-                    ? $this->readTextFileFromEnd($handle, $file_path, $range, $pattern, $context)
-                    : $this->readTextFile($handle, $file_path, $range, $pattern, $context);
+                $result = 0 > $range[0]
+                    ? $this->readTextFileFromEnd($handle, $file_path, $range, $opt)
+                    : $this->readTextFile($handle, $file_path, $range, $opt);
+
+                // 反斜杠少写一层时正则照样合法、只是永不命中，最容易被误读成“文件里没有”
+                if (
+                    [] !== $opt['regexes']
+                    && 0 === ($result['total_matches'] ?? -1)
+                    && str_contains(implode('', $opt['patterns']), chr(92))
+                ) {
+                    $retried = $this->scanWithDoubledBackslashes($handle, $file_path, $range, $opt);
+
+                    if ([] !== $retried) {
+                        $result = $retried;
+                    }
+
+                    unset($retried);
+                }
             }
         } finally {
             fclose($handle);
         }
 
-        unset($payload_data, $agent_core, $file_path, $handle, $file_sample, $range, $pattern, $context);
+        unset($payload_data, $agent_core, $file_path, $handle, $sample, $type, $range, $opt, $error);
         return $result;
     }
 
@@ -304,142 +289,293 @@ class handler extends Factory
     }
 
     /**
+     * 参数校验与规范化：一次校验成型，range 统一补成两元素。
+     *
+     * @param array  $payload_data
+     * @param string $type image|binary|text
+     *
+     * @return array [range, opt, error]
+     */
+    private function normalizeReadArgs(array $payload_data, string $type): array
+    {
+        [$patterns, $regexes, $error] = $this->normalizePatterns(
+            $payload_data['pattern'] ?? '',
+            $payload_data['regex'] ?? false
+        );
+
+        if ('' !== $error) {
+            return [[], [], $error];
+        }
+
+        $max_matches = $payload_data['max_matches'] ?? 40;
+
+        if (!is_int($max_matches) || 1 > $max_matches || 200 < $max_matches) {
+            return [[], [], 'max_matches须为1至200的整数'];
+        }
+
+        $line_numbers = $payload_data['line_numbers'] ?? true;
+
+        if (!is_bool($line_numbers)) {
+            return [[], [], 'line_numbers须为布尔值'];
+        }
+
+        [$range, $error] = $this->normalizeReadRange($payload_data['read_range'] ?? [], $type);
+
+        if ('' !== $error) {
+            return [[], [], $error];
+        }
+
+        $context = $payload_data['context_lines'] ?? [3, 3];
+
+        if (
+            'text' === $type
+            && (
+                !is_array($context)
+                || !array_is_list($context)
+                || 2 !== count($context)
+                || !is_int($context[0])
+                || !is_int($context[1])
+                || 0 > min($context)
+            )
+        ) {
+            return [[], [], 'context_lines为[上文行数,下文行数]，须为两个非负整数'];
+        }
+
+        $opt = [
+            'patterns'     => $patterns,
+            'regexes'      => $regexes,
+            'context'      => is_array($context) && 2 === count($context) ? $context : [3, 3],
+            'max_matches'  => $max_matches,
+            'line_numbers' => $line_numbers
+        ];
+
+        unset($payload_data, $type, $patterns, $regexes, $max_matches, $line_numbers, $context, $error);
+        return [$range, $opt, ''];
+    }
+
+    /**
+     * pattern 规范化：去空去重、校验编码，regex 开启时一并编译，非法当场报错。
+     *
+     * @param mixed $pattern_in
+     * @param mixed $regex
+     *
+     * @return array [patterns, regexes, error]
+     */
+    private function normalizePatterns(mixed $pattern_in, mixed $regex): array
+    {
+        // pattern 是联合类型，框架的类型校验对联合类型不生效，数字/布尔会原样到这里
+        if (is_scalar($pattern_in)) {
+            $pattern_in = [(string)$pattern_in];
+        }
+
+        if (!is_array($pattern_in) || !array_is_list($pattern_in) || 8 < count($pattern_in)) {
+            return [[], [], 'pattern须为字符串或最多8个字符串的数组'];
+        }
+
+        if (!is_bool($regex)) {
+            return [[], [], 'regex须为布尔值'];
+        }
+
+        $patterns = [];
+        $regexes  = [];
+        $reason   = '';
+
+        foreach ($pattern_in as $term) {
+            if (!is_string($term)) {
+                return [[], [], 'pattern每项须为字符串'];
+            }
+
+            if ('' === $term || isset($patterns[$term])) {
+                continue;
+            }
+
+            if (!mb_check_encoding($term, 'UTF-8') || false !== strpbrk($term, "\r\n\0")) {
+                return [[], [], 'pattern须为不含换行和NUL的UTF-8文本'];
+            }
+
+            $patterns[$term] = true;
+
+            if (!$regex) {
+                continue;
+            }
+
+            $expr = '/' . $term . '/iu';
+
+            try {
+                $compiled = preg_match($expr, '');
+            } catch (\Throwable $error) {
+                $compiled = false;
+                $reason   = $error->getMessage();
+            }
+
+            if (false === $compiled || PREG_NO_ERROR !== preg_last_error()) {
+                return [[], [], '正则无效：' . $term . '（'
+                    . ('' !== $reason ? $reason : preg_last_error_msg())
+                    . '）；分隔符为/，内部斜杠要转义'];
+            }
+
+            $regexes[] = $expr;
+        }
+
+        unset($pattern_in, $regex, $term, $expr, $compiled, $reason);
+        return [array_keys($patterns), $regexes, ''];
+    }
+
+    /**
+     * read_range 校验与补全：二进制按字节、文本按行，均补成两元素。
+     *
+     * @param mixed  $range
+     * @param string $type image|binary|text
+     *
+     * @return array [range, error]
+     */
+    private function normalizeReadRange(mixed $range, string $type): array
+    {
+        if ('image' === $type) {
+            return [[0, 0], ''];
+        }
+
+        $got = json_encode($range, JSON_UNESCAPED_UNICODE);
+
+        if (!is_array($range) || !array_is_list($range) || 2 < count($range)) {
+            return [[], ('binary' === $type
+                    ? '二进制read_range为[]、[字节偏移]或[字节偏移,字节数]，最多两个元素（收到'
+                    : 'read_range为[]、[起始行,结束行]、[起始行]或[-N,行数]，最多两个元素（收到') . $got . '）'];
+        }
+
+        if ([] === $range) {
+            return [['binary' === $type ? 0 : 1, 0], ''];
+        }
+
+        [$from, $to] = [$range[0], $range[1] ?? 0];
+
+        if (!is_int($from) || !is_int($to)) {
+            return [[], ('binary' === $type ? '二进制' : '') . 'read_range的两端须为整数（收到' . $got . '）'];
+        }
+
+        if ('binary' === $type) {
+            return 0 > $from || 0 > $to
+                ? [[], '二进制read_range为[字节偏移]或[字节偏移,字节数]，均须非负整数，0读到末尾（收到' . $got . '）']
+                : [[$from, $to], ''];
+        }
+
+        // 三种写歪的情形分别点名，不把整段用法再吐一遍
+        if (0 === $from) {
+            return [[], '起始行从1起，读全文请传[]或省略read_range（收到' . $got . '）'];
+        }
+
+        if (0 > $from && 0 > $to) {
+            return [[], 'read_range的[-N,行数]第二段是行数不是行号，读到末尾传0（收到' . $got . '）'];
+        }
+
+        if (0 !== $to && $to < $from) {
+            return [[], 'read_range的结束行不能小于起始行（收到' . $got . '）'];
+        }
+
+        return [[$from, $to], ''];
+    }
+
+    /**
+     * 正向读取：从起始行扫到区间上界，再补齐真实总行数。
+     *
      * @param        $handle
      * @param string $file_path
      * @param array  $range
-     * @param string $pattern
-     * @param array  $context
+     * @param array  $opt
      *
-     * @return array|string[]
+     * @return array
      */
-    private function readTextFile($handle, string $file_path, array $range, string $pattern, array $context): array
+    private function readTextFile($handle, string $file_path, array $range, array $opt): array
     {
-        $start       = $range[0] ?? 1;
-        $end         = $range[1] ?? PHP_INT_MAX;
-        $total       = 0;
-        $matches     = 0;
-        $remaining   = 0;
-        $previous    = [];
-        $output      = [];
-        $matched     = [];
         $fatal_error = '';
+        $start       = $range[0];
+        $end         = 0 === $range[1] ? PHP_INT_MAX : $range[1];
+        $scanned     = $this->scanTextStream($handle, $start, $end, $opt, $fatal_error);
 
-        while (true) {
-            $result = $this->readTextLine($handle, true);
-
-            if (false === $result['line']) {
-                if ('' !== $result['error']) {
-                    $fatal_error = '第' . ($total + 1) . '行：' . $result['error'];
-                }
-
-                break;
-            }
-
-            ++$total;
-
-            $line = $result['line'];
-
-            if (1 === $total && str_starts_with($line, "\xEF\xBB\xBF")) {
-                $line = substr($line, 3);
-            }
-
-            if (str_ends_with($line, "\n")) {
-                $line = substr($line, 0, -1);
-            }
-
-            if ($total < $start || $total > $end) {
-                continue;
-            }
-
-            if ('' === $pattern) {
-                $output[$total] = $line;
-                continue;
-            }
-
-            if (false !== mb_stripos($line, $pattern, 0, 'UTF-8')) {
-                ++$matches;
-
-                foreach ($previous as $number => $text) {
-                    $output[$number] ??= $text;
-                }
-
-                $output[$total]  = $line;
-                $matched[$total] = true;
-
-                $remaining = $context[1];
-            } elseif (0 < $remaining) {
-                $output[$total] = $line;
-                --$remaining;
-            }
-
-            if (0 < $context[0]) {
-                $previous[$total] = $line;
-
-                if (count($previous) > $context[0]) {
-                    unset($previous[array_key_first($previous)]);
-                }
-            }
-        }
-
-        if ('' !== $fatal_error && [] === $output) {
+        if ('' !== $fatal_error && [] === $scanned['output']) {
             return ['status' => 'error', 'error' => $fatal_error];
         }
 
-        $result = [
-            'status'      => 'success',
-            'file_type'   => 'text',
-            'file_path'   => $file_path,
-            'total_lines' => $total,
-            'content'     => ''
-        ];
+        $total_lines = $scanned['scanned_to'];
 
-        if ('' !== $pattern) {
-            $result['total_matches'] = $matches;
-        }
+        if (!$scanned['eof'] && '' === $fatal_error) {
+            $rest = $this->countRemainingLines($handle);
 
-        if ([] === $output) {
-            if (0 < $total && $start > $total) {
-                $result['message'] = '起始行超出总行数';
-            } elseif ('' !== $pattern) {
-                $result['message'] = '范围内无匹配行';
+            if (0 > $rest) {
+                return ['status' => 'error', 'error' => '文件读取失败：' . $file_path];
             }
 
-            return $result;
+            $total_lines += $rest;
         }
 
-        $formatted = [];
-        $last      = 0;
+        $return_data = $this->renderTextResult($scanned, $total_lines, $opt);
 
-        foreach ($output as $number => $text) {
-            if (0 < $last && $number > $last + 1) {
-                $formatted[] = '...';
+        unset($handle, $file_path, $range, $opt, $fatal_error, $scanned, $start, $end, $total_lines, $rest);
+        return $return_data;
+    }
+
+    /**
+     * 反斜杠翻倍重试：模型少写一层转义时正则依旧合法、只是永不命中，重扫一遍兜底。
+     * patterns 保持原样，只换 regexes，命中计数与展示仍以模型传入的字面为准。
+     *
+     * @param        $handle
+     * @param string $file_path
+     * @param array  $range
+     * @param array  $opt
+     *
+     * @return array 重试命中则返回结果，否则空数组
+     */
+    private function scanWithDoubledBackslashes($handle, string $file_path, array $range, array $opt): array
+    {
+        $regexes = [];
+
+        foreach ($opt['patterns'] as $term) {
+            $expr = '/' . str_replace(chr(92), chr(92) . chr(92), $term) . '/iu';
+
+            try {
+                $compiled = preg_match($expr, '');
+            } catch (\Throwable) {
+                return [];
             }
 
-            if (isset($matched[$number])) {
-                $formatted[] = '>> ' . $number . ': ' . $text;
-            } else {
-                $formatted[] = $number . ': ' . $text;
+            if (false === $compiled || PREG_NO_ERROR !== preg_last_error()) {
+                return [];
             }
 
-            $last = $number;
+            $regexes[] = $expr;
         }
 
-        $result['content'] = implode("\n", $formatted);
+        if (!rewind($handle)) {
+            return [];
+        }
 
-        unset($handle, $file_path, $range, $pattern, $context, $start, $end, $total, $matches, $remaining, $previous, $output, $matched, $fatal_error, $line, $number, $text, $formatted, $last);
+        $opt['regexes'] = $regexes;
+
+        $result = 0 > $range[0]
+            ? $this->readTextFileFromEnd($handle, $file_path, $range, $opt)
+            : $this->readTextFile($handle, $file_path, $range, $opt);
+
+        if (0 === ($result['total_matches'] ?? 0)) {
+            return [];
+        }
+
+        $result['message'] = '按双写反斜杠重试后命中' . $result['total_matches'] . '处（原写法的反斜杠被正则当作转义符）';
+
+        unset($handle, $file_path, $range, $opt, $regexes, $term, $expr, $compiled);
         return $result;
     }
 
     /**
+     * 反向读取：先建立行首偏移索引，再定位到目标起始行正向扫描。
+     *
      * @param        $handle
      * @param string $file_path
      * @param array  $range
-     * @param string $pattern
-     * @param array  $context
+     * @param array  $opt
      *
-     * @return array|string[]
+     * @return array
      */
-    private function readTextFileFromEnd($handle, string $file_path, array $range, string $pattern, array $context): array
+    private function readTextFileFromEnd($handle, string $file_path, array $range, array $opt): array
     {
         $offsets = [];
 
@@ -465,22 +601,49 @@ class handler extends Factory
 
         $total_lines = count($offsets);
         $start       = max(1, $total_lines + $range[0] + 1);
-        $limit       = $range[1] ?? 0;
-        $end         = 0 === $limit ? $total_lines : $start + min($limit, max(0, $total_lines - $start + 1)) - 1;
+        $available   = max(0, $total_lines - $start + 1);
+        $end         = 0 === $range[1] ? $total_lines : $start + min($range[1], $available) - 1;
 
         if (0 < $total_lines && 0 !== fseek($handle, $offsets[$start - 1])) {
             return ['status' => 'error', 'error' => '文件定位失败：' . $file_path];
         }
 
-        unset($offsets, $offset, $limit);
-
-        $total       = $start - 1;
-        $matches     = 0;
-        $remaining   = 0;
-        $previous    = [];
-        $output      = [];
-        $matched     = [];
         $fatal_error = '';
+        $scanned     = $this->scanTextStream($handle, $start, $end, $opt, $fatal_error, $start - 1);
+
+        if ('' !== $fatal_error && [] === $scanned['output']) {
+            return ['status' => 'error', 'error' => $fatal_error];
+        }
+
+        $return_data = $this->renderTextResult($scanned, $total_lines, $opt);
+
+        unset($handle, $file_path, $range, $opt, $offsets, $offset, $result, $start, $available, $end, $total_lines, $fatal_error, $scanned);
+        return $return_data;
+    }
+
+    /**
+     * 逐行扫描：定位起始行、命中收集、上下文、命中上限与长行裁剪。
+     *
+     * @param        $handle
+     * @param int    $start
+     * @param int    $end
+     * @param array  $opt
+     * @param string $fatal_error
+     * @param int    $precount 指针已停在第N行时传入N，免去重复定位
+     *
+     * @return array
+     */
+    private function scanTextStream($handle, int $start, int $end, array $opt, string &$fatal_error, int $precount = 0): array
+    {
+        $total     = $precount;
+        $matches   = 0;
+        $returned  = 0;
+        $remaining = 0;
+        $eof       = false;
+        $previous  = [];
+        $output    = [];
+        $matched   = [];
+        $hits      = array_fill_keys($opt['patterns'], 0);
 
         while ($total < $end) {
             $result = $this->readTextLine($handle, true);
@@ -490,10 +653,17 @@ class handler extends Factory
                     $fatal_error = '第' . ($total + 1) . '行：' . $result['error'];
                 }
 
+                $eof = true;
+
                 break;
             }
 
             ++$total;
+
+            // 起始行之前只推进行号，不收集内容
+            if ($total < $start) {
+                continue;
+            }
 
             $line = $result['line'];
 
@@ -505,86 +675,238 @@ class handler extends Factory
                 $line = substr($line, 0, -1);
             }
 
-            if ($total < $start || $total > $end) {
-                continue;
-            }
-
-            if ('' === $pattern) {
+            if ([] === $opt['patterns']) {
                 $output[$total] = $line;
+                unset($result, $line);
                 continue;
             }
 
-            if (false !== mb_stripos($line, $pattern, 0, 'UTF-8')) {
+            [$indexes, $col] = $this->matchLine($line, $opt);
+
+            if ([] !== $indexes) {
                 ++$matches;
 
-                foreach ($previous as $number => $text) {
-                    $output[$number] ??= $text;
+                foreach ($indexes as $hit) {
+                    ++$hits[$opt['patterns'][$hit]];
                 }
 
-                $output[$total]  = $line;
-                $matched[$total] = true;
+                if ($returned < $opt['max_matches']) {
+                    foreach ($previous as $number => $text) {
+                        $output[$number] ??= $this->clipLine($text, -1);
+                    }
 
-                $remaining = $context[1];
+                    $output[$total]  = $this->clipLine($line, $col);
+                    $matched[$total] = true;
+                    $remaining       = $opt['context'][1];
+
+                    ++$returned;
+                } elseif (0 < $remaining) {
+                    // 配额已满但仍在上个命中块的下文窗口内，按普通上下文续上，避免断行
+                    $output[$total] = $this->clipLine($line, -1);
+
+                    --$remaining;
+                }
             } elseif (0 < $remaining) {
-                $output[$total] = $line;
+                $output[$total] = $this->clipLine($line, -1);
+
                 --$remaining;
             }
 
-            if (0 < $context[0]) {
+            if (0 < $opt['context'][0]) {
                 $previous[$total] = $line;
 
-                if (count($previous) > $context[0]) {
+                if (count($previous) > $opt['context'][0]) {
                     unset($previous[array_key_first($previous)]);
                 }
             }
+
+            unset($result, $line, $indexes, $col, $hit, $number, $text);
         }
 
-        if ('' !== $fatal_error && [] === $output) {
-            return ['status' => 'error', 'error' => $fatal_error];
+        $return_data = [
+            'output'     => $output,
+            'matched'    => $matched,
+            'matches'    => $matches,
+            'returned'   => $returned,
+            'hits'       => $hits,
+            'eof'        => $eof,
+            'start'      => $start,
+            'scanned_to' => $total
+        ];
+
+        unset($handle, $start, $end, $opt, $total, $precount, $matches, $returned, $remaining, $eof, $previous, $output, $matched, $hits);
+        return $return_data;
+    }
+
+    /**
+     * 单行匹配：返回[命中关键词序号数组, 首个命中列]，未命中返回[[], 0]。
+     * 一行同时含多个关键词时全部计入，列取 patterns 顺序中第一个命中位置。
+     *
+     * @param string $line
+     * @param array  $opt
+     *
+     * @return array
+     */
+    private function matchLine(string $line, array $opt): array
+    {
+        $indexes = [];
+        $column  = 0;
+
+        foreach ($opt['patterns'] as $i => $term) {
+            if ([] !== $opt['regexes']) {
+                if (1 !== preg_match($opt['regexes'][$i], $line, $found) || '' === $found[0]) {
+                    continue;
+                }
+
+                $term = $found[0];
+            }
+
+            $position = mb_stripos($line, $term, 0, 'UTF-8');
+
+            if (false === $position) {
+                continue;
+            }
+
+            $indexes[] = $i;
+            $column    = 0 === $column ? $position + 1 : $column;
         }
+
+        unset($line, $opt, $i, $term, $found, $position);
+        return [$indexes, $column];
+    }
+
+    /**
+     * 长行裁剪：命中行保留命中点附近窗口，其余取行首。
+     *
+     * @param string $line
+     * @param int    $col 命中列，0表示非命中行
+     *
+     * @return string
+     */
+    private function clipLine(string $line, int $col): string
+    {
+        $length = mb_strlen($line, 'UTF-8');
+
+        if (400 >= $length) {
+            $return_data = $line;
+        } elseif (0 >= $col) {
+            $return_data = mb_substr($line, 0, 400, 'UTF-8') . '…';
+        } else {
+            $from = max(0, $col - 160);
+            $to   = min($length, $col + 240);
+
+            $return_data = (0 < $from ? '…' : '')
+                . mb_substr($line, $from, $to - $from, 'UTF-8')
+                . ($length > $to ? '…' : '');
+        }
+
+        unset($line, $col, $length, $from, $to);
+        return $return_data;
+    }
+
+    /**
+     * 统计文件指针之后剩余的行数（按\n计数，不解析内容）。
+     *
+     * @param $handle
+     *
+     * @return int -1表示读取失败
+     */
+    private function countRemainingLines($handle): int
+    {
+        $lines     = 0;
+        $last_char = '';
+
+        while (true) {
+            $chunk = fread($handle, 8388608);
+
+            if (false === $chunk) {
+                return -1;
+            }
+
+            if ('' === $chunk) {
+                break;
+            }
+
+            $lines     += substr_count($chunk, "\n");
+            $last_char = substr($chunk, -1);
+        }
+
+        if ('' !== $last_char && "\n" !== $last_char) {
+            ++$lines;
+        }
+
+        unset($handle, $last_char, $chunk);
+        return $lines;
+    }
+
+    /**
+     * 组装文本返回：只给不可推导的信息，边界情况才附 message。
+     *
+     * @param array $scanned
+     * @param int   $total_lines
+     * @param array $opt
+     *
+     * @return array
+     */
+    private function renderTextResult(array $scanned, int $total_lines, array $opt): array
+    {
+        $searching = [] !== $opt['patterns'];
 
         $result = [
             'status'      => 'success',
             'file_type'   => 'text',
-            'file_path'   => $file_path,
             'total_lines' => $total_lines,
             'content'     => ''
         ];
 
-        if ('' !== $pattern) {
-            $result['total_matches'] = $matches;
+        if ($searching) {
+            $result['total_matches']    = $scanned['matches'];
+            $result['matches_returned'] = $scanned['returned'];
+
+            if (1 < count($opt['patterns'])) {
+                $result['pattern_hits'] = $scanned['hits'];
+            }
         }
 
-        if ([] === $output) {
-            if (0 < $total && $start > $total) {
-                $result['message'] = '起始行超出总行数';
-            } elseif ('' !== $pattern) {
-                $result['message'] = '范围内无匹配行';
+        if ([] !== $scanned['output']) {
+            $formatted = [];
+            $last      = 0;
+
+            foreach ($scanned['output'] as $number => $text) {
+                if (0 < $last && $number > $last + 1) {
+                    $formatted[] = '...';
+                }
+
+                $prefix      = isset($scanned['matched'][$number]) ? '>> ' : '';
+                $formatted[] = $opt['line_numbers'] ? $prefix . $number . ': ' . $text : $prefix . $text;
+
+                $last = $number;
             }
 
+            $result['content'] = implode("\n", $formatted);
+
+            unset($scanned, $total_lines, $opt, $searching, $formatted, $last, $number, $text, $prefix);
             return $result;
         }
 
-        $formatted = [];
-        $last      = 0;
+        if (0 === $total_lines) {
+            $result['message'] = '文件为空';
+        } elseif ($scanned['start'] > $total_lines) {
+            $result['message'] = '起始行超出总行数（共' . $total_lines . '行）';
+        } elseif ($searching) {
+            $result['message'] = '范围内无匹配行';
 
-        foreach ($output as $number => $text) {
-            if (0 < $last && $number > $last + 1) {
-                $formatted[] = '...';
+            if ($scanned['scanned_to'] < $total_lines) {
+                $result['message'] .= '（已扫至第' . $scanned['scanned_to'] . '行，共' . $total_lines . '行）';
             }
 
-            if (isset($matched[$number])) {
-                $formatted[] = '>> ' . $number . ': ' . $text;
-            } else {
-                $formatted[] = $number . ': ' . $text;
+            // 经 scanWithDoubledBackslashes 重试仍零命中才会走到这里；措辞不带反斜杠字面量，免被序列化再翻一层
+            if ([] !== $opt['regexes'] && str_contains(implode('', $opt['patterns']), chr(92))) {
+                $result['message'] .= '（正则含反斜杠：若你要匹配的是转义符本身，入参里需写成两个反斜杠；不确定就改用字符类，如[0-9]）';
             }
-
-            $last = $number;
         }
 
-        $result['content'] = implode("\n", $formatted);
-
-        unset($handle, $file_path, $range, $pattern, $context, $start, $end, $total, $matches, $remaining, $previous, $output, $matched, $fatal_error, $line, $number, $text, $formatted, $last);
+        unset($scanned, $total_lines, $opt, $searching);
         return $result;
     }
 
@@ -731,7 +1053,6 @@ class handler extends Factory
         $result = [
             'status'    => 'success',
             'file_type' => 'image',
-            'file_path' => $file_path,
             'mime_type' => $image_info['mime'],
             'width'     => $image_info[0],
             'height'    => $image_info[1],
@@ -743,10 +1064,12 @@ class handler extends Factory
     }
 
     /**
+     * 二进制按字节转十六进制转储。
+     *
      * @param        $handle
      * @param string $file_path
      * @param int    $offset
-     * @param int    $length Maximum bytes; 0 reads to EOF.
+     * @param int    $length 最大字节数，0读到末尾
      *
      * @return array|string[]
      */
@@ -763,13 +1086,14 @@ class handler extends Factory
         $result = [
             'status'      => 'success',
             'file_type'   => 'binary',
-            'file_path'   => $file_path,
             'total_bytes' => $total_bytes,
             'content'     => ''
         ];
 
         if ($offset >= $total_bytes) {
-            $result['message'] = '起始位置已到文件末尾或超出文件大小';
+            $result['message'] = '起始偏移超出文件大小（共' . $total_bytes . '字节）';
+
+            unset($handle, $file_path, $offset, $length, $file_stat, $total_bytes);
             return $result;
         }
 
@@ -781,7 +1105,7 @@ class handler extends Factory
         $position  = $offset;
         $remaining = 0 === $length ? $total_bytes - $offset : min($length, $total_bytes - $offset);
 
-        while (0 < $remaining && !feof($handle)) {
+        while (0 < $remaining) {
             $chunk = fread($handle, min(8192, $remaining));
 
             if (false === $chunk || ('' === $chunk && !feof($handle))) {
@@ -794,15 +1118,15 @@ class handler extends Factory
 
             $remaining -= strlen($chunk);
 
-            foreach (str_split($chunk, 16) as $binary_line) {
-                $rows[]   = sprintf('%08X | %s', $position, implode(' ', str_split(strtoupper(bin2hex($binary_line)), 2)));
-                $position += strlen($binary_line);
+            foreach (str_split($chunk, 16) as $row) {
+                $rows[]   = sprintf('%08X | %s', $position, implode(' ', str_split(strtoupper(bin2hex($row)), 2)));
+                $position += strlen($row);
             }
         }
 
         $result['content'] = implode("\n", $rows);
 
-        unset($handle, $file_path, $offset, $length, $file_stat, $total_bytes, $rows, $position, $remaining, $chunk, $binary_line);
+        unset($handle, $file_path, $offset, $length, $file_stat, $total_bytes, $rows, $position, $remaining, $chunk, $row);
         return $result;
     }
 

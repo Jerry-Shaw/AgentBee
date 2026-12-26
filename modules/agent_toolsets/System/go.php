@@ -4,6 +4,7 @@
  * Agent System toolset for AgentBee core
  *
  * Copyright 2026 秋水之冰 <27206617@qq.com>
+ *  Copyright 蜂小秘
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -389,33 +390,42 @@ class go extends Factory
     /**
      * Placeholder — intercepted by procWorker, forwarded to main process.
      *
-     * @param string $file_path
-     * @param array  $read_range
-     * @param string $pattern
-     * @param array  $context_lines
-     * @param array  $image_options
+     * @param string          $file_path
+     * @param string|string[] $pattern
+     * @param array           $read_range
+     * @param bool            $regex
+     * @param int             $max_matches
+     * @param array           $context_lines
+     * @param bool            $line_numbers
+     * @param array           $image_options
      *
      * @return array
      */
     public function readFile(
         string $file_path,
+        mixed  $pattern = '',
         array  $read_range = [],
-        string $pattern = '',
+        bool   $regex = false,
+        int    $max_matches = 40,
         array  $context_lines = [3, 3],
+        bool   $line_numbers = true,
         array  $image_options = []
     ): array
     {
         $result = [
             'action'        => __FUNCTION__,
             'file_path'     => $file_path,
-            'read_range'    => $read_range,
             'pattern'       => $pattern,
+            'read_range'    => $read_range,
+            'regex'         => $regex,
+            'max_matches'   => $max_matches,
             'context_lines' => $context_lines,
+            'line_numbers'  => $line_numbers,
             'image_options' => $image_options,
             'handler'       => handler::class
         ];
 
-        unset($file_path, $read_range, $pattern, $context_lines, $image_options);
+        unset($file_path, $pattern, $read_range, $regex, $max_matches, $context_lines, $line_numbers, $image_options);
         return $result;
     }
 

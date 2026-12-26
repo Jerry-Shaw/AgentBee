@@ -80,8 +80,9 @@ final class core extends Factory
         $history = $this->context->getHistory($session_id, $worker_name, false);
 
         $params_tokens    = $this->calcTokenValue($llm_params + $llm_tools);
+        $params_tokens    += [] !== $llm_tools ? 64 : 0;
         $history_tokens   = $this->calcTokenValue($history);
-        $message_overhead = count($history) * 6;
+        $message_overhead = count($history) * 8;
 
         $raw_inputs = $params_tokens + $history_tokens + $message_overhead;
         $inputs     = (int)ceil($raw_inputs * 1.05) + 64;
@@ -263,7 +264,7 @@ final class core extends Factory
                 return $this->calcImageTokens($value['content']);
             }
 
-            $tokens = 2;
+            $tokens = 2 + count($value);
 
             foreach ($value as $key => $item) {
                 $tokens += (is_string($key) ? $this->calcTextTokens($key) : 0) + $this->calcTokenValue($item);
@@ -273,7 +274,13 @@ final class core extends Factory
             return $tokens;
         }
 
-        $tokens = is_string($value) ? $this->calcTextTokens($value) : 1;
+        if (is_string($value)) {
+            $tokens = $this->calcTextTokens($value);
+        } elseif (is_int($value) || is_float($value)) {
+            $tokens = 3;
+        } else {
+            $tokens = 2;
+        }
 
         unset($value);
         return $tokens;
@@ -290,20 +297,24 @@ final class core extends Factory
             return 0;
         }
 
-        $cjk = preg_match_all('/[\p{Han}\p{Hiragana}\p{Katakana}\p{Hangul}\x{3000}-\x{303F}\x{FF00}-\x{FFEF}]/u', $text);
+        $cjk = preg_match_all('/[\p{Han}\p{Hiragana}\p{Katakana}\p{Hangul}]/u', $text);
 
         if (false === $cjk) {
             return (int)ceil(strlen($text) / 2);
         }
 
-        $non_cjk = preg_replace('/[\p{Han}\p{Hiragana}\p{Katakana}\p{Hangul}\x{3000}-\x{303F}\x{FF00}-\x{FFEF}]/u', ' ', $text);
-        $space   = preg_match_all('/[ \t\r\n]/', $non_cjk);
-        $space   = false !== $space ? $space : 0;
-        $other   = max(0, mb_strlen($non_cjk, 'UTF-8') - $space);
+        $len   = mb_strlen($text, 'UTF-8');
+        $wide  = preg_match_all('/[\x{3000}-\x{303F}\x{FF00}-\x{FFEF}]/u', $text);
+        $wide  = false !== $wide ? $wide : 0;
+        $emoji = preg_match_all('/\p{Extended_Pictographic}/u', $text);
+        $emoji = false !== $emoji ? $emoji : 0;
+        $punct = preg_match_all('/[!-\/:-@\[-`{-~]/', $text);
+        $punct = false !== $punct ? $punct : 0;
+        $other = max(0, $len - $cjk - $wide - $emoji - $punct);
 
-        $tokens = (int)ceil($cjk * 1.0 + $other * 0.20 + $space * 0.10);
+        $tokens = (int)ceil($cjk * 1.35 + $wide * 1.0 + $emoji * 2.5 + $punct * 0.75 + $other * 0.25);
 
-        unset($text, $cjk, $non_cjk, $space, $other);
+        unset($text, $cjk, $len, $wide, $emoji, $punct, $other);
         return $tokens;
     }
 
@@ -317,19 +328,20 @@ final class core extends Factory
         $comma = strpos($image, ',');
 
         if (false === $comma || !str_starts_with($image, 'data:image/')) {
-            return 4096;
+            return 2048;
         }
 
-        $header = base64_decode(substr($image, $comma + 1, 131072), true);
+        $header = base64_decode(substr($image, $comma + 1, 262144), true);
         $size   = false !== $header ? getimagesizefromstring($header) : false;
 
         if (false === $size || 0 >= $size[0] || 0 >= $size[1]) {
-            return 4096;
+            return 2048;
         }
 
-        $tokens = max(1024, (int)ceil($size[0] / 32) * (int)ceil($size[1] / 32));
+        $patches = (int)ceil($size[0] / 28) * (int)ceil($size[1] / 28);
+        $tokens  = (int)max(258, $patches);
 
-        unset($image, $comma, $header, $size);
+        unset($image, $comma, $header, $size, $patches);
         return $tokens;
     }
 }

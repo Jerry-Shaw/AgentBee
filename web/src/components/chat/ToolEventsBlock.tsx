@@ -41,7 +41,7 @@ export function ToolEventsBlock({
     const flat = events.flatMap((event) => (event.calls?.length ? event.calls : [event]));
     const calls = flat.filter((event) => event.kind === 'tool_calls');
     const results = flat.filter((event) => event.kind === 'tool_result');
-    const paired: ToolRound[] = calls.map((call, index) => ({ key: `call-${call.id}-${index}`, call }));
+    const paired: ToolRound[] = calls.map((call) => ({ key: `call-${call.id}`, call }));
     const used = new Set<ToolEvent>();
 
     for (const round of paired) {
@@ -67,7 +67,7 @@ export function ToolEventsBlock({
     }
 
     results.forEach((result, index) => {
-      if (!used.has(result)) paired.push({ key: `result-${result.id}-${index}`, result });
+      if (!used.has(result)) paired.push({ key: `result-${result.id}`, result });
     });
     return paired;
   }, [events]);

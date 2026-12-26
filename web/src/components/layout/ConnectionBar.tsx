@@ -42,15 +42,6 @@ export function ConnectionBar({ onOpenLogin, onOpenSettings }: {
 
   return (
     <div className="flex flex-col gap-1.5 px-2 pb-2">
-      <div className="-mx-2 flex h-9 shrink-0 min-w-0 items-center gap-2 border-b border-line px-2">
-        <span
-          className="min-w-0 flex-1 overflow-x-auto whitespace-nowrap [scrollbar-width:none] font-mono text-2xs tabular-nums text-fg-faint"
-          title={wsUrl}
-        >
-          {wsUrl}
-        </span>
-        <span role="img" aria-label={statusLabel} title={statusLabel} className={cn('size-1.5 shrink-0 rounded-full', dotTone)} />
-      </div>
       <div className="flex items-center gap-1">
         <Button
           size="icon"
@@ -72,7 +63,7 @@ export function ConnectionBar({ onOpenLogin, onOpenSettings }: {
         </Button>
         <ThemeToggle />
         {connectionState === 'connected' ? (
-          <Button size="sm" variant="outline" className="ml-auto w-auto shrink-0 border-red-500/35 bg-red-500/5 px-3 text-[var(--state-error)] hover:bg-red-500/15 hover:text-[var(--state-error)]" onClick={() => agent.disconnect()}>
+          <Button size="sm" variant="outline" className="ml-auto w-auto shrink-0 border-red-500/35 bg-red-500/5 px-3 text-[var(--state-error)] hover:bg-red-500/15 hover:text-[var(--state-error)] active:bg-red-500/20 active:text-[var(--state-error)]" onClick={() => agent.disconnect()}>
             <LogOut size={13} />
             {t.disconnect}
           </Button>

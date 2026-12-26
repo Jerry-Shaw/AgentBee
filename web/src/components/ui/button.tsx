@@ -10,15 +10,15 @@ import { cn } from '../../lib/cn';
  * 主操作靠对比度而不是靠彩色。状态的黄/橙/绿只出现在圆点和文字上。
  */
 const buttonVariants = cva(
-  'inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-sm font-medium transition-colors duration-150 disabled:pointer-events-none disabled:opacity-45 [&_svg]:shrink-0',
+  'inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-sm font-medium transition-colors duration-150 active:scale-[0.97] disabled:pointer-events-none disabled:opacity-45 [&_svg]:shrink-0',
   {
     variants: {
       variant: {
-        primary: 'bg-primary text-primary-fg hover:opacity-90',
-        secondary: 'bg-card-muted text-fg hover:bg-card-active',
-        outline: 'border border-line bg-transparent text-fg hover:bg-card-muted',
-        ghost: 'bg-transparent text-fg-muted hover:bg-card-muted hover:text-fg',
-        danger: 'bg-transparent text-[var(--state-error)] hover:bg-[color-mix(in_srgb,var(--state-error)_14%,transparent)]',
+        primary: 'bg-primary text-primary-fg hover:opacity-90 active:opacity-80',
+        secondary: 'bg-card-muted text-fg hover:bg-card-active active:bg-card-active',
+        outline: 'border border-line bg-transparent text-fg hover:bg-card-muted active:bg-card-active',
+        ghost: 'bg-transparent text-fg-muted hover:bg-card-muted hover:text-fg active:bg-card-active',
+        danger: 'bg-transparent text-[var(--state-error)] hover:bg-[color-mix(in_srgb,var(--state-error)_14%,transparent)] active:bg-[color-mix(in_srgb,var(--state-error)_20%,transparent)]',
       },
       size: {
         sm: 'h-7 px-2.5 text-xs',

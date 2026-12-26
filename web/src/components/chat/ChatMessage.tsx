@@ -157,7 +157,7 @@ export function ChatMessage({
   const ended = message.role === 'assistant' && message.status !== 'loading'
     && !message.isRemoteHistory && !hasOutput;
   const stopped = message.role === 'assistant' && message.status === 'stopped';
-  const stoppedLabel = message.statusMessage?.trim() || t.generationStopped;
+  const stoppedLabel = message.statusMessage?.trim();
 
   const attachmentImages = useMemo<ChatImage[]>(() => (
     (message.attachments || [])
@@ -481,9 +481,11 @@ export function ChatMessage({
               <span className="text-2xs">{t.waitingForResponse}</span>
             </div>
           ) : ended ? (
-            <p className="text-xs text-fg-faint">
-              {stopped ? stoppedLabel : message.statusMessage?.trim() || t.noResponseEnded}
-            </p>
+            stoppedLabel ? (
+              <p className="text-xs text-fg-faint">{stoppedLabel}</p>
+            ) : (
+              <p className="text-xs text-fg-faint">{t.noResponseEnded}</p>
+            )
           ) : editing ? (
             <div className="grid min-w-0 grid-cols-1 gap-2">
               <textarea
@@ -530,7 +532,7 @@ export function ChatMessage({
             </p>
           ) : null}
 
-          {stopped && !ended ? (
+          {stopped && !ended && stoppedLabel ? (
             <p className="text-2xs text-fg-faint">{stoppedLabel}</p>
           ) : null}
         </div>

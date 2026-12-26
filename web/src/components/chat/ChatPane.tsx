@@ -91,7 +91,7 @@ export function ChatPane() {
     const merged = mergeToolOnlyMessages(mergeLocalAndMemoryMessages(slice, memoryRecords));
     return merged
       .filter((message) => message.isSubTalk !== 1 && !(message.role === 'system' && !message.isRemoteHistory))
-      .map((message) => ({ key: message.id, type: 'message', message }));
+      .map((message) => ({ key: message.messageId || message.id, type: 'message', message }));
   }, [conversationLocal, memoryRecords, visibleCount]);
 
   /**

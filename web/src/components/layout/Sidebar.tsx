@@ -109,16 +109,34 @@ export function Sidebar({
         />
       </nav>
 
-      <div className="h-9 shrink-0 border-b border-line px-1.5 border-t">
+      <div className="-mx-2 flex h-9 shrink-0 min-w-0 items-center gap-2 border-b border-line px-4">
+        <span
+          className="min-w-0 flex-1 overflow-x-auto whitespace-nowrap [scrollbar-width:none] font-mono text-2xs tabular-nums text-fg-faint"
+          title={useStore(agent.store, (state) => state.connectionUrl)}
+        >
+          {useStore(agent.store, (state) => state.connectionUrl)}
+        </span>
+        <span
+          role="img"
+          aria-label={useStore(agent.store, (state) => state.connectionState === 'connected' ? t.connected : t.notConnected)}
+          title={useStore(agent.store, (state) => state.connectionState === 'connected' ? t.connected : t.notConnected)}
+          className={cn(
+            'size-1.5 shrink-0 rounded-full',
+            useStore(agent.store, (state) => state.connectionState === 'connected') ? 'bg-state-done' : 'bg-orange-400',
+          )}
+        />
+      </div>
+
+      <div className="h-9 shrink-0 border-b border-line px-1.5">
         <button
           type="button"
           onClick={onOpenPlugins}
           aria-current={pluginsOpen ? 'page' : undefined}
           className={cn(
-            'relative flex h-full w-full items-center gap-2 rounded-sm px-2 text-left text-sm transition-colors',
+            'relative flex h-full w-full items-center gap-2 rounded-sm px-2 text-left text-sm transition-colors active:bg-card-active/60',
             pluginsOpen
-              ? 'bg-card-muted text-fg'
-              : 'text-fg-muted hover:bg-card-muted/60 hover:text-fg',
+              ? 'bg-card-muted text-fg active:bg-card-active'
+              : 'text-fg-muted hover:bg-card-muted/60 hover:text-fg active:bg-card-active/60',
           )}
         >
           {pluginsOpen ? (

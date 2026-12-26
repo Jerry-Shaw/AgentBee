@@ -14,6 +14,7 @@ interface SidebarProps {
   onOpenLogin: () => void;
   onOpenPlugins: () => void;
   onOpenSettings: () => void;
+  onOpenConnectionSettings: () => void;
   onCreateSession: () => void;
   onSelectSession: (sessionId: string) => void;
   onRenameSession: (sessionId: string, title: string) => void;
@@ -31,6 +32,7 @@ export function Sidebar({
   onOpenLogin,
   onOpenPlugins,
   onOpenSettings,
+  onOpenConnectionSettings,
   onCreateSession,
   onSelectSession,
   onRenameSession,
@@ -43,6 +45,9 @@ export function Sidebar({
   const activeSessionId = useStore(sessionStore.store, (state) => state.activeSessionId);
   const streamingSessionIds = useStore(agent.store, (state) => state.streamingSessionIds);
   const connected = useStore(agent.store, (state) => state.connected);
+  const connectionUrl = useStore(agent.store, (state) => state.connectionUrl);
+  const isConnected = useStore(agent.store, (state) => state.connectionState === 'connected');
+  const statusLabel = isConnected ? t.connected : t.notConnected;
   const sessionLoading = useStore(controller.store, (state) => state.sessionLoading);
   const plugins = useStore(pluginStore.store, (state) => state.plugins);
   const enabledPluginCount = plugins.filter((item) => item.enabled).length;
@@ -109,23 +114,24 @@ export function Sidebar({
         />
       </nav>
 
-      <div className="-mx-2 flex h-9 shrink-0 min-w-0 items-center gap-2 border-b border-line px-4">
+      <button
+        type="button"
+        onClick={onOpenConnectionSettings}
+        aria-label={`${t.wsSettings} · ${statusLabel} · ${connectionUrl}`}
+        title={`${t.wsSettings} · ${statusLabel}`}
+        className="flex h-9 w-full min-w-0 shrink-0 cursor-pointer items-center gap-2 border-b border-line px-2 text-left text-fg-faint transition-colors hover:bg-card-muted hover:text-fg focus-visible:outline-offset-[-2px] active:bg-card-active"
+      >
         <span
-          className="min-w-0 flex-1 overflow-x-auto whitespace-nowrap [scrollbar-width:none] font-mono text-2xs tabular-nums text-fg-faint"
-          title={useStore(agent.store, (state) => state.connectionUrl)}
+          className="min-w-0 flex-1 overflow-x-auto whitespace-nowrap [scrollbar-width:none] font-mono text-2xs tabular-nums"
+          title={`${t.wsSettings} · ${connectionUrl}`}
         >
-          {useStore(agent.store, (state) => state.connectionUrl)}
+          {connectionUrl || t.wsSettings}
         </span>
         <span
-          role="img"
-          aria-label={useStore(agent.store, (state) => state.connectionState === 'connected' ? t.connected : t.notConnected)}
-          title={useStore(agent.store, (state) => state.connectionState === 'connected' ? t.connected : t.notConnected)}
-          className={cn(
-            'size-1.5 shrink-0 rounded-full',
-            useStore(agent.store, (state) => state.connectionState === 'connected') ? 'bg-state-done' : 'bg-orange-400',
-          )}
+          aria-hidden="true"
+          className={cn('size-1.5 shrink-0 rounded-full', isConnected ? 'bg-state-done' : 'bg-orange-400')}
         />
-      </div>
+      </button>
 
       <div className="h-9 shrink-0 border-b border-line px-1.5">
         <button

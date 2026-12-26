@@ -155,6 +155,20 @@ body {
   outline: none;
 }
 
+/* 桌面输入栏与会话栏底部：不依赖主指针的 (hover: hover)，兼容触屏电脑外接鼠标。 */
+@media (width > 820px) {
+  :where(footer textarea + div button, aside > nav ~ button, aside > nav ~ div button):enabled:hover {
+    cursor: pointer;
+  }
+
+  :where(footer textarea + div button, aside > nav ~ button, aside > nav ~ div button):enabled:hover:not(:active) {
+    /* 沿用按钮前景色，保留反色主按钮、断开按钮的语义色和原有按压反馈。 */
+    box-shadow:
+      inset 0 0 0 1px color-mix(in srgb, currentColor 32%, transparent),
+      inset 0 0 0 2rem color-mix(in srgb, currentColor 14%, transparent);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

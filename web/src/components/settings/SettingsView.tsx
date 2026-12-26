@@ -27,7 +27,10 @@ import { Input } from '../ui/input';
 import { Switch } from '../ui/switch';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../ui/tabs';
 
-export function SettingsView() {
+export function SettingsView({ tab, onTabChange }: {
+  tab?: string;
+  onTabChange?: (tab: string) => void;
+}) {
   const t = useLabels();
   const { agent, controller } = getAppStores();
 
@@ -73,7 +76,7 @@ export function SettingsView() {
   return (
     <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-3 mobile:px-2.5">
       <div className="mx-auto grid w-full max-w-[46rem] gap-4 has-[#advanced-config-json]:min-h-full">
-        <Tabs defaultValue="appearance" className="grid min-w-0 gap-3 has-[#advanced-config-json]:grid-rows-[auto_1fr]">
+        <Tabs value={tab} onValueChange={onTabChange} defaultValue="appearance" className="grid min-w-0 gap-3 has-[#advanced-config-json]:grid-rows-[auto_1fr]">
           <TabsList className="sm:justify-self-start mobile:grid mobile:w-full mobile:grid-cols-2 mobile:bg-transparent mobile:p-0">
             <TabsTrigger value="appearance">
               <Palette size={13} />

@@ -40,6 +40,7 @@ export function App() {
 
   const [collapsed, setCollapsed] = useState(readSidebarCollapsed);
   const [view, setView] = useState<AppView>('chat');
+  const [settingsTab, setSettingsTab] = useState('appearance');
   const [loginOpen, setLoginOpen] = useState(false);
   const [loginRequired, setLoginRequired] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -183,13 +184,16 @@ export function App() {
     setView('plugins');
   }, [controller]);
 
-  const openSettings = useCallback(() => {
+  const openSettingsTab = useCallback((tab: 'appearance' | 'connection') => {
     // 设置页占满主卡片：右侧工作区先收掉，避免两套内容抢同一块地方。
     controller.closeSubAgentPanel();
     controller.closeFilePreview();
     plugins.closePluginDetail();
+    setSettingsTab(tab);
     setView('settings');
   }, [controller, plugins]);
+
+  const openSettings = useCallback(() => openSettingsTab('appearance'), [openSettingsTab]);
 
   const closeSubView = useCallback(() => {
     plugins.closePluginDetail();
@@ -244,6 +248,7 @@ export function App() {
             onOpenLogin={openLogin}
             onOpenPlugins={openPlugins}
             onOpenSettings={openSettings}
+            onOpenConnectionSettings={() => openSettingsTab('connection')}
             onCreateSession={createSession}
             onSelectSession={selectSession}
             onRenameSession={(sessionId, title) => controller.renameSession(sessionId, title)}
@@ -253,7 +258,7 @@ export function App() {
         pane={mobile ? undefined : <WorkspacePane view={view} />}
       >
         {view === 'settings' ? (
-          <SettingsView />
+          <SettingsView tab={settingsTab} onTabChange={setSettingsTab} />
         ) : view === 'plugins' ? (
           <PluginsView />
         ) : (

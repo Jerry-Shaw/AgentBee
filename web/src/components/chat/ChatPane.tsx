@@ -89,10 +89,26 @@ export function ChatPane() {
   const items = useMemo<ChatItem[]>(() => {
     const slice = conversationLocal.slice(Math.max(0, conversationLocal.length - visibleCount));
     const merged = mergeToolOnlyMessages(mergeLocalAndMemoryMessages(slice, memoryRecords));
+    // 合并后的 message.id 属于最后一条消息，追加工具或正文时会变。
+    // 只用首个工具的身份固定整组的 React 子树，不改业务 id，也不用同轮共享的 messageId。
+    const usedToolKeys = new Set<string>();
     return merged
       .filter((message) => message.isSubTalk !== 1 && !(message.role === 'system' && !message.isRemoteHistory))
-      .map((message) => ({ key: message.messageId || message.id, type: 'message', message }));
-  }, [conversationLocal, memoryRecords, visibleCount]);
+      .map((message): ChatItem => {
+        const first = message.toolEvents?.[0];
+        const tool = first?.calls?.[0] ?? first;
+        let key = message.id;
+        if (tool?.id) {
+          const groupKey = `tool-group:${JSON.stringify([activeSessionId, tool.kind, tool.id])}`;
+          // 若不同组复用了工具 ID，后续组仍用各自的消息 ID，避免重复 key。
+          if (!usedToolKeys.has(groupKey)) {
+            usedToolKeys.add(groupKey);
+            key = groupKey;
+          }
+        }
+        return { key, type: 'message', message };
+      });
+  }, [activeSessionId, conversationLocal, memoryRecords, visibleCount]);
 
   /**
    * 只在「末尾那条消息有变化」时变化。

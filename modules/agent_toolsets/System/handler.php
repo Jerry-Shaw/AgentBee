@@ -2706,21 +2706,17 @@ class handler extends Factory
     private function renameFile(string $from, string $to, string &$error = ''): bool
     {
         $error = '';
-        set_error_handler(static function (int $severity, string $message) use (&$error): bool
-        {
-            $error = $message;
-            return true;
-        });
 
         try {
             $ok = rename($from, $to);
-        } catch (\Throwable) {
-            $ok = false;
-        } finally {
-            restore_error_handler();
+        } catch (\Throwable $throwable) {
+            $ok    = false;
+            $error = $throwable->getMessage();
+
+            unset($throwable);
         }
 
-        unset($from, $to, $error, $severity, $message);
+        unset($from, $to);
         return $ok;
     }
 

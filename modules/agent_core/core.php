@@ -82,10 +82,10 @@ final class core extends Factory
         $params_tokens    = $this->calcTokenValue($llm_params + $llm_tools);
         $params_tokens    += [] !== $llm_tools ? 64 : 0;
         $history_tokens   = $this->calcTokenValue($history);
-        $message_overhead = count($history) * 8;
+        $message_overhead = count($history) * 4;
 
         $raw_inputs = $params_tokens + $history_tokens + $message_overhead;
-        $inputs     = (int)ceil($raw_inputs * 1.05) + 64;
+        $inputs     = $raw_inputs + 1024;
         $capacity   = $this->utils->config->agent_config['agent_llm']['model_ctx'] ?? 131072;
         $remaining  = (int)($capacity - $inputs);
 
@@ -264,13 +264,13 @@ final class core extends Factory
                 return $this->calcImageTokens($value['content']);
             }
 
-            $tokens = 2 + count($value);
+            $tokens = 2;
 
-            foreach ($value as $key => $item) {
-                $tokens += (is_string($key) ? $this->calcTextTokens($key) : 0) + $this->calcTokenValue($item);
+            foreach ($value as $item) {
+                $tokens += $this->calcTokenValue($item);
             }
 
-            unset($key, $item);
+            unset($item);
             return $tokens;
         }
 

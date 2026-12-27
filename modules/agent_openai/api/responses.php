@@ -242,12 +242,6 @@ class responses extends stream
                 break;
 
             case 'response.reasoning_text.delta':
-                if (isset($chunk['delta']) && '' !== $chunk['delta']) {
-                    $this->reasoning_content .= $chunk['delta'];
-                    $this->output('stream', 'think', $metadata, $chunk['delta']);
-                }
-                break;
-
             case 'response.reasoning_summary_text.delta':
                 if (isset($chunk['delta']) && '' !== $chunk['delta']) {
                     if ($this->core->utils->config->agent_config['agent_llm']['keep_reasons'] ?? false) {

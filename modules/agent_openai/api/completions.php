@@ -32,7 +32,6 @@ class completions extends stream
     public string $assistant_content = '';
     public string $reasoning_content = '';
 
-    public string $message_type  = 'content';
     public string $finish_reason = 'undefined';
 
     /**
@@ -189,7 +188,6 @@ class completions extends stream
         $this->tool_calls        = [];
         $this->reasoning_content = '';
         $this->assistant_content = '';
-        $this->message_type      = 'content';
         $this->finish_reason     = 'undefined';
 
         unset($key, $data, $finished, $metadata);
@@ -209,28 +207,17 @@ class completions extends stream
 
         $delta = $chunk['choices'][0]['delta'] ?? [];
 
-        if (isset($delta['content']) && '' !== $delta['content']) {
-            if ('<|channel>' === $delta['content']) {
-                $this->message_type = 'think';
-            } elseif ('<channel|>' === $delta['content']) {
-                $this->message_type = 'content';
-            } elseif ('content' === $this->message_type || 'thought' !== $delta['content'] || '' !== $this->reasoning_content) {
-                if ('content' === $this->message_type) {
-                    $this->assistant_content .= $delta['content'];
-                } elseif ('think' === $this->message_type) {
-                    $this->reasoning_content .= $delta['content'];
-                }
-            }
-
-            $this->output('stream', $this->message_type, $metadata, $delta['content']);
-        }
-
         if (isset($delta['reasoning_content']) && '' !== $delta['reasoning_content']) {
             if ($this->core->utils->config->agent_config['agent_llm']['keep_reasons'] ?? false) {
                 $this->reasoning_content .= $delta['reasoning_content'];
             }
 
             $this->output('stream', 'think', $metadata, $delta['reasoning_content']);
+        }
+
+        if (isset($delta['content']) && '' !== $delta['content']) {
+            $this->assistant_content .= $delta['content'];
+            $this->output('stream', 'content', $metadata, $delta['content']);
         }
 
         if (isset($delta['tool_calls']) && [] !== $delta['tool_calls']) {

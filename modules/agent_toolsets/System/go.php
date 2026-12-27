@@ -434,19 +434,21 @@ class go extends Factory
      *
      * @param string $file_path
      * @param array  $edits
+     * @param mixed  $verify
      *
      * @return array
      */
-    public function editFile(string $file_path, array $edits): array
+    public function editFile(string $file_path, array $edits, mixed $verify = true): array
     {
         $result = [
             'action'    => __FUNCTION__,
             'file_path' => $file_path,
             'edits'     => $edits,
+            'verify'    => $verify,
             'handler'   => handler::class
         ];
 
-        unset($file_path, $edits);
+        unset($file_path, $edits, $verify);
         return $result;
     }
 

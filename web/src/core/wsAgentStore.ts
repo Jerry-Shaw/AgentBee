@@ -196,7 +196,7 @@ export function createWsAgent(options: WsAgentOptions) {
   const turnSessionIds = new Map<string, string>();
   // 用户点击停止后，服务端 abort 回执可能晚于 end 到达；按会话记住要收尾的那一轮。
   const stopRequests = new Map<string, StopRequest>();
-  const noResponseTimers = new Map<string, number>();
+  let noResponseTimer: number | null = null;
   const pendingStreamUpdates = new Map<string, PendingStreamUpdate>();
   let streamFlushTimer: number | null = null;
   let autoRetryTimer: number | null = null;
@@ -251,6 +251,7 @@ export function createWsAgent(options: WsAgentOptions) {
       hasPendingTurns: pendingTurns.size > 0,
       streamingSessionIds: Array.from(ids),
     });
+    if (!pendingTurns.size) clearNoResponseTimer();
     reconnectWhenIdle();
   }
 
@@ -424,6 +425,7 @@ export function createWsAgent(options: WsAgentOptions) {
     const previous = socket;
     socket = null;
     clearConnectionTimer();
+    clearNoResponseTimer();
     groupsRequestSessionId = '';
     queuedGroupsSessionId = '';
     return previous;
@@ -911,7 +913,7 @@ export function createWsAgent(options: WsAgentOptions) {
   }
 
   function clearPendingTurns() {
-    clearAllNoResponseTimers();
+    clearNoResponseTimer();
     discardPendingStreamUpdates();
     const turns = Array.from(pendingTurns.values());
     pendingTurns.clear();
@@ -1112,6 +1114,7 @@ export function createWsAgent(options: WsAgentOptions) {
       });
       options.sink.touchSession(turn.session.id);
       options.scheduleCreateSession();
+      refreshNoResponseTimer();
       return;
     }
 
@@ -1267,7 +1270,7 @@ export function createWsAgent(options: WsAgentOptions) {
     }
     const turn = pendingTurns.get(resolvedMessageId);
     if (turn && msg && getMessageId(msg)) turn.replyAct = undefined;
-    startNoResponseTimer(resolvedMessageId);
+    refreshNoResponseTimer();
     return { session, assistant, messageId: resolvedMessageId };
   }
 
@@ -1438,10 +1441,10 @@ export function createWsAgent(options: WsAgentOptions) {
 
     toClear.forEach((id) => {
       liveMain.delete(id);
-      clearNoResponseTimer(id);
       removePendingTurn(id);
     });
     syncTurns();
+    if (pendingTurns.size) refreshNoResponseTimer();
     options.registerSession();
   }
 
@@ -1455,7 +1458,7 @@ export function createWsAgent(options: WsAgentOptions) {
     options.registerSession();
   }
 
-  function interruptTurn(messageId: string, statusMessage?: string) {
+  function interruptTurn(messageId: string) {
     const { session } = resolveTurnSession(messageId);
     if (session) {
       setUserSendStatus(session.id, messageId, 'failed');
@@ -1463,24 +1466,19 @@ export function createWsAgent(options: WsAgentOptions) {
         message.role === 'assistant' && message.messageId === messageId && message.status === 'loading'
       ));
       if (assistant && hasAssistantOutput(assistant)) {
-        // 已有产出：保留这半截回答，只收尾为 stopped；超时/断连提示交给系统事件。
+        // 已有产出：保留这半截回答，只收尾为 stopped；断连提示交给 onclose 系统事件。
         options.sink.updateMessages(session.id, (message) => (
           message.role === 'assistant' && message.messageId === messageId && message.status === 'loading'
             ? { ...message, status: 'stopped' }
             : message
         ));
       } else {
-        // 空气泡：直接删掉，避免单独渲染一条「等待超时 / 连接关闭」。
+        // 空气泡：直接删掉，避免单独渲染一条空壳。
         options.sink.removeMessages(session.id, (message) => (
           message.role === 'assistant' && message.messageId === messageId && !hasAssistantOutput(message)
         ));
       }
-      // 仅在有明确提示（如 responseTimeout）时写入系统事件，避免与 onclose 的断线日志重复。
-      if (statusMessage) {
-        options.addMessage('system', statusMessage, {}, session.id);
-      }
     }
-    clearNoResponseTimer(messageId);
     removePendingTurn(messageId);
   }
 
@@ -1548,11 +1546,11 @@ export function createWsAgent(options: WsAgentOptions) {
     });
 
     if (assistant.messageId) {
-      clearNoResponseTimer(assistant.messageId);
       removePendingTurn(assistant.messageId);
     }
     stopRequests.delete(session.id);
     syncTurns();
+    if (pendingTurns.size) refreshNoResponseTimer();
     options.sink.touchSession(session.id);
     options.registerSession();
   }
@@ -1569,7 +1567,6 @@ export function createWsAgent(options: WsAgentOptions) {
   function closeAssistantMessage(messageId: string | null) {
     flushPendingStreamUpdates(messageId);
     const { messageId: resolvedMessageId, session } = resolveTurnSession(messageId);
-    if (resolvedMessageId) clearNoResponseTimer(resolvedMessageId);
     if (!resolvedMessageId) return;
     if (!session) {
       removePendingTurn(resolvedMessageId);
@@ -1600,11 +1597,11 @@ export function createWsAgent(options: WsAgentOptions) {
     ));
     removePendingTurn(resolvedMessageId);
     syncTurns();
+    if (pendingTurns.size) refreshNoResponseTimer();
     options.registerSession();
   }
 
   function removeAssistantForMessage(sessionId: string, messageId: string) {
-    clearNoResponseTimer(messageId);
     removePendingTurn(messageId);
     syncTurns();
     options.sink.removeMessages(sessionId, (message) => (
@@ -1613,29 +1610,31 @@ export function createWsAgent(options: WsAgentOptions) {
     ));
   }
 
-  function startNoResponseTimer(messageId: string) {
-    clearNoResponseTimer(messageId);
-    const timerId = window.setTimeout(() => {
-      noResponseTimers.delete(messageId);
-      flushPendingStreamUpdates(messageId);
-      interruptTurn(messageId, getMessages().responseTimeout);
-      syncTurns();
-      options.registerSession();
+  function clearNoResponseTimer() {
+    if (noResponseTimer === null) return;
+    window.clearTimeout(noResponseTimer);
+    noResponseTimer = null;
+  }
+
+  /**
+   * 连接级静默提醒：只要还有在途轮次且连接可用，每次发送或收到任意流式活动时刷新。
+   * 满 5 分钟完全无下行活动后，仅写入一条只读系统提示（每段静默最多触发一次），
+   * 不中断轮次、不改气泡状态、不清理 pendingTurns。
+   */
+  function refreshNoResponseTimer() {
+    clearNoResponseTimer();
+    if (!pendingTurns.size || !canSendNow()) return;
+    noResponseTimer = window.setTimeout(() => {
+      noResponseTimer = null;
+      if (!pendingTurns.size || !canSendNow()) return;
+      const targetMessageId = getActiveSessionPendingMessageId() || getLatestPendingMessageId();
+      const targetSessionId = resolveTurnSession(targetMessageId).session?.id || '';
+      if (targetSessionId) {
+        options.addMessage('system', getMessages().responseTimeout, {}, targetSessionId);
+      } else {
+        options.addMessage('system', getMessages().responseTimeout, {});
+      }
     }, NO_RESPONSE_TIMEOUT_MS);
-
-    noResponseTimers.set(messageId, timerId);
-  }
-
-  function clearNoResponseTimer(messageId: string) {
-    const timerId = noResponseTimers.get(messageId);
-    if (timerId === undefined) return;
-    window.clearTimeout(timerId);
-    noResponseTimers.delete(messageId);
-  }
-
-  function clearAllNoResponseTimers() {
-    noResponseTimers.forEach((timerId) => window.clearTimeout(timerId));
-    noResponseTimers.clear();
   }
 
   function scheduleAutoReconnect(delay = getAutoReconnectDelay()) {

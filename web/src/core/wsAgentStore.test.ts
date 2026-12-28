@@ -2,8 +2,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ChatMessage, ChatSession } from '../protocol/types';
 import { createAppStores, startAppConnection } from '../app/appStores';
 import { getBasicSettings } from './chatController';
+import { getMessages } from './i18n';
 import { mergeLocalAndMemoryMessages } from './memoryHistory';
 import { clearToasts } from './toastStore';
+import { mergeToolOnlyMessages } from '../utils/mergeToolOnlyMessages';
 import {
   createWebSocketConnection,
   createWsAgent,
@@ -149,6 +151,7 @@ function setupAgent() {
     role: ChatMessage['role'],
     content: string,
     extra: Partial<ChatMessage> = {},
+    sessionId?: string,
   ) => {
     const message: ChatMessage = {
       id: `local-${nextId += 1}`,
@@ -157,7 +160,7 @@ function setupAgent() {
       time: '',
       ...extra,
     };
-    currentSession().messages.push(message);
+    (sessionId ? findSession(sessionId) : currentSession())?.messages.push(message);
     return message;
   });
   /**
@@ -672,7 +675,7 @@ describe('chat with the app stores', () => {
     expect(JSON.parse(socket.sent.at(-1)!).content.act).toBe('saveConfig');
   });
 
-  it('settles a partial reply on disconnect or if its end never arrives', () => {
+  it('emits a read-only reminder after 5 minutes of silence and settles partial replies on disconnect', () => {
     const { agent, sessions, sockets } = startApp();
     const socket = sockets[0];
     socket.open();
@@ -681,14 +684,20 @@ describe('chat with the app stores', () => {
     socket.emit({ type: 'content', sessionId: first.sessionId, messageId: first.messageId, data: 'Partial' });
     vi.advanceTimersByTime(5 * 60_000 + 50);
     expect(sessions.getActiveSession().messages).toContainEqual(expect.objectContaining({
-      messageId: first.messageId, content: 'Partial', status: 'stopped',
+      messageId: first.messageId, content: 'Partial', status: 'loading',
     }));
-    expect(agent.getState().hasPendingTurns).toBe(false);
+    expect(sessions.getActiveSession().messages).toContainEqual(expect.objectContaining({
+      role: 'system', content: getMessages().responseTimeout,
+    }));
+    expect(agent.getState().hasPendingTurns).toBe(true);
 
     agent.sendText('second');
     const second = JSON.parse(socket.sent.at(-1)!);
     socket.emit({ type: 'content', sessionId: second.sessionId, messageId: second.messageId, data: 'Interrupted' });
     socket.finishClose(1006);
+    expect(sessions.getActiveSession().messages).toContainEqual(expect.objectContaining({
+      messageId: first.messageId, content: 'Partial', status: 'stopped',
+    }));
     expect(sessions.getActiveSession().messages).toContainEqual(expect.objectContaining({
       messageId: second.messageId, content: 'Interrupted', status: 'stopped',
     }));
@@ -1534,5 +1543,140 @@ describe('Web 0.1.161 回归修复', () => {
     expect(systemContents.some((content) => content.includes('Connection closed. code=1006'))).toBe(true);
     expect(systemContents.some((content) => content.includes('WebSocket 连接已关闭。'))).toBe(false);
     expect(agent.getState().hasPendingTurns).toBe(false);
+  });
+});
+
+describe('global read-only silence reminder', () => {
+  function conversationMessages(messages: ChatMessage[]) {
+    return messages.filter((message) => (
+      message.isSubTalk !== 1 && !(message.role === 'system' && !message.isRemoteHistory)
+    ));
+  }
+
+  function timeoutReminders(messages: ChatMessage[]) {
+    return messages.filter((message) => (
+      message.role === 'system' && message.content === getMessages().responseTimeout
+    ));
+  }
+
+  it('keeps multi-step tool loops exceeding 5 minutes intact without splitting M1 from M2..M4', () => {
+    const { agent, assistantOf, emit, sendUserText, session } = setupAgent();
+    const m1 = sendUserText('run a long multi-step task');
+
+    // t = 10s: M1 streams think + tool_calls + tool_result
+    vi.advanceTimersByTime(10_000);
+    emit({ type: 'think', sessionId: session.id, messageId: m1, data: 'Thought 1' });
+    emit({ type: 'tool_calls', sessionId: session.id, messageId: m1, data: [{ id: 'c1', function: { name: 'Step1', arguments: '{}' } }] });
+    emit({ type: 'tool_result', sessionId: session.id, messageId: m1, data: { id: 'c1', name: 'Step1', content: 'ok-1' } });
+
+    // t = 3m: M2 streams think + tool_calls + tool_result
+    vi.advanceTimersByTime(2 * 60_000 + 50_000);
+    emit({ type: 'think', sessionId: session.id, messageId: 'M2', data: 'Thought 2' });
+    emit({ type: 'tool_calls', sessionId: session.id, messageId: 'M2', data: [{ id: 'c2', function: { name: 'Step2', arguments: '{}' } }] });
+    emit({ type: 'tool_result', sessionId: session.id, messageId: 'M2', data: { id: 'c2', name: 'Step2', content: 'ok-2' } });
+
+    // t = 4m30s: M3 streams think + tool_calls + tool_result
+    vi.advanceTimersByTime(1 * 60_000 + 30_000);
+    emit({ type: 'think', sessionId: session.id, messageId: 'M3', data: 'Thought 3' });
+    emit({ type: 'tool_calls', sessionId: session.id, messageId: 'M3', data: [{ id: 'c3', function: { name: 'Step3', arguments: '{}' } }] });
+    emit({ type: 'tool_result', sessionId: session.id, messageId: 'M3', data: { id: 'c3', name: 'Step3', content: 'ok-3' } });
+
+    // t = 5m40s (total > 5m since M1): M1 must still be loading with zero reminders
+    vi.advanceTimersByTime(1 * 60_000 + 10_000);
+    expect(timeoutReminders(session.messages)).toHaveLength(0);
+    expect(assistantOf(m1)?.status).toBe('loading');
+
+    // M4 streams think + content + end
+    emit({ type: 'think', sessionId: session.id, messageId: 'M4', data: 'Thought 4' });
+    emit({ type: 'content', sessionId: session.id, messageId: 'M4', data: 'All steps complete.' });
+    emit({ type: 'end', sessionId: session.id, messageId: 'M4' });
+
+    expect(timeoutReminders(session.messages)).toHaveLength(0);
+    expect(assistantOf(m1)?.status).toBe('done');
+    expect(assistantOf('M2')?.status).toBe('done');
+    expect(assistantOf('M3')?.status).toBe('done');
+    expect(assistantOf('M4')?.status).toBe('done');
+    expect(agent.getState().hasPendingTurns).toBe(false);
+
+    const merged = mergeToolOnlyMessages(conversationMessages(session.messages));
+    const mergedAssistants = merged.filter((message) => message.role === 'assistant');
+    expect(mergedAssistants).toHaveLength(1);
+    expect(mergedAssistants[0].content).toBe('All steps complete.');
+    expect(mergedAssistants[0].think).toContain('Thought 1');
+    expect(mergedAssistants[0].think).toContain('Thought 2');
+    expect(mergedAssistants[0].think).toContain('Thought 3');
+    expect(mergedAssistants[0].think).toContain('Thought 4');
+  });
+
+  it('emits a single read-only reminder after 5 minutes of complete silence and recovers cleanly when M2 arrives', () => {
+    const { agent, assistantOf, emit, sendUserText, session } = setupAgent();
+    const m1 = sendUserText('wait through silence');
+
+    emit({ type: 'think', sessionId: session.id, messageId: m1, data: 'Step 1' });
+    vi.advanceTimersByTime(50);
+    expect(assistantOf(m1)?.think).toBe('Step 1');
+
+    // 5 full minutes of complete silence
+    vi.advanceTimersByTime(5 * 60_000);
+    expect(timeoutReminders(session.messages)).toHaveLength(1);
+    expect(assistantOf(m1)?.status).toBe('loading');
+    expect(agent.getState().hasPendingTurns).toBe(true);
+
+    // Another 5 silent minutes must NOT emit a duplicate reminder
+    vi.advanceTimersByTime(5 * 60_000);
+    expect(timeoutReminders(session.messages)).toHaveLength(1);
+    expect(assistantOf(m1)?.status).toBe('loading');
+    expect(agent.getState().hasPendingTurns).toBe(true);
+
+    // Late recovery: M2 arrives with think + content + end
+    emit({ type: 'think', sessionId: session.id, messageId: 'M2', data: 'Step 2' });
+    emit({ type: 'content', sessionId: session.id, messageId: 'M2', data: 'Final' });
+    emit({ type: 'end', sessionId: session.id, messageId: 'M2' });
+
+    expect(assistantOf(m1)?.status).toBe('done');
+    expect(assistantOf('M2')?.status).toBe('done');
+    expect(agent.getState().hasPendingTurns).toBe(false);
+
+    const merged = mergeToolOnlyMessages(conversationMessages(session.messages));
+    const mergedAssistants = merged.filter((message) => message.role === 'assistant');
+    expect(mergedAssistants).toHaveLength(1);
+    expect(mergedAssistants[0].think).toBe('Step 1\n\nStep 2');
+    expect(mergedAssistants[0].content).toBe('Final');
+  });
+
+  it('preserves a queued turn on session B while session A streams for over 5 minutes', () => {
+    const { agent, assistantOf, createSession, emit, sendUserText, session: sessionA, switchTo } = setupAgent();
+    const turnA = sendUserText('long stream on session A');
+
+    const sessionB = createSession('session-2');
+    switchTo(sessionB.id);
+    const turnB = sendUserText('queued question on session B');
+    expect(assistantOf(turnB, sessionB.id)?.status).toBe('loading');
+
+    // Session A receives stream chunks every 2 minutes across 6 minutes while Session B stays silent
+    vi.advanceTimersByTime(2 * 60_000);
+    emit({ type: 'content', sessionId: sessionA.id, messageId: turnA, data: 'Part 1. ' });
+
+    vi.advanceTimersByTime(2 * 60_000);
+    emit({ type: 'content', sessionId: sessionA.id, messageId: turnA, data: 'Part 2. ' });
+
+    vi.advanceTimersByTime(2 * 60_000);
+    emit({ type: 'content', sessionId: sessionA.id, messageId: turnA, data: 'Part 3.' });
+    emit({ type: 'end', sessionId: sessionA.id, messageId: turnA });
+
+    expect(timeoutReminders(sessionA.messages)).toHaveLength(0);
+    expect(timeoutReminders(sessionB.messages)).toHaveLength(0);
+    expect(assistantOf(turnA, sessionA.id)).toMatchObject({ content: 'Part 1. Part 2. Part 3.', status: 'done' });
+    expect(assistantOf(turnB, sessionB.id)).toMatchObject({ content: '', status: 'loading' });
+    expect(agent.getState().hasPendingTurns).toBe(true);
+
+    // Session B now receives its stream and finishes normally
+    emit({ type: 'content', sessionId: sessionB.id, messageId: turnB, data: 'Answer for B' });
+    emit({ type: 'end', sessionId: sessionB.id, messageId: turnB });
+
+    expect(assistantOf(turnB, sessionB.id)).toMatchObject({ content: 'Answer for B', status: 'done' });
+    expect(agent.getState().hasPendingTurns).toBe(false);
+    expect(timeoutReminders(sessionA.messages)).toHaveLength(0);
+    expect(timeoutReminders(sessionB.messages)).toHaveLength(0);
   });
 });

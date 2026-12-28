@@ -2453,6 +2453,10 @@ class handler extends Factory
             return [0, 0, 'end=' . $end . '小于start=' . $start . '，区间内无行' . (null !== $edit['before'] && null !== $edit['after'] ? '（两锚点相邻）' : '')];
         }
 
+        if ($end > $total) {
+            $end = $total;
+        }
+
         unset($content, $index, $edit, $total, $marker, $error, $hit);
         return [$start, $end, ''];
     }

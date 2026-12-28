@@ -26,9 +26,12 @@ use Nervsys\Core\Factory;
 
 class handler extends Factory
 {
-    const MAX_EDIT_BYTES = 67108864; // 整体载入上限 64MB
+    const MAX_READ_LINE         = 16777216; // 单行读取上限 16MB
+    const MAX_EDIT_BYTES        = 67108864; // 整体载入上限 64MB
+    const EOL_SAMPLE_BYTES      = 65536;    // 行尾探测只读头部样本
+    const ENCODING_SAMPLE_BYTES = 65536;    // 编码探测只读头部样本
 
-    const EOL_SAMPLE_BYTES = 65536; // 行尾探测只读头部样本
+    const UTF16_BOMS = ['UTF-16LE' => "\xFF\xFE", 'UTF-16BE' => "\xFE\xFF"]; // 带BOM的UTF-16按文本读写
 
     const EDIT_OPS = ['write', 'write_base64', 'replace', 'insert_lines', 'replace_lines'];
 
@@ -97,9 +100,10 @@ class handler extends Factory
             return ['status' => 'error', 'error' => '文件读取失败：' . $file_path];
         }
 
-        // 只看文件头取样判定类型，扩展名不作数
+        $utf16 = $this->utf16Bom($sample);
+
         $type = '' === $agent_core->core->utils->getImageType($sample)
-            ? (!str_contains($sample, "\0") ? 'text' : 'binary')
+            ? ('' !== $utf16 || !str_contains($sample, "\0") ? 'text' : 'binary')
             : 'image';
 
         [$range, $opt, $error] = $this->normalizeReadArgs($payload_data, $type);
@@ -110,21 +114,40 @@ class handler extends Factory
 
         $payload_data['file_path'] = $file_path;
 
+        [$encoding, $eol] = ['', null];
+
         if ('text' === $type) {
             if (!rewind($handle)) {
                 return ['status' => 'error', 'error' => '文件定位失败：' . $file_path];
             }
 
+            $encoding = $this->detectEncoding($file_path);
+            $stream   = $handle;
+
+            if ('' !== $utf16) {
+                [$decoded, $eol, $error] = $this->utf16Stream($file_path, $utf16);
+
+                if (null === $decoded) {
+                    fclose($handle);
+
+                    return ['status' => 'error', 'error' => $error];
+                }
+
+                $stream = $decoded;
+            }
+
+            $opt['encoding'] = '' !== $utf16 ? 'UTF-8' : $encoding;
+
             $result = 0 > $range[0]
-                ? $this->readTextFileFromEnd($handle, $file_path, $range, $opt)
-                : $this->readTextFile($handle, $file_path, $range, $opt);
+                ? $this->readTextFileFromEnd($stream, $file_path, $range, $opt)
+                : $this->readTextFile($stream, $file_path, $range, $opt);
 
             if (
                 [] !== $opt['regexes']
                 && 0 === ($result['total_matches'] ?? -1)
                 && str_contains(implode('', $opt['patterns']), chr(92))
             ) {
-                $retried = $this->scanWithDoubledBackslashes($handle, $file_path, $range, $opt);
+                $retried = $this->scanWithDoubledBackslashes($stream, $file_path, $range, $opt);
 
                 if ([] !== $retried) {
                     $result = $retried;
@@ -132,6 +155,12 @@ class handler extends Factory
 
                 unset($retried);
             }
+
+            if ($stream !== $handle) {
+                fclose($stream);
+            }
+
+            unset($decoded);
         } elseif ('image' === $type) {
             $result = $this->readImage($payload_data, $agent_core, $handle);
         } else {
@@ -145,9 +174,9 @@ class handler extends Factory
         fclose($handle);
 
         $result += ['file_path' => $file_path];
-        $result += ('text' === ($result['file_type'] ?? '')) ? $this->textMeta($file_path) : [];
+        $result += ('text' === ($result['file_type'] ?? '')) ? $this->textMeta($file_path, $encoding, $eol) : [];
 
-        unset($payload_data, $agent_core, $file_path, $handle, $sample, $type, $range, $opt, $error);
+        unset($payload_data, $agent_core, $file_path, $handle, $sample, $type, $utf16, $range, $opt, $error, $encoding, $eol, $stream);
         return $result;
     }
 
@@ -214,6 +243,7 @@ class handler extends Factory
             }
 
             $encoding = $exists ? $this->detectEncoding($file_path) : 'UTF-8';
+            $bom      = '';
             $results  = [];
             $inferred = [];
             $total    = 0;
@@ -237,7 +267,7 @@ class handler extends Factory
             }
 
             if (!$byte_edit && 'UTF-8' !== $encoding && '' !== $source) {
-                [$utf8, $error] = $this->utf8Snapshot($source, $encoding);
+                [$utf8, $bom, $error] = $this->utf8Snapshot($source, $encoding);
 
                 if ('' !== $error) {
                     return ['status' => 'error', 'error' => $error];
@@ -306,6 +336,10 @@ class handler extends Factory
                     return ['status' => 'error', 'error' => '编辑结果转回 ' . $encoding . ' 失败，目标文件未改：' . $file_path];
                 }
 
+                if ('' !== $bom) {
+                    $packed = $bom . $packed;
+                }
+
                 $temp_path = $this->tempPath($file_dir, $temp_error);
 
                 if (false === $temp_path) {
@@ -359,7 +393,7 @@ class handler extends Factory
                 $result['message'] = implode('；', $notes);
             }
 
-            unset($payload_data, $agent_core, $caveats, $temp_error, $rename_error, $edits, $error, $verify, $file_path, $exists, $file_dir, $file_perms, $unreadable, $readonly, $source, $encoding, $results, $inferred, $total, $byte_edit, $write_error, $binary_only, $index, $edit, $bytes_written, $notes);
+            unset($payload_data, $agent_core, $caveats, $temp_error, $rename_error, $edits, $error, $verify, $file_path, $exists, $file_dir, $file_perms, $unreadable, $readonly, $source, $encoding, $bom, $results, $inferred, $total, $byte_edit, $write_error, $binary_only, $index, $edit, $bytes_written, $notes);
             return $result;
         } catch (\Throwable $throwable) {
             return ['status' => 'error', 'error' => '文件编辑失败：' . $throwable->getMessage()];
@@ -605,6 +639,10 @@ class handler extends Factory
 
         $return_data = $this->renderTextResult($scanned, $total_lines, $opt);
 
+        if ('' !== $fatal_error) {
+            $return_data['message'] = ('' !== ($return_data['message'] ?? '') ? $return_data['message'] . '；' : '') . '已截断：' . $fatal_error;
+        }
+
         unset($handle, $file_path, $range, $opt, $fatal_error, $start, $end, $scanned, $total_lines);
         return $return_data;
     }
@@ -707,6 +745,10 @@ class handler extends Factory
 
         $return_data = $this->renderTextResult($scanned, $total_lines, $opt);
 
+        if ('' !== $fatal_error) {
+            $return_data['message'] = ('' !== ($return_data['message'] ?? '') ? $return_data['message'] . '；' : '') . '已截断：' . $fatal_error;
+        }
+
         unset($handle, $file_path, $range, $opt, $offsets, $offset, $result, $total_lines, $start, $available, $end, $fatal_error, $scanned);
         return $return_data;
     }
@@ -734,7 +776,7 @@ class handler extends Factory
         $hits      = array_fill_keys($opt['patterns'], 0);
 
         while ($total < $end) {
-            $result = $this->readTextLine($handle, true);
+            $result = $this->readTextLine($handle, true, false, $opt['encoding']);
 
             if (false === $result['line']) {
                 if ('' !== $result['error']) {
@@ -987,15 +1029,16 @@ class handler extends Factory
     }
 
     /**
-     * @param      $handle
-     * @param bool $tolerant
-     * @param bool $raw //Skip encoding checks when indexing byte offsets.
+     * @param        $handle
+     * @param bool   $tolerant
+     * @param bool   $raw
+     * @param string $encoding
      *
      * @return array
      */
-    private function readTextLine($handle, bool $tolerant = false, bool $raw = false): array
+    private function readTextLine($handle, bool $tolerant = false, bool $raw = false, string $encoding = ''): array
     {
-        $bytes = 16777216; // max line bytes 16MB
+        $bytes = self::MAX_READ_LINE;
         $line  = fgets($handle, $bytes + 3);
 
         if (false === $line) {
@@ -1010,14 +1053,22 @@ class handler extends Factory
         }
 
         if ($tolerant) {
-            try {
-                $detected = mb_check_encoding($line, 'UTF-8') ? 'UTF-8' : mb_detect_encoding($line, ['GB18030', 'BIG-5', 'ASCII'], true);
-                $line     = iconv($detected ?: 'UTF-8', 'UTF-8//IGNORE', $line);
+            $converted = '' !== $encoding && !in_array($encoding, ['UTF-8', 'UNKNOWN'], true)
+                ? $this->toUtf8($line, $encoding)
+                : '';
 
-                if (false === $line || '' === $line) {
-                    throw new \RuntimeException('文本编码转换失败');
+            if ('' !== $converted) {
+                $line = $converted;
+            } else {
+                try {
+                    $detected = mb_check_encoding($line, 'UTF-8') ? 'UTF-8' : mb_detect_encoding($line, ['GB18030', 'BIG-5', 'ASCII'], true);
+                    $line     = iconv($detected ?: 'UTF-8', 'UTF-8//IGNORE', $line);
+                } catch (\Throwable) {
+                    return ['line' => false, 'error' => '文本编码转换失败'];
                 }
-            } catch (\Throwable) {
+            }
+
+            if ('' === $line) {
                 return ['line' => false, 'error' => '文本编码转换失败'];
             }
         } elseif (!$raw && (!mb_check_encoding($line, 'UTF-8') || str_contains($line, "\0"))) {
@@ -1035,7 +1086,7 @@ class handler extends Factory
             $line = $body . "\n";
         }
 
-        unset($handle, $tolerant, $bytes, $line_length, $ending_length, $detected, $body);
+        unset($handle, $tolerant, $raw, $bytes, $line_length, $ending_length, $detected, $converted, $encoding, $body);
         return ['line' => $line, 'error' => ''];
     }
 
@@ -2785,47 +2836,50 @@ class handler extends Factory
             return '';
         }
 
-        try {
-            $handle = fopen($source, 'rb');
-        } catch (\Throwable) {
-            $handle = false;
-        }
+        $result = $this->pickEol($this->readSample($source, self::EOL_SAMPLE_BYTES));
 
-        if (false === $handle) {
-            return '';
-        }
-
-        try {
-            $sample = fread($handle, self::EOL_SAMPLE_BYTES);
-        } catch (\Throwable) {
-            $sample = false;
-        } finally {
-            fclose($handle);
-        }
-
-        $result = $this->pickEol(false === $sample ? '' : $sample);
-
-        unset($source, $handle, $sample);
+        unset($source);
         return $result;
     }
 
     /**
-     * @param string $path
+     * @param string      $path
+     * @param string      $encoding
+     * @param string|null $eol
      *
      * @return array
      */
-    private function textMeta(string $path): array
+    private function textMeta(string $path, string $encoding = '', ?string $eol = null): array
     {
-        $eol = $this->detectEol($path);
-
         $meta = [
-            'encoding'    => $this->detectEncoding($path),
-            'line_ending' => "\r\n" === $eol ? 'crlf' : ("\n" === $eol ? 'lf' : 'none'),
+            'encoding'    => '' !== $encoding ? $encoding : $this->detectEncoding($path),
+            'line_ending' => null !== $eol ? $eol : $this->describeEol($this->readSample($path, self::EOL_SAMPLE_BYTES)),
             'bom'         => $this->hasBom($path),
         ];
 
-        unset($path, $eol);
+        unset($path, $encoding, $eol);
         return $meta;
+    }
+
+    /**
+     * @param string $sample
+     *
+     * @return string
+     */
+    private function describeEol(string $sample): string
+    {
+        $lf   = substr_count($sample, "\n");
+        $crlf = substr_count($sample, "\r\n");
+
+        $result = match (true) {
+            0 === $lf => 'none',
+            0 === $crlf => 'lf',
+            $crlf === $lf => 'crlf',
+            default => 'mixed',
+        };
+
+        unset($sample, $lf, $crlf);
+        return $result;
     }
 
     /**
@@ -2835,36 +2889,118 @@ class handler extends Factory
      */
     private function detectEncoding(string $path): string
     {
+        $sample = $this->readSample($path, self::ENCODING_SAMPLE_BYTES);
+        $utf16  = $this->utf16Bom($sample);
+
+        if ('' !== $utf16) {
+            unset($path, $sample);
+
+            return $utf16;
+        }
+
+        $result = '' === $sample || mb_check_encoding($sample, 'UTF-8')
+            ? 'UTF-8'
+            : (mb_detect_encoding($sample, ['GB18030', 'BIG-5'], true) ?: 'UNKNOWN');
+
+        unset($path, $sample, $utf16);
+        return $result;
+    }
+
+    /**
+     * @param string $sample
+     *
+     * @return string
+     */
+    private function utf16Bom(string $sample): string
+    {
+        $result = '';
+
+        foreach (self::UTF16_BOMS as $encoding => $bom) {
+            if (str_starts_with($sample, $bom)) {
+                $result = $encoding;
+                break;
+            }
+        }
+
+        unset($sample, $encoding, $bom);
+        return $result;
+    }
+
+    /**
+     * @param string $path
+     * @param string $encoding
+     *
+     * @return array
+     */
+    private function utf16Stream(string $path, string $encoding): array
+    {
+        $size = $this->fileSize($path);
+
+        if (false === $size) {
+            return [null, '', '无法读取文件大小：' . $path];
+        }
+
+        if (self::MAX_EDIT_BYTES < $size) {
+            return [null, '', 'UTF-16文件' . $this->humanSize($size) . '超过64MB，无法整体转码读取，请先转为UTF-8：' . $path];
+        }
+
         try {
-            $handle = fopen($path, 'rb');
+            $raw = file_get_contents($path);
         } catch (\Throwable) {
-            $handle = false;
+            $raw = false;
         }
 
-        if (false === $handle) {
-            return 'UTF-8';
+        if (false === $raw) {
+            return [null, '', '无法读取UTF-16文件：' . $path];
         }
+
+        $utf8 = mb_convert_encoding(substr($raw, 2), 'UTF-8', $encoding);
+
+        if (false === $utf8) {
+            return [null, '', 'UTF-16文件按' . $encoding . '转UTF-8失败：' . $path];
+        }
+
+        $eol = $this->describeEol($utf8);
 
         try {
-            $sample = fread($handle, 65536);
+            $stream = fopen('php://temp', 'r+b');
         } catch (\Throwable) {
-            $sample = false;
-        } finally {
-            fclose($handle);
+            $stream = false;
         }
 
-        if (false === $sample) {
-            $sample = '';
+        if (false === $stream || !$this->writeAll($stream, $utf8) || !rewind($stream)) {
+            if (false !== $stream) {
+                fclose($stream);
+            }
+
+            unset($path, $encoding, $size, $raw, $utf8, $eol, $stream);
+
+            return [null, '', '无法写入UTF-16转码缓冲区'];
         }
 
-        if ('' === $sample || mb_check_encoding($sample, 'UTF-8')) {
-            return 'UTF-8';
+        unset($path, $encoding, $size, $raw, $utf8);
+        return [$stream, $eol, ''];
+    }
+
+    /**
+     * @param string $text
+     * @param string $enc
+     *
+     * @return string
+     */
+    private function toUtf8(string $text, string $enc): string
+    {
+        if ('' === $text || !mb_check_encoding($text, $enc)) {
+            unset($text, $enc);
+
+            return '';
         }
 
-        $detected = mb_detect_encoding($sample, ['GB18030', 'BIG-5'], true);
+        $utf8   = mb_convert_encoding($text, 'UTF-8', $enc);
+        $result = false === $utf8 ? '' : $utf8;
 
-        unset($path, $handle, $sample);
-        return $detected ?: 'UNKNOWN';
+        unset($text, $enc, $utf8);
+        return $result;
     }
 
     /**
@@ -2874,6 +3010,24 @@ class handler extends Factory
      */
     private function hasBom(string $path): bool
     {
+        $head = $this->readSample($path, 3);
+
+        $result = "\xEF\xBB\xBF" === $head
+            || str_starts_with($head, "\xFF\xFE")
+            || str_starts_with($head, "\xFE\xFF");
+
+        unset($path, $head);
+        return $result;
+    }
+
+    /**
+     * @param string $path
+     * @param int    $bytes
+     *
+     * @return string
+     */
+    private function readSample(string $path, int $bytes): string
+    {
         try {
             $handle = fopen($path, 'rb');
         } catch (\Throwable) {
@@ -2881,21 +3035,21 @@ class handler extends Factory
         }
 
         if (false === $handle) {
-            return false;
+            unset($path, $bytes);
+
+            return '';
         }
 
         try {
-            $head = fread($handle, 3);
+            $sample = fread($handle, $bytes);
         } catch (\Throwable) {
-            $head = false;
+            $sample = false;
         } finally {
             fclose($handle);
         }
 
-        $result = "\xEF\xBB\xBF" === $head;
-
-        unset($path, $handle, $head);
-        return $result;
+        unset($path, $handle, $bytes);
+        return false === $sample ? '' : $sample;
     }
 
     /**
@@ -2913,21 +3067,29 @@ class handler extends Factory
         }
 
         if (false === $raw) {
-            return ['', '无法读取源文件用于编码转换：' . $path];
+            return ['', '', '无法读取源文件用于编码转换：' . $path];
         }
 
         $utf8 = mb_convert_encoding($raw, 'UTF-8', $enc);
 
         if (false === $utf8) {
-            return ['', '文件按 ' . $enc . ' 转UTF-8失败：' . $path];
+            return ['', '', '文件按 ' . $enc . ' 转UTF-8失败：' . $path];
         }
 
         if (mb_convert_encoding($utf8, $enc, 'UTF-8') !== $raw) {
-            return ['', '文件编码 ' . $enc . ' 往返不可逆，拒编辑以免损坏原文：' . $path];
+            return ['', '', '文件编码 ' . $enc . ' 往返不可逆，拒编辑以免损坏原文：' . $path];
+        }
+
+        $bom = isset(self::UTF16_BOMS[$enc]) && str_starts_with($utf8, "\xEF\xBB\xBF")
+            ? self::UTF16_BOMS[$enc]
+            : '';
+
+        if ('' !== $bom) {
+            $utf8 = substr($utf8, 3);
         }
 
         unset($path, $enc, $raw);
-        return [$utf8, ''];
+        return [$utf8, $bom, ''];
     }
 
     /**

@@ -109,17 +109,17 @@ class skills
                 'type'     => 'function',
                 'function' => [
                     'name'        => 'readFile',
-                    'description' => '读取或搜索单个文件内容，自动识别文本、图片、二进制。文本返回content、total_lines及encoding/line_ending/bom；图片载入视觉上下文；二进制返回十六进制content、total_bytes与bytes_read。搜索不分大小写，命中行前缀>>。',
+                    'description' => '读取或搜索文件内容；文本返回content、total_lines、encoding、line_ending、bom；二进制返回十六进制content、total_bytes、bytes_read；图片载入视觉上下文。',
                     'parameters'  => [
                         'type'       => 'object',
                         'properties' => [
-                            'file_path'     => ['type' => 'string', 'description' => '本地文件路径。'],
-                            'pattern'       => ['type' => ['string', 'array'], 'default' => '', 'description' => '匹配内容，字符串或字符串数组（任一命中，建议控制数量以免内存溢出）；不分大小写；空=只读不搜。仅文本生效。'],
-                            'read_range'    => ['type' => 'array', 'items' => ['type' => 'integer'], 'default' => [], 'description' => '文本[起始行,结束行]，行号从1起、0到末尾，[-N,行数]从末尾倒数；二进制[字节偏移,字节数]；[]＝全文。图片忽略。'],
+                            'file_path'     => ['type' => 'string', 'description' => '文件路径。'],
+                            'pattern'       => ['type' => ['string', 'array'], 'default' => '', 'description' => '搜索内容，不分大小写，字符串或字符串数组（任一命中，建议控制元素数量以免内存溢出）；命中行前缀>>，空为只读不搜。仅文本生效。'],
+                            'read_range'    => ['type' => 'array', 'items' => ['type' => 'integer'], 'default' => [], 'description' => '文本：[起始行,结束行]（行号从1起，0为末尾，支持[-N,行数]：从末尾倒数行号读取指定行数）；二进制：[字节偏移,字节数]（偏移从0起，读取指定字节数，0为读至末尾）；[]为读取全文；图片忽略。'],
                             'regex'         => ['type' => 'boolean', 'default' => false, 'description' => 'pattern按正则解析，仅文本生效；JSON里反斜杠须双写。'],
-                            'max_matches'   => ['type' => 'integer', 'default' => 40, 'minimum' => 1, 'maximum' => 200, 'description' => '最多返回几处命中，上下文行不计入，仅文本生效。建议控制数量以免内存溢出。'],
+                            'max_matches'   => ['type' => 'integer', 'default' => 40, 'minimum' => 1, 'maximum' => 200, 'description' => '最多返回的命中数量，上下文行不计，仅文本生效。建议控制返回数量以免内存溢出。'],
                             'context_lines' => ['type' => 'array', 'items' => ['type' => 'integer'], 'default' => [3, 3], 'description' => '命中行上下文[前,后]行数，仅文本搜索生效。'],
-                            'line_numbers'  => ['type' => 'boolean', 'default' => true, 'description' => '每行前加"N: "行号，仅文本生效。editFile按行改动靠它，改前勿关。'],
+                            'line_numbers'  => ['type' => 'boolean', 'default' => true, 'description' => '每行前加"N: "行号，仅文本生效。editFile按行修改的参考。'],
                             'image_options' => [
                                 'type'        => 'object',
                                 'default'     => [],
@@ -142,15 +142,15 @@ class skills
                 'type'     => 'function',
                 'function' => [
                     'name'        => 'editFile',
-                    'description' => '创建、覆写或编辑文件。任一项编辑失败则整体不提交，write与write_base64覆写时建议先备份。文本按原编码与原行尾读写。返回file_path、bytes_written及逐项edits结果；全为write_base64时附total_bytes，掺文本编辑则附total_lines与encoding。',
+                    'description' => '创建、覆写或编辑文件。write与write_base64覆写或清空时建议先备份。文本按原编码与原行尾读写。返回file_path、bytes_written及逐项edits结果；全为write_base64时附total_bytes，掺文本编辑则附total_lines与encoding。',
                     'parameters'  => [
                         'type'       => 'object',
                         'properties' => [
-                            'file_path' => ['type' => 'string', 'description' => '目标路径。文件不存在时首项须为write或write_base64，父目录自动创建。'],
+                            'file_path' => ['type' => 'string', 'description' => '目标路径。自动创建父目录，文件不存在时首项须为write或write_base64。'],
                             'edits'     => [
                                 'type'        => 'array',
                                 'minItems'    => 1,
-                                'description' => '按顺序执行，任一项失败整体不提交。每项只认确定字段：write/write_base64用new、append；replace用old、new、count、regex、ignore_case、start、end；insert_lines用new、line、before、after、anchor；replace_lines用new、start、end、before、after、anchor。缺op时按字段推断：old→replace，line→insert_lines，start或end→replace_lines，append=true→write。行号从1起，负数从末尾倒数；后一项以前一项结果为基准。文本须为无NUL的UTF-8。写入行尾跟随原文件。replace与行编辑有64MB载入上限。UNKNOWN编码只放行write、write_base64及纯ASCII的new与old。',
+                                'description' => '按顺序执行（任一项失败整体不提交）；每项仅认括号内字段：write/write_base64（new、append）；replace（old、new、count、regex、ignore_case、start、end）；insert_lines（new、line、before、after、anchor）；replace_lines（new、start、end、before、after、anchor）；行号从1起、负数从末尾倒数；后项以前项结果为基准。',
                                 'items'       => [
                                     'type'                 => 'object',
                                     'additionalProperties' => false,

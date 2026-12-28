@@ -1,7 +1,7 @@
 {
   "name": "System",
   "author": "秋水之冰、蜂小秘",
-  "version": "4.2.0",
+  "version": "4.2.2",
   "description": "系统级工具：执行命令，文件/目录操作（读取、编辑、复制、删除、列目录），清理上下文，加载技能等。",
   "entry": "go.php",
   "repo": "",

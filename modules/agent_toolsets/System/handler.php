@@ -166,7 +166,7 @@ class handler extends Factory
 
             unset($decoded, $profile);
         } elseif ('image' === $type) {
-            $result = $this->readImage($payload_data, $agent_core, $handle);
+            $result = $this->readImageFile($payload_data, $agent_core, $handle);
         } else {
             if ([] !== $opt['patterns']) {
                 return ['status' => 'error', 'error' => '二进制文件不支持pattern搜索'];
@@ -413,69 +413,382 @@ class handler extends Factory
     }
 
     /**
-     * @param string $sample
+     * @param string $path
+     * @param int    $bytes
      *
-     * @return array
+     * @return string
      */
-    private function probeSample(string $sample): array
+    private function readSample(string $path, int $bytes): string
     {
-        $utf16    = $this->utf16Bom($sample);
-        $encoding = 'UTF-8';
-
-        if ('' !== $utf16) {
-            $encoding = $utf16;
-        } elseif ('' !== $sample && !mb_check_encoding($sample, 'UTF-8')) {
-            $encoding = mb_detect_encoding($sample, ['GB18030', 'BIG-5'], true) ?: 'UNKNOWN';
+        try {
+            $handle = fopen($path, 'rb');
+        } catch (\Throwable) {
+            $handle = false;
         }
 
-        $bom = str_starts_with($sample, "\xEF\xBB\xBF") || '' !== $utf16;
+        if (false === $handle) {
+            unset($path, $bytes);
 
-        $result = [
-            'encoding'    => $encoding,
-            'line_ending' => $this->describeEol($sample),
-            'bom'         => $bom
-        ];
+            return '';
+        }
 
-        unset($sample, $utf16, $encoding, $bom);
-        return $result;
+        try {
+            $sample = fread($handle, $bytes);
+        } catch (\Throwable) {
+            $sample = false;
+        } finally {
+            fclose($handle);
+        }
+
+        unset($path, $handle, $bytes);
+        return false === $sample ? '' : $sample;
     }
 
     /**
+     * @param        $handle
+     * @param bool   $tolerant
+     * @param bool   $raw
      * @param string $encoding
-     * @param string $line_ending
-     * @param bool   $bom
      *
      * @return array
      */
-    private function textMetaFromProfile(string $encoding, string $line_ending, bool $bom): array
+    private function readTextLine($handle, bool $tolerant = false, bool $raw = false, string $encoding = ''): array
     {
+        $bytes = self::MAX_READ_LINE;
+        $line  = fgets($handle, $bytes + 3);
+
+        if (false === $line) {
+            return ['line' => false, 'error' => feof($handle) ? '' : '文本文件读取失败'];
+        }
+
+        $line_length   = strlen($line);
+        $ending_length = str_ends_with($line, "\r\n") ? 2 : (str_ends_with($line, "\n") ? 1 : 0);
+
+        if ($bytes < $line_length - $ending_length || (0 === $ending_length && $bytes + 2 === $line_length)) {
+            return ['line' => false, 'error' => '单行长度超过16MB限制'];
+        }
+
+        if ($tolerant) {
+            $converted = '' !== $encoding && !in_array($encoding, ['UTF-8', 'UNKNOWN'], true)
+                ? $this->toUtf8($line, $encoding)
+                : '';
+
+            if ('' !== $converted) {
+                $line = $converted;
+            } else {
+                try {
+                    $detected = mb_check_encoding($line, 'UTF-8') ? 'UTF-8' : mb_detect_encoding($line, ['GB18030', 'BIG-5', 'ASCII'], true);
+                    $line     = iconv($detected ?: 'UTF-8', 'UTF-8//IGNORE', $line);
+                } catch (\Throwable $throwable) {
+                    return ['line' => false, 'error' => '文本编码转换失败：' . $throwable->getMessage()];
+                }
+            }
+
+            if ('' === $line) {
+                return ['line' => false, 'error' => '文本编码转换失败'];
+            }
+        } elseif (!$raw && (!mb_check_encoding($line, 'UTF-8') || str_contains($line, "\0"))) {
+            return ['line' => false, 'error' => '仅支持不含NUL的UTF-8文本'];
+        }
+
+        $body = 0 < $ending_length ? substr($line, 0, -$ending_length) : $line;
+
+        if ($tolerant && str_contains($body, "\r")) {
+            $body = str_replace("\r", ' ', $body);
+            $line = $body . "\n";
+        } elseif (!$raw && str_contains($body, "\r")) {
+            return ['line' => false, 'error' => '换行仅支持LF或CRLF'];
+        } elseif (2 === $ending_length) {
+            $line = $body . "\n";
+        }
+
+        unset($handle, $tolerant, $raw, $bytes, $line_length, $ending_length, $detected, $converted, $encoding, $body);
+        return ['line' => $line, 'error' => ''];
+    }
+
+    /**
+     * @param        $handle
+     * @param string $file_path
+     * @param array  $range
+     * @param array  $opt
+     *
+     * @return array|string[]
+     */
+    private function readTextFile($handle, string $file_path, array $range, array $opt): array
+    {
+        $fatal_error = '';
+        $start       = $range[0];
+        $end         = 0 === $range[1] ? PHP_INT_MAX : $range[1];
+        $scanned     = $this->scanTextStream($handle, $start, $end, $opt, $fatal_error);
+
+        if ('' !== $fatal_error && [] === $scanned['output']) {
+            return ['status' => 'error', 'error' => $fatal_error];
+        }
+
+        $total_lines = $scanned['scanned_to'];
+
+        if (!$scanned['eof'] && '' === $fatal_error) {
+            $rest = $this->countRemainingLines($handle);
+
+            if (0 > $rest) {
+                return ['status' => 'error', 'error' => '文件读取失败：' . $file_path];
+            }
+
+            $total_lines += $rest;
+
+            unset($rest);
+        }
+
+        $return_data = $this->renderTextResult($scanned, $total_lines, $opt);
+
+        if ('' !== $fatal_error) {
+            $return_data['message'] = ('' !== ($return_data['message'] ?? '') ? $return_data['message'] . '；' : '') . '已截断：' . $fatal_error;
+        }
+
+        unset($handle, $file_path, $range, $opt, $fatal_error, $start, $end, $scanned, $total_lines);
+        return $return_data;
+    }
+
+    /**
+     * @param        $handle
+     * @param string $file_path
+     * @param array  $range
+     * @param array  $opt
+     *
+     * @return array|string[]
+     */
+    private function readTextFileFromEnd($handle, string $file_path, array $range, array $opt): array
+    {
+        $offsets = [];
+
+        while (true) {
+            $offset = ftell($handle);
+
+            if (false === $offset) {
+                return ['status' => 'error', 'error' => '文件定位失败：' . $file_path];
+            }
+
+            $result = $this->readTextLine($handle, false, true);
+
+            if (false === $result['line']) {
+                if ('' !== $result['error']) {
+                    return ['status' => 'error', 'error' => '第' . (count($offsets) + 1) . '行：' . $result['error']];
+                }
+
+                break;
+            }
+
+            $offsets[] = $offset;
+        }
+
+        $total_lines = count($offsets);
+        $start       = max(1, $total_lines + $range[0] + 1);
+        $available   = max(0, $total_lines - $start + 1);
+        $end         = 0 === $range[1] ? $total_lines : $start + min($range[1], $available) - 1;
+
+        if (0 < $total_lines && 0 !== fseek($handle, $offsets[$start - 1])) {
+            return ['status' => 'error', 'error' => '文件定位失败：' . $file_path];
+        }
+
+        $fatal_error = '';
+        $scanned     = $this->scanTextStream($handle, $start, $end, $opt, $fatal_error, $start - 1);
+
+        if ('' !== $fatal_error && [] === $scanned['output']) {
+            return ['status' => 'error', 'error' => $fatal_error];
+        }
+
+        $return_data = $this->renderTextResult($scanned, $total_lines, $opt);
+
+        if ('' !== $fatal_error) {
+            $return_data['message'] = ('' !== ($return_data['message'] ?? '') ? $return_data['message'] . '；' : '') . '已截断：' . $fatal_error;
+        }
+
+        unset($handle, $file_path, $range, $opt, $offsets, $offset, $result, $total_lines, $start, $available, $end, $fatal_error, $scanned);
+        return $return_data;
+    }
+
+    /**
+     * @param array      $payload_data
+     * @param agent_core $agent_core
+     * @param            $handle
+     *
+     * @return array|string[]
+     * @throws \Random\RandomException
+     * @throws \ReflectionException
+     */
+    private function readImageFile(array $payload_data, agent_core $agent_core, $handle): array
+    {
+        if (!rewind($handle) || false === ($binary_data = stream_get_contents($handle))) {
+            return ['status' => 'error', 'error' => '图片读取失败'];
+        }
+
+        $image_info = getimagesizefromstring($binary_data);
+
+        if (false === $image_info) {
+            return ['status' => 'error', 'error' => '图片无法识别或格式不支持'];
+        }
+
+        if (!in_array($image_info['mime'], ['image/jpeg', 'image/tiff', 'image/webp', 'image/png', 'image/bmp', 'image/gif'], true)) {
+            return ['status' => 'error', 'error' => '图片格式不支持：' . $image_info['mime']];
+        }
+
+        $file_path = $payload_data['file_path'];
+        $filename  = basename($file_path);
+        $ruler     = $payload_data['image_options']['ruler'] ?? false;
+        $crosshair = $payload_data['image_options']['crosshair'] ?? [];
+        $original  = $payload_data['image_options']['original'] ?? false;
+        $step      = $payload_data['image_options']['step'] ?? 50;
+        $margin    = $payload_data['image_options']['margin'] ?? 50;
+        $render    = $payload_data['image_options']['render'] ?? false;
+
+        try {
+            if ($ruler || 2 === count($crosshair)) {
+                $data_url = $agent_core->core->utils->markImage($binary_data, $ruler, $crosshair, $step, $margin);
+            } elseif ($original) {
+                $data_url = $agent_core->core->utils->resizeImage($binary_data, 0, 0);
+            } else {
+                $data_url = $agent_core->core->utils->resizeImage($binary_data);
+            }
+        } catch (\Throwable $throwable) {
+            return ['status' => 'error', 'error' => '图片无法解码，文件已损坏：' . $file_path . '（' . $throwable->getMessage() . '）'];
+        }
+
+        if ('' === $data_url) {
+            return ['status' => 'error', 'error' => '图片无法解码，文件已损坏：' . $file_path];
+        }
+
+        $agent_core->core->context->addUserMessage(
+            $payload_data['session_id'],
+            $payload_data['process_name'],
+            [
+                ['type' => 'text', 'content' => '"' . $filename . '"：图片已载入上下文，可直接识别，无需重读。'],
+                ['type' => 'image', 'content' => $data_url]
+            ]
+        );
+
+        if ($render) {
+            $message = $agent_core->core->utils->getMarker(
+                WORKER_MAIN,
+                WORKER_MAIN,
+                'Assistant',
+                $payload_data['process_name'],
+                0,
+                $payload_data['session_id']
+            );
+
+            $agent_core->core->sendImageMessage(
+                $message,
+                $data_url,
+                $filename
+            );
+
+            $agent_core->memory->saveChat(
+                $payload_data['session_id'],
+                $agent_core->core->utils->UUIDv4(),
+                $payload_data['process_name'],
+                0,
+                'assistant',
+                [
+                    'content' => $filename,
+                    'images'  => [
+                        'filename'   => $filename,
+                        'file_path'  => $file_path,
+                        'img_base64' => $data_url
+                    ]
+                ]
+            );
+
+            unset($message);
+        }
+
         $result = [
-            'encoding'    => $encoding,
-            'line_ending' => $line_ending,
-            'bom'         => $bom
+            'status'    => 'success',
+            'file_type' => 'image',
+            'mime_type' => $image_info['mime'],
+            'width'     => $image_info[0],
+            'height'    => $image_info[1],
+            'message'   => '图片已载入上下文' . ($render ? '，且已展示给用户' : '')
         ];
 
-        unset($encoding, $line_ending, $bom);
+        unset($payload_data, $agent_core, $handle, $binary_data, $image_info, $file_path, $filename, $ruler, $crosshair, $original, $step, $margin, $render, $data_url);
         return $result;
     }
 
     /**
-     * @param string $dir
-     * @param array  $temps
-     * @param string $error
+     * @param        $handle
+     * @param string $file_path
+     * @param int    $offset
+     * @param int    $length
      *
-     * @return string|false
+     * @return array|string[]
      */
-    private function addTemp(string $dir, array &$temps, string &$error = ''): string|false
+    private function readBinaryFile($handle, string $file_path, int $offset, int $length = 0): array
     {
-        $path = $this->tempPath($dir, $error);
+        $file_stat = fstat($handle);
 
-        if (false !== $path) {
-            $temps[] = $path;
+        if (false === $file_stat) {
+            return ['status' => 'error', 'error' => '无法获取文件大小：' . $file_path];
         }
 
-        unset($dir);
-        return $path;
+        $total_bytes = $file_stat['size'];
+
+        $result = [
+            'status'      => 'success',
+            'file_type'   => 'binary',
+            'total_bytes' => $total_bytes,
+            'content'     => ''
+        ];
+
+        if (0 === $total_bytes) {
+            $result['message'] = '文件为空（0字节）';
+
+            unset($handle, $file_path, $offset, $length, $file_stat, $total_bytes);
+            return $result;
+        }
+
+        if ($offset >= $total_bytes) {
+            $over_error = '起始偏移超出文件大小：偏移' . $offset . '，共' . $total_bytes . '字节（' . $file_path . '）';
+
+            unset($handle, $file_path, $offset, $length, $file_stat, $total_bytes);
+            return ['status' => 'error', 'error' => $over_error];
+        }
+
+        if (0 !== fseek($handle, $offset)) {
+            return ['status' => 'error', 'error' => '二进制文件定位失败：' . $file_path];
+        }
+
+        $rows      = [];
+        $position  = $offset;
+        $remaining = 0 === $length ? $total_bytes - $offset : min($length, $total_bytes - $offset);
+
+        while (0 < $remaining) {
+            $chunk = fread($handle, min(8192, $remaining));
+
+            if (false === $chunk || ('' === $chunk && !feof($handle))) {
+                return ['status' => 'error', 'error' => '二进制文件读取失败：' . $file_path];
+            }
+
+            if ('' === $chunk) {
+                break;
+            }
+
+            $remaining -= strlen($chunk);
+
+            foreach (str_split($chunk, 16) as $row) {
+                $rows[]   = sprintf('%08X | %s', $position, implode(' ', str_split(strtoupper(bin2hex($row)), 2)));
+                $position += strlen($row);
+            }
+        }
+
+        $result['content']    = implode("\n", $rows);
+        $result['bytes_read'] = $position - $offset;
+
+        if ($position < $total_bytes) {
+            $result['message'] = '剩余' . ($total_bytes - $position) . '字节未读';
+        }
+
+        unset($handle, $file_path, $offset, $length, $file_stat, $total_bytes, $rows, $position, $remaining, $chunk, $row);
+        return $result;
     }
 
     /**
@@ -672,704 +985,6 @@ class handler extends Factory
     }
 
     /**
-     * @param        $handle
-     * @param string $file_path
-     * @param array  $range
-     * @param array  $opt
-     *
-     * @return array|string[]
-     */
-    private function readTextFile($handle, string $file_path, array $range, array $opt): array
-    {
-        $fatal_error = '';
-        $start       = $range[0];
-        $end         = 0 === $range[1] ? PHP_INT_MAX : $range[1];
-        $scanned     = $this->scanTextStream($handle, $start, $end, $opt, $fatal_error);
-
-        if ('' !== $fatal_error && [] === $scanned['output']) {
-            return ['status' => 'error', 'error' => $fatal_error];
-        }
-
-        $total_lines = $scanned['scanned_to'];
-
-        if (!$scanned['eof'] && '' === $fatal_error) {
-            $rest = $this->countRemainingLines($handle);
-
-            if (0 > $rest) {
-                return ['status' => 'error', 'error' => '文件读取失败：' . $file_path];
-            }
-
-            $total_lines += $rest;
-
-            unset($rest);
-        }
-
-        $return_data = $this->renderTextResult($scanned, $total_lines, $opt);
-
-        if ('' !== $fatal_error) {
-            $return_data['message'] = ('' !== ($return_data['message'] ?? '') ? $return_data['message'] . '；' : '') . '已截断：' . $fatal_error;
-        }
-
-        unset($handle, $file_path, $range, $opt, $fatal_error, $start, $end, $scanned, $total_lines);
-        return $return_data;
-    }
-
-    /**
-     * @param        $handle
-     * @param string $file_path
-     * @param array  $range
-     * @param array  $opt
-     *
-     * @return array|string[]
-     */
-    private function scanWithDoubledBackslashes($handle, string $file_path, array $range, array $opt): array
-    {
-        $regexes = [];
-
-        foreach ($opt['patterns'] as $term) {
-            $expr = '/' . str_replace(chr(92), chr(92) . chr(92), $term) . '/iu';
-
-            try {
-                $compiled = preg_match($expr, '');
-            } catch (\Throwable) {
-                return [];
-            }
-
-            if (false === $compiled || PREG_NO_ERROR !== preg_last_error()) {
-                return [];
-            }
-
-            $regexes[] = $expr;
-        }
-
-        if (!rewind($handle)) {
-            return [];
-        }
-
-        $opt['regexes'] = $regexes;
-
-        $result = 0 > $range[0]
-            ? $this->readTextFileFromEnd($handle, $file_path, $range, $opt)
-            : $this->readTextFile($handle, $file_path, $range, $opt);
-
-        if (0 === ($result['total_matches'] ?? 0)) {
-            return [];
-        }
-
-        $result['message'] = '按转义双写反斜杠后命中' . $result['total_matches'] . '处';
-
-        unset($handle, $file_path, $range, $opt, $regexes, $term, $expr, $compiled);
-        return $result;
-    }
-
-    /**
-     * @param        $handle
-     * @param string $file_path
-     * @param array  $range
-     * @param array  $opt
-     *
-     * @return array|string[]
-     */
-    private function readTextFileFromEnd($handle, string $file_path, array $range, array $opt): array
-    {
-        $offsets = [];
-
-        while (true) {
-            $offset = ftell($handle);
-
-            if (false === $offset) {
-                return ['status' => 'error', 'error' => '文件定位失败：' . $file_path];
-            }
-
-            $result = $this->readTextLine($handle, false, true);
-
-            if (false === $result['line']) {
-                if ('' !== $result['error']) {
-                    return ['status' => 'error', 'error' => '第' . (count($offsets) + 1) . '行：' . $result['error']];
-                }
-
-                break;
-            }
-
-            $offsets[] = $offset;
-        }
-
-        $total_lines = count($offsets);
-        $start       = max(1, $total_lines + $range[0] + 1);
-        $available   = max(0, $total_lines - $start + 1);
-        $end         = 0 === $range[1] ? $total_lines : $start + min($range[1], $available) - 1;
-
-        if (0 < $total_lines && 0 !== fseek($handle, $offsets[$start - 1])) {
-            return ['status' => 'error', 'error' => '文件定位失败：' . $file_path];
-        }
-
-        $fatal_error = '';
-        $scanned     = $this->scanTextStream($handle, $start, $end, $opt, $fatal_error, $start - 1);
-
-        if ('' !== $fatal_error && [] === $scanned['output']) {
-            return ['status' => 'error', 'error' => $fatal_error];
-        }
-
-        $return_data = $this->renderTextResult($scanned, $total_lines, $opt);
-
-        if ('' !== $fatal_error) {
-            $return_data['message'] = ('' !== ($return_data['message'] ?? '') ? $return_data['message'] . '；' : '') . '已截断：' . $fatal_error;
-        }
-
-        unset($handle, $file_path, $range, $opt, $offsets, $offset, $result, $total_lines, $start, $available, $end, $fatal_error, $scanned);
-        return $return_data;
-    }
-
-    /**
-     * @param        $handle
-     * @param int    $start
-     * @param int    $end
-     * @param array  $opt
-     * @param string $fatal_error
-     * @param int    $precount
-     *
-     * @return array
-     */
-    private function scanTextStream($handle, int $start, int $end, array $opt, string &$fatal_error, int $precount = 0): array
-    {
-        $total     = $precount;
-        $matches   = 0;
-        $returned  = 0;
-        $remaining = 0;
-        $eof       = false;
-        $previous  = [];
-        $output    = [];
-        $matched   = [];
-        $hits      = array_fill_keys($opt['patterns'], 0);
-
-        while ($total < $end) {
-            $result = $this->readTextLine($handle, true, false, $opt['encoding']);
-
-            if (false === $result['line']) {
-                if ('' !== $result['error']) {
-                    $fatal_error = '第' . ($total + 1) . '行：' . $result['error'];
-                }
-
-                $eof = true;
-
-                break;
-            }
-
-            ++$total;
-
-            if ($total < $start) {
-                continue;
-            }
-
-            $line = $result['line'];
-
-            if (1 === $total && str_starts_with($line, "\xEF\xBB\xBF")) {
-                $line = substr($line, 3);
-            }
-
-            if (str_ends_with($line, "\n")) {
-                $line = substr($line, 0, -1);
-            }
-
-            if ([] === $opt['patterns']) {
-                $output[$total] = $line;
-                unset($result, $line);
-                continue;
-            }
-
-            [$indexes, $col] = $this->matchLine($line, $opt);
-
-            if ([] !== $indexes) {
-                ++$matches;
-
-                foreach ($indexes as $hit) {
-                    ++$hits[$opt['patterns'][$hit]];
-                }
-
-                if ($returned < $opt['max_matches']) {
-                    foreach ($previous as $number => $text) {
-                        $output[$number] ??= $this->clipLine($text, -1);
-                    }
-
-                    $output[$total]  = $this->clipLine($line, $col);
-                    $matched[$total] = true;
-                    $remaining       = $opt['context'][1];
-
-                    ++$returned;
-                } elseif (0 < $remaining) {
-                    $output[$total] = $this->clipLine($line, -1);
-                    --$remaining;
-                }
-            } elseif (0 < $remaining) {
-                $output[$total] = $this->clipLine($line, -1);
-                --$remaining;
-            }
-
-            if (0 < $opt['context'][0]) {
-                $previous[$total] = $line;
-
-                if (count($previous) > $opt['context'][0]) {
-                    unset($previous[array_key_first($previous)]);
-                }
-            }
-        }
-
-        $return_data = [
-            'output'     => $output,
-            'matched'    => $matched,
-            'matches'    => $matches,
-            'returned'   => $returned,
-            'hits'       => $hits,
-            'eof'        => $eof,
-            'start'      => $start,
-            'scanned_to' => $total
-        ];
-
-        unset($handle, $start, $end, $opt, $precount, $total, $matches, $returned, $remaining, $eof, $previous, $output, $matched, $hits, $result, $line, $indexes, $col, $hit, $number, $text);
-        return $return_data;
-    }
-
-    /**
-     * @param string $line
-     * @param array  $opt
-     *
-     * @return array
-     */
-    private function matchLine(string $line, array $opt): array
-    {
-        $indexes = [];
-        $column  = 0;
-
-        foreach ($opt['patterns'] as $i => $term) {
-            if ([] !== $opt['regexes']) {
-                if (1 !== preg_match($opt['regexes'][$i], $line, $found, PREG_OFFSET_CAPTURE) || '' === ($found[0][0] ?? '')) {
-                    continue;
-                }
-
-                $term     = $found[0][0];
-                $position = mb_strlen(substr($line, 0, $found[0][1]), 'UTF-8');
-            } else {
-                $position = mb_stripos($line, $term, 0, 'UTF-8');
-
-                if (false === $position) {
-                    continue;
-                }
-            }
-
-            $indexes[] = $i;
-            $column    = 0 === $column ? $position + 1 : $column;
-        }
-
-        $result = [$indexes, $column];
-
-        unset($line, $opt, $indexes, $column, $i, $term, $found, $position);
-        return $result;
-    }
-
-    /**
-     * @param string $line
-     * @param int    $col
-     *
-     * @return string
-     */
-    private function clipLine(string $line, int $col): string
-    {
-        $length = mb_strlen($line, 'UTF-8');
-
-        if (400 >= $length) {
-            $return_data = $line;
-        } elseif (0 >= $col) {
-            $return_data = mb_substr($line, 0, 400, 'UTF-8') . '…';
-        } else {
-            $from = max(0, $col - 160);
-            $to   = min($length, $col + 240);
-
-            $return_data = (0 < $from ? '…' : '')
-                . mb_substr($line, $from, $to - $from, 'UTF-8')
-                . ($length > $to ? '…' : '');
-
-            unset($from, $to);
-        }
-
-        unset($line, $col, $length);
-        return $return_data;
-    }
-
-    /**
-     * @param $handle
-     *
-     * @return int
-     */
-    private function countRemainingLines($handle): int
-    {
-        $lines     = 0;
-        $last_char = '';
-
-        while (true) {
-            $chunk = fread($handle, 8388608);
-
-            if (false === $chunk) {
-                return -1;
-            }
-
-            if ('' === $chunk) {
-                break;
-            }
-
-            $lines     += substr_count($chunk, "\n");
-            $last_char = substr($chunk, -1);
-        }
-
-        if ('' !== $last_char && "\n" !== $last_char) {
-            ++$lines;
-        }
-
-        unset($handle, $last_char, $chunk);
-        return $lines;
-    }
-
-    /**
-     * @param array $scanned
-     * @param int   $total_lines
-     * @param array $opt
-     *
-     * @return array
-     */
-    private function renderTextResult(array $scanned, int $total_lines, array $opt): array
-    {
-        $searching = [] !== $opt['patterns'];
-
-        $result = [
-            'status'      => 'success',
-            'file_type'   => 'text',
-            'total_lines' => $total_lines,
-            'content'     => ''
-        ];
-
-        if ($searching) {
-            $result['total_matches']    = $scanned['matches'];
-            $result['matches_returned'] = $scanned['returned'];
-
-            if (1 < count($opt['patterns'])) {
-                $result['pattern_hits'] = $scanned['hits'];
-            }
-        }
-
-        if ([] !== $scanned['output']) {
-            $formatted = [];
-            $last      = 0;
-
-            foreach ($scanned['output'] as $number => $text) {
-                if (0 < $last && $number > $last + 1) {
-                    $formatted[] = '...';
-                }
-
-                $prefix      = isset($scanned['matched'][$number]) ? '>> ' : '';
-                $formatted[] = $opt['line_numbers'] ? $prefix . $number . ': ' . $text : $prefix . $text;
-
-                $last = $number;
-            }
-
-            $result['content'] = implode("\n", $formatted);
-
-            unset($scanned, $total_lines, $opt, $searching, $formatted, $last, $number, $text, $prefix);
-            return $result;
-        }
-
-        if (0 === $total_lines) {
-            $result['message'] = '文件为空';
-        } elseif ($scanned['start'] > $total_lines) {
-            $result['message'] = '起始行超出总行数（共' . $total_lines . '行）';
-        } elseif ($searching) {
-            $result['message'] = '范围内无匹配行';
-
-            if ($scanned['scanned_to'] < $total_lines) {
-                $result['message'] .= '（已扫至第' . $scanned['scanned_to'] . '行，共' . $total_lines . '行）';
-            }
-
-            if ([] !== $opt['regexes'] && str_contains(implode('', $opt['patterns']), chr(92))) {
-                $result['message'] .= '（正则含反斜杠：若你要匹配的是转义符本身，入参里需写成两个反斜杠；不确定就改用字符类，如[0-9]）';
-            }
-        }
-
-        unset($scanned, $total_lines, $opt, $searching);
-        return $result;
-    }
-
-    /**
-     * @param        $handle
-     * @param bool   $tolerant
-     * @param bool   $raw
-     * @param string $encoding
-     *
-     * @return array
-     */
-    private function readTextLine($handle, bool $tolerant = false, bool $raw = false, string $encoding = ''): array
-    {
-        $bytes = self::MAX_READ_LINE;
-        $line  = fgets($handle, $bytes + 3);
-
-        if (false === $line) {
-            return ['line' => false, 'error' => feof($handle) ? '' : '文本文件读取失败'];
-        }
-
-        $line_length   = strlen($line);
-        $ending_length = str_ends_with($line, "\r\n") ? 2 : (str_ends_with($line, "\n") ? 1 : 0);
-
-        if ($bytes < $line_length - $ending_length || (0 === $ending_length && $bytes + 2 === $line_length)) {
-            return ['line' => false, 'error' => '单行长度超过16MB限制'];
-        }
-
-        if ($tolerant) {
-            $converted = '' !== $encoding && !in_array($encoding, ['UTF-8', 'UNKNOWN'], true)
-                ? $this->toUtf8($line, $encoding)
-                : '';
-
-            if ('' !== $converted) {
-                $line = $converted;
-            } else {
-                try {
-                    $detected = mb_check_encoding($line, 'UTF-8') ? 'UTF-8' : mb_detect_encoding($line, ['GB18030', 'BIG-5', 'ASCII'], true);
-                    $line     = iconv($detected ?: 'UTF-8', 'UTF-8//IGNORE', $line);
-                } catch (\Throwable) {
-                    return ['line' => false, 'error' => '文本编码转换失败'];
-                }
-            }
-
-            if ('' === $line) {
-                return ['line' => false, 'error' => '文本编码转换失败'];
-            }
-        } elseif (!$raw && (!mb_check_encoding($line, 'UTF-8') || str_contains($line, "\0"))) {
-            return ['line' => false, 'error' => '仅支持不含NUL的UTF-8文本'];
-        }
-
-        $body = 0 < $ending_length ? substr($line, 0, -$ending_length) : $line;
-
-        if ($tolerant && str_contains($body, "\r")) {
-            $body = str_replace("\r", ' ', $body);
-            $line = $body . "\n";
-        } elseif (!$raw && str_contains($body, "\r")) {
-            return ['line' => false, 'error' => '换行仅支持LF或CRLF'];
-        } elseif (2 === $ending_length) {
-            $line = $body . "\n";
-        }
-
-        unset($handle, $tolerant, $raw, $bytes, $line_length, $ending_length, $detected, $converted, $encoding, $body);
-        return ['line' => $line, 'error' => ''];
-    }
-
-    /**
-     * @param array      $payload_data
-     * @param agent_core $agent_core
-     * @param            $handle
-     *
-     * @return array|string[]
-     * @throws \Random\RandomException
-     * @throws \ReflectionException
-     */
-    private function readImage(array $payload_data, agent_core $agent_core, $handle): array
-    {
-        if (!rewind($handle) || false === ($binary_data = stream_get_contents($handle))) {
-            return ['status' => 'error', 'error' => '图片读取失败'];
-        }
-
-        $image_info = getimagesizefromstring($binary_data);
-
-        if (false === $image_info) {
-            return ['status' => 'error', 'error' => '图片无法识别或格式不支持'];
-        }
-
-        if (!in_array($image_info['mime'], ['image/jpeg', 'image/tiff', 'image/webp', 'image/png', 'image/bmp', 'image/gif'], true)) {
-            return ['status' => 'error', 'error' => '图片格式不支持：' . $image_info['mime']];
-        }
-
-        $file_path = $payload_data['file_path'];
-        $filename  = basename($file_path);
-        $ruler     = $payload_data['image_options']['ruler'] ?? false;
-        $crosshair = $payload_data['image_options']['crosshair'] ?? [];
-        $original  = $payload_data['image_options']['original'] ?? false;
-        $step      = $payload_data['image_options']['step'] ?? 50;
-        $margin    = $payload_data['image_options']['margin'] ?? 50;
-        $render    = $payload_data['image_options']['render'] ?? false;
-
-        try {
-            if ($ruler || 2 === count($crosshair)) {
-                $data_url = $agent_core->core->utils->markImage($binary_data, $ruler, $crosshair, $step, $margin);
-            } elseif ($original) {
-                $data_url = $agent_core->core->utils->resizeImage($binary_data, 0, 0);
-            } else {
-                $data_url = $agent_core->core->utils->resizeImage($binary_data);
-            }
-        } catch (\Throwable $throwable) {
-            return ['status' => 'error', 'error' => '图片无法解码，文件已损坏：' . $file_path . '（' . $throwable->getMessage() . '）'];
-        }
-
-        if ('' === $data_url) {
-            return ['status' => 'error', 'error' => '图片无法解码，文件已损坏：' . $file_path];
-        }
-
-        $agent_core->core->context->addUserMessage(
-            $payload_data['session_id'],
-            $payload_data['process_name'],
-            [
-                ['type' => 'text', 'content' => '"' . $filename . '"：图片已载入上下文，可直接识别，无需重读。'],
-                ['type' => 'image', 'content' => $data_url]
-            ]
-        );
-
-        if ($render) {
-            $message = $agent_core->core->utils->getMarker(
-                WORKER_MAIN,
-                WORKER_MAIN,
-                'Assistant',
-                $payload_data['process_name'],
-                0,
-                $payload_data['session_id']
-            );
-
-            $agent_core->core->sendImageMessage(
-                $message,
-                $data_url,
-                $filename
-            );
-
-            $agent_core->memory->saveChat(
-                $payload_data['session_id'],
-                $agent_core->core->utils->UUIDv4(),
-                $payload_data['process_name'],
-                0,
-                'assistant',
-                [
-                    'content' => $filename,
-                    'images'  => [
-                        'filename'   => $filename,
-                        'file_path'  => $file_path,
-                        'img_base64' => $data_url
-                    ]
-                ]
-            );
-
-            unset($message);
-        }
-
-        $result = [
-            'status'    => 'success',
-            'file_type' => 'image',
-            'mime_type' => $image_info['mime'],
-            'width'     => $image_info[0],
-            'height'    => $image_info[1],
-            'message'   => '图片已载入上下文' . ($render ? '，且已展示给用户' : '')
-        ];
-
-        unset($payload_data, $agent_core, $handle, $binary_data, $image_info, $file_path, $filename, $ruler, $crosshair, $original, $step, $margin, $render, $data_url);
-        return $result;
-    }
-
-    /**
-     * @param        $handle
-     * @param string $file_path
-     * @param int    $offset
-     * @param int    $length
-     *
-     * @return array|string[]
-     */
-    private function readBinaryFile($handle, string $file_path, int $offset, int $length = 0): array
-    {
-        $file_stat = fstat($handle);
-
-        if (false === $file_stat) {
-            return ['status' => 'error', 'error' => '无法获取文件大小：' . $file_path];
-        }
-
-        $total_bytes = $file_stat['size'];
-
-        $result = [
-            'status'      => 'success',
-            'file_type'   => 'binary',
-            'total_bytes' => $total_bytes,
-            'content'     => ''
-        ];
-
-        if (0 === $total_bytes) {
-            $result['message'] = '文件为空（0字节）';
-
-            unset($handle, $file_path, $offset, $length, $file_stat, $total_bytes);
-            return $result;
-        }
-
-        if ($offset >= $total_bytes) {
-            $over_error = '起始偏移超出文件大小：偏移' . $offset . '，共' . $total_bytes . '字节（' . $file_path . '）';
-
-            unset($handle, $file_path, $offset, $length, $file_stat, $total_bytes);
-            return ['status' => 'error', 'error' => $over_error];
-        }
-
-        if (0 !== fseek($handle, $offset)) {
-            return ['status' => 'error', 'error' => '二进制文件定位失败：' . $file_path];
-        }
-
-        $rows      = [];
-        $position  = $offset;
-        $remaining = 0 === $length ? $total_bytes - $offset : min($length, $total_bytes - $offset);
-
-        while (0 < $remaining) {
-            $chunk = fread($handle, min(8192, $remaining));
-
-            if (false === $chunk || ('' === $chunk && !feof($handle))) {
-                return ['status' => 'error', 'error' => '二进制文件读取失败：' . $file_path];
-            }
-
-            if ('' === $chunk) {
-                break;
-            }
-
-            $remaining -= strlen($chunk);
-
-            foreach (str_split($chunk, 16) as $row) {
-                $rows[]   = sprintf('%08X | %s', $position, implode(' ', str_split(strtoupper(bin2hex($row)), 2)));
-                $position += strlen($row);
-            }
-        }
-
-        $result['content']    = implode("\n", $rows);
-        $result['bytes_read'] = $position - $offset;
-
-        if ($position < $total_bytes) {
-            $result['message'] = '剩余' . ($total_bytes - $position) . '字节未读';
-        }
-
-        unset($handle, $file_path, $offset, $length, $file_stat, $total_bytes, $rows, $position, $remaining, $chunk, $row);
-        return $result;
-    }
-
-    /**
-     * @param array $edits
-     *
-     * @return string
-     */
-    private function byteEditBlocker(array $edits): string
-    {
-        foreach ($edits as $index => $edit) {
-            if (in_array($edit['op'], ['write', 'write_base64'], true)) {
-                continue;
-            }
-
-            foreach (['new', 'old'] as $field) {
-                if (!isset($edit[$field]) || !is_string($edit[$field]) || '' === $edit[$field]) {
-                    continue;
-                }
-
-                if (!mb_check_encoding($edit[$field], 'ASCII')) {
-                    return '第' . ($index + 1) . '项' . $edit['op'] . '的' . $field . '含非ASCII字符，按字节编辑无法转码；请先转为UTF-8，或改用write覆写';
-                }
-            }
-        }
-
-        unset($edits, $index, $edit, $field);
-        return '';
-    }
-
-    /**
      * @param mixed $edits
      *
      * @return array
@@ -1383,7 +998,7 @@ class handler extends Factory
         $normalized = [];
 
         foreach ($edits as $index => $edit) {
-            [$item, $error] = $this->normalizeEdit($edit);
+            [$item, $error] = $this->normalizeEditUnit($edit);
 
             if ('' !== $error) {
                 return [[], '第' . ($index + 1) . '项：' . $error];
@@ -1401,7 +1016,7 @@ class handler extends Factory
      *
      * @return array
      */
-    private function normalizeEdit(mixed $edit): array
+    private function normalizeEditUnit(mixed $edit): array
     {
         if (!is_array($edit)) {
             return [[], '编辑项须为对象'];
@@ -1440,41 +1055,6 @@ class handler extends Factory
         };
 
         unset($edit, $op, $error, $unknown);
-        return $result;
-    }
-
-    /**
-     * @param array $edit
-     *
-     * @return string[]
-     */
-    private function inferOp(array $edit): array
-    {
-        $filled = fn(mixed $value): bool => null !== $value && '' !== $value;
-
-        if ($filled($edit['old'] ?? null)) {
-            return ['replace', ''];
-        }
-
-        if ($filled($edit['line'] ?? null)) {
-            return ['insert_lines', ''];
-        }
-
-        if ($filled($edit['start'] ?? null) || $filled($edit['end'] ?? null)) {
-            return ['replace_lines', ''];
-        }
-
-        if (true === ($edit['append'] ?? null)) {
-            return ['write', ''];
-        }
-
-        $result = ['', '缺少op参数：' . (
-            $filled($edit['before'] ?? null) || $filled($edit['after'] ?? null)
-                ? '仅给before或after无法区分insert_lines与replace_lines'
-                : '仅给new无法确认是否要覆写全文'
-            ) . '，请补op（' . implode('/', self::EDIT_OPS) . '）'];
-
-        unset($edit, $filled);
         return $result;
     }
 
@@ -1706,222 +1286,6 @@ class handler extends Factory
 
         unset($new, $error, $start, $end, $before, $after, $anchor);
         return [$edit, ''];
-    }
-
-    /**
-     * @param mixed  $text
-     * @param string $field
-     *
-     * @return array|string[]
-     */
-    private function textField(mixed $text, string $field): array
-    {
-        if (!is_string($text)) {
-            return [null, $field . '须为字符串' . $this->showValue($text)];
-        }
-
-        if (!mb_check_encoding($text, 'UTF-8')) {
-            return [null, $field . '须为有效UTF-8文本'];
-        }
-
-        if (str_contains($text, "\0")) {
-            return [null, $field . '不能包含NUL；二进制请用write_base64'];
-        }
-
-        if (str_contains(str_replace("\r\n", '', $text), "\r")) {
-            return [null, $field . '换行仅支持LF或CRLF'];
-        }
-
-        unset($field);
-        return [$text, ''];
-    }
-
-    /**
-     * @param mixed  $value
-     * @param string $field
-     *
-     * @return array
-     */
-    private function intField(mixed $value, string $field): array
-    {
-        if (null === $value) {
-            return [null, ''];
-        }
-
-        if (!is_int($value)) {
-            return [null, $field . '须为整数' . $this->showValue($value)];
-        }
-
-        unset($field);
-        return [$value, ''];
-    }
-
-    /**
-     * @param mixed  $value
-     * @param string $field
-     *
-     * @return array
-     */
-    private function lineField(mixed $value, string $field): array
-    {
-        [$line, $error] = $this->intField($value, $field);
-
-        if ('' !== $error) {
-            return [null, $error];
-        }
-
-        if (0 === $line) {
-            return [null, $field . '=0无效：行号从1起，负数从文件末尾倒数（-1为最后一行）'];
-        }
-
-        unset($value, $field, $error);
-        return [$line, ''];
-    }
-
-    /**
-     * @param mixed  $value
-     * @param string $field
-     *
-     * @return array
-     */
-    private function boolField(mixed $value, string $field): array
-    {
-        if (null === $value) {
-            return [false, ''];
-        }
-
-        if (!is_bool($value)) {
-            return [false, $field . '须为布尔值' . $this->showValue($value)];
-        }
-
-        unset($field);
-        return [$value, ''];
-    }
-
-    /**
-     * @param mixed       $value
-     * @param string|null $before
-     * @param string|null $after
-     *
-     * @return string[]
-     */
-    private function anchorPick(mixed $value, ?string $before, ?string $after): array
-    {
-        if (null === $value) {
-            return ['', ''];
-        }
-
-        if (!in_array($value, ['first', 'last'], true)) {
-            return ['', 'anchor仅支持first或last' . $this->showValue($value)];
-        }
-
-        if (null === $before && null === $after) {
-            return ['', 'anchor仅在给出before或after时有效'];
-        }
-
-        unset($before, $after);
-        return [$value, ''];
-    }
-
-    /**
-     * @param mixed  $value
-     * @param string $field
-     *
-     * @return array|string[]
-     */
-    private function anchorField(mixed $value, string $field): array
-    {
-        if (null === $value) {
-            return [null, ''];
-        }
-
-        if (!is_string($value)) {
-            return [null, $field . '须为字符串' . $this->showValue($value)];
-        }
-
-        if ('' === trim($value)) {
-            return [null, $field . '不能为空；按行号定位请用line或start'];
-        }
-
-        if (false !== strpbrk($value, "\r\n\0")) {
-            return [null, $field . '须为单行文本，不能含换行和NUL'];
-        }
-
-        if (!mb_check_encoding($value, 'UTF-8')) {
-            return [null, $field . '须为有效UTF-8文本'];
-        }
-
-        unset($field);
-        return [$value, ''];
-    }
-
-    /**
-     * @param mixed $value
-     *
-     * @return string
-     */
-    private function showValue(mixed $value): string
-    {
-        if (is_bool($value)) {
-            return '（收到' . ($value ? 'true' : 'false') . '）';
-        }
-
-        if (is_scalar($value)) {
-            return '（收到' . json_encode($value, JSON_FORMAT) . '）';
-        }
-
-        return '（收到' . gettype($value) . '）';
-    }
-
-    /**
-     * @param string $source
-     * @param array  $edit
-     * @param string $temp_path
-     * @param bool   $verify
-     * @param bool   $byte_edit
-     *
-     * @return array
-     */
-    private function applyEdit(string $source, array $edit, string $temp_path, bool $verify, bool $byte_edit = false): array
-    {
-        try {
-            $handle = fopen($temp_path, 'wb');
-        } catch (\Throwable) {
-            $handle = false;
-        }
-
-        if (false === $handle) {
-            return [[], 0, '无法创建临时文件：' . $temp_path];
-        }
-
-        try {
-            [$result, $error] = match ($edit['op']) {
-                'write' => $this->runWrite($source, $edit, $handle),
-                'write_base64' => $this->runWriteBase64($source, $edit, $handle),
-                'replace' => $this->runReplace($source, $edit, $handle),
-                'insert_lines' => $this->runInsertLines($source, $edit, $handle),
-                'replace_lines' => $this->runReplaceLines($source, $edit, $handle),
-            };
-        } finally {
-            fclose($handle);
-        }
-
-        if ('' !== $error) {
-            return [[], 0, $error];
-        }
-
-        [$total, $error] = ('write_base64' !== $edit['op'] && $verify && !$byte_edit)
-            ? $this->checkFileLines($temp_path)
-            : $this->countFileLines($temp_path);
-
-        if ('' !== $error) {
-            return [[], 0, $error];
-        }
-
-        $result = [$result, $total, ''];
-
-        unset($source, $edit, $temp_path, $verify, $byte_edit, $handle, $error, $total);
-        return $result;
     }
 
     /**
@@ -2211,64 +1575,45 @@ class handler extends Factory
     }
 
     /**
-     * @param        $handle
-     * @param string $prefix
-     * @param string $block
-     * @param string $suffix
-     *
-     * @return bool
-     */
-    private function writeSpliced($handle, string $prefix, string $block, string $suffix): bool
-    {
-        $result = $this->writeAll($handle, $prefix)
-            && $this->writeAll($handle, $block)
-            && $this->writeAll($handle, $suffix);
-
-        unset($handle, $prefix, $block, $suffix);
-        return $result;
-    }
-
-    /**
-     * @param string $source
+     * @param mixed  $value
+     * @param string $field
      *
      * @return array
      */
-    private function loadText(string $source): array
+    private function intField(mixed $value, string $field): array
     {
-        if ('' === $source) {
-            return ['', [], 0, "\n", ''];
+        if (null === $value) {
+            return [null, ''];
         }
 
-        try {
-            $size = filesize($source);
-        } catch (\Throwable) {
-            $size = false;
+        if (!is_int($value)) {
+            return [null, $field . '须为整数' . $this->showValue($value)];
         }
 
-        if (false === $size) {
-            return ['', [], 0, "\n", '无法读取当前内容：' . $source];
+        unset($field);
+        return [$value, ''];
+    }
+
+    /**
+     * @param mixed  $value
+     * @param string $field
+     *
+     * @return array
+     */
+    private function lineField(mixed $value, string $field): array
+    {
+        [$line, $error] = $this->intField($value, $field);
+
+        if ('' !== $error) {
+            return [null, $error];
         }
 
-        if (self::MAX_EDIT_BYTES < $size) {
-            return ['', [], 0, "\n", '文件' . $this->humanSize($size) . '超过64MB，按行与按文本编辑需整体载入；请改用write覆写'];
+        if (0 === $line) {
+            return [null, $field . '=0无效：行号从1起，负数从文件末尾倒数（-1为最后一行）'];
         }
 
-        try {
-            $content = file_get_contents($source);
-        } catch (\Throwable) {
-            $content = false;
-        }
-
-        if (false === $content) {
-            return ['', [], 0, "\n", '无法读取当前内容：' . $source];
-        }
-
-        $bom = str_starts_with($content, "\xEF\xBB\xBF") ? 3 : 0;
-
-        $result = [$content, $this->lineIndex($content, $bom), $bom, $this->pickEol(substr($content, $bom)), ''];
-
-        unset($source, $size, $content, $bom);
-        return $result;
+        unset($value, $field, $error);
+        return [$line, ''];
     }
 
     /**
@@ -2299,258 +1644,357 @@ class handler extends Factory
     }
 
     /**
-     * @param int|null $line
-     * @param int      $total
-     * @param string   $field
+     * @param mixed  $value
+     * @param string $field
      *
      * @return array
      */
-    private function resolveLine(?int $line, int $total, string $field): array
+    private function boolField(mixed $value, string $field): array
     {
-        if (null === $line) {
-            return [0, $field . '缺失'];
+        if (null === $value) {
+            return [false, ''];
         }
 
-        $resolved = 0 < $line ? $line : $total + $line + 1;
-
-        if (1 > $resolved) {
-            return [0, $field . '=' . $line . '超出总行数' . $total . '（负数从末尾倒数，-1为最后一行）'];
+        if (!is_bool($value)) {
+            return [false, $field . '须为布尔值' . $this->showValue($value)];
         }
 
-        unset($line, $total, $field);
-        return [$resolved, ''];
+        unset($field);
+        return [$value, ''];
     }
 
     /**
-     * @param string $content
-     * @param array  $index
-     * @param string $text
-     * @param string $pick
-     * @param int    $from
+     * @param mixed  $text
+     * @param string $field
+     *
+     * @return array|string[]
+     */
+    private function textField(mixed $text, string $field): array
+    {
+        if (!is_string($text)) {
+            return [null, $field . '须为字符串' . $this->showValue($text)];
+        }
+
+        if (!mb_check_encoding($text, 'UTF-8')) {
+            return [null, $field . '须为有效UTF-8文本'];
+        }
+
+        if (str_contains($text, "\0")) {
+            return [null, $field . '不能包含NUL；二进制请用write_base64'];
+        }
+
+        if (str_contains(str_replace("\r\n", '', $text), "\r")) {
+            return [null, $field . '换行仅支持LF或CRLF'];
+        }
+
+        unset($field);
+        return [$text, ''];
+    }
+
+    /**
+     * @param mixed       $value
+     * @param string|null $before
+     * @param string|null $after
+     *
+     * @return string[]
+     */
+    private function anchorPick(mixed $value, ?string $before, ?string $after): array
+    {
+        if (null === $value) {
+            return ['', ''];
+        }
+
+        if (!in_array($value, ['first', 'last'], true)) {
+            return ['', 'anchor仅支持first或last' . $this->showValue($value)];
+        }
+
+        if (null === $before && null === $after) {
+            return ['', 'anchor仅在给出before或after时有效'];
+        }
+
+        unset($before, $after);
+        return [$value, ''];
+    }
+
+    /**
+     * @param mixed  $value
+     * @param string $field
+     *
+     * @return array|string[]
+     */
+    private function anchorField(mixed $value, string $field): array
+    {
+        if (null === $value) {
+            return [null, ''];
+        }
+
+        if (!is_string($value)) {
+            return [null, $field . '须为字符串' . $this->showValue($value)];
+        }
+
+        if ('' === trim($value)) {
+            return [null, $field . '不能为空；按行号定位请用line或start'];
+        }
+
+        if (false !== strpbrk($value, "\r\n\0")) {
+            return [null, $field . '须为单行文本，不能含换行和NUL'];
+        }
+
+        if (!mb_check_encoding($value, 'UTF-8')) {
+            return [null, $field . '须为有效UTF-8文本'];
+        }
+
+        unset($field);
+        return [$value, ''];
+    }
+
+    /**
+     * @param        $handle
+     * @param int    $start
+     * @param int    $end
+     * @param array  $opt
+     * @param string $fatal_error
+     * @param int    $precount
      *
      * @return array
      */
-    private function locateAnchor(string $content, array $index, string $text, string $pick, int $from = 1): array
+    private function scanTextStream($handle, int $start, int $end, array $opt, string &$fatal_error, int $precount = 0): array
     {
-        $total  = count($index);
-        $needle = mb_strtolower($text, 'UTF-8');
-        $hits   = [];
+        $total     = $precount;
+        $matches   = 0;
+        $returned  = 0;
+        $remaining = 0;
+        $eof       = false;
+        $previous  = [];
+        $output    = [];
+        $matched   = [];
+        $hits      = array_fill_keys($opt['patterns'], 0);
 
-        for ($line = max(1, $from); $line <= $total; ++$line) {
-            $start = $index[$line - 1];
-            $end   = $line < $total ? $index[$line] : strlen($content);
-            $body  = mb_strtolower(rtrim(substr($content, $start, $end - $start), "\r\n"), 'UTF-8');
+        while ($total < $end) {
+            $result = $this->readTextLine($handle, true, false, $opt['encoding']);
 
-            if (!str_contains($body, $needle)) {
+            if (false === $result['line']) {
+                if ('' !== $result['error']) {
+                    $fatal_error = '第' . ($total + 1) . '行：' . $result['error'];
+                }
+
+                $eof = true;
+
+                break;
+            }
+
+            ++$total;
+
+            if ($total < $start) {
                 continue;
             }
 
-            if ('first' === $pick) {
-                return [$line, ''];
+            $line = $result['line'];
+
+            if (1 === $total && str_starts_with($line, "\xEF\xBB\xBF")) {
+                $line = substr($line, 3);
             }
 
-            $hits[] = $line;
+            if (str_ends_with($line, "\n")) {
+                $line = substr($line, 0, -1);
+            }
 
-            if (20 <= count($hits)) {
-                break;
+            if ([] === $opt['patterns']) {
+                $output[$total] = $line;
+                unset($result, $line);
+                continue;
+            }
+
+            [$indexes, $col] = $this->matchLine($line, $opt);
+
+            if ([] !== $indexes) {
+                ++$matches;
+
+                foreach ($indexes as $hit) {
+                    ++$hits[$opt['patterns'][$hit]];
+                }
+
+                if ($returned < $opt['max_matches']) {
+                    foreach ($previous as $number => $text) {
+                        $output[$number] ??= $this->clipLine($text, -1);
+                    }
+
+                    $output[$total]  = $this->clipLine($line, $col);
+                    $matched[$total] = true;
+                    $remaining       = $opt['context'][1];
+
+                    ++$returned;
+                } elseif (0 < $remaining) {
+                    $output[$total] = $this->clipLine($line, -1);
+                    --$remaining;
+                }
+            } elseif (0 < $remaining) {
+                $output[$total] = $this->clipLine($line, -1);
+                --$remaining;
+            }
+
+            if (0 < $opt['context'][0]) {
+                $previous[$total] = $line;
+
+                if (count($previous) > $opt['context'][0]) {
+                    unset($previous[array_key_first($previous)]);
+                }
             }
         }
 
-        if ([] === $hits) {
-            return [0, '锚点「' . $text . '」' . (1 < $from ? '在第' . $from . '行之后' : '')
-                . '未找到；可先用readFile搜索核对'];
+        $return_data = [
+            'output'     => $output,
+            'matched'    => $matched,
+            'matches'    => $matches,
+            'returned'   => $returned,
+            'hits'       => $hits,
+            'eof'        => $eof,
+            'start'      => $start,
+            'scanned_to' => $total
+        ];
+
+        unset($handle, $start, $end, $opt, $precount, $total, $matches, $returned, $remaining, $eof, $previous, $output, $matched, $hits, $result, $line, $indexes, $col, $hit, $number, $text);
+        return $return_data;
+    }
+
+    /**
+     * @param        $handle
+     * @param string $file_path
+     * @param array  $range
+     * @param array  $opt
+     *
+     * @return array|string[]
+     */
+    private function scanWithDoubledBackslashes($handle, string $file_path, array $range, array $opt): array
+    {
+        $regexes = [];
+
+        foreach ($opt['patterns'] as $term) {
+            $expr = '/' . str_replace(chr(92), chr(92) . chr(92), $term) . '/iu';
+
+            try {
+                $compiled = preg_match($expr, '');
+            } catch (\Throwable) {
+                return [];
+            }
+
+            if (false === $compiled || PREG_NO_ERROR !== preg_last_error()) {
+                return [];
+            }
+
+            $regexes[] = $expr;
         }
 
-        if (1 !== count($hits) && '' === $pick) {
-            return [0, '锚点「' . $text . '」命中' . (20 === count($hits) ? '至少' : '')
-                . count($hits) . '行（' . $this->listLines($hits) . '），请加长锚点或传anchor=first/last'];
+        if (!rewind($handle)) {
+            return [];
         }
 
-        $result = [$hits[count($hits) - 1], ''];
+        $opt['regexes'] = $regexes;
 
-        unset($content, $index, $text, $pick, $from, $total, $needle, $hits, $line, $start, $end, $body);
+        $result = 0 > $range[0]
+            ? $this->readTextFileFromEnd($handle, $file_path, $range, $opt)
+            : $this->readTextFile($handle, $file_path, $range, $opt);
+
+        if (0 === ($result['total_matches'] ?? 0)) {
+            return [];
+        }
+
+        $result['message'] = '按转义双写反斜杠后命中' . $result['total_matches'] . '处';
+
+        unset($handle, $file_path, $range, $opt, $regexes, $term, $expr, $compiled);
         return $result;
     }
 
     /**
-     * @param string $content
-     * @param array  $index
-     * @param array  $edit
+     * @param string $text
+     * @param string $eol
      *
-     * @return array
+     * @return string
      */
-    private function resolveLineRegion(string $content, array $index, array $edit): array
+    private function matchEol(string $text, string $eol): string
     {
-        $total  = count($index);
-        $start  = null;
-        $end    = null;
-        $marker = null;
-
-        if (null !== $edit['before']) {
-            [$marker, $error] = $this->locateAnchor($content, $index, $edit['before'], $edit['anchor']);
-
-            if ('' !== $error) {
-                return [0, 0, 'before：' . $error];
-            }
-        }
-
-        if (null !== $edit['after']) {
-            [$hit, $error] = $this->locateAnchor(
-                $content,
-                $index,
-                $edit['after'],
-                '' !== $edit['anchor'] ? $edit['anchor'] : 'first',
-                null === $marker ? 1 : $marker + 1
-            );
-
-            if ('' !== $error) {
-                return [0, 0, 'after：' . $error];
-            }
-
-            $start = null === $marker ? $hit : $marker + 1;
-            $end   = null === $marker ? $hit : $hit - 1;
-        } elseif (null !== $marker) {
-            $start = $marker;
-        }
-
-        if (null === $start) {
-            [$start, $error] = $this->resolveLine($edit['start'], $total, 'start');
-
-            if ('' !== $error) {
-                return [0, 0, $error];
-            }
-        }
-
-        if (null === $end) {
-            [$end, $error] = $this->resolveLine($edit['end'] ?? $start, $total, 'end');
-
-            if ('' !== $error) {
-                return [0, 0, $error];
-            }
-        }
-
-        if ($total < $start) {
-            return [0, 0, 'start=' . ($edit['start'] ?? $start) . '超出总行数' . $total];
-        }
-
-        if ($end < $start) {
-            return [0, 0, 'end=' . $end . '小于start=' . $start . '，区间内无行' . (null !== $edit['before'] && null !== $edit['after'] ? '（两锚点相邻）' : '')];
-        }
-
-        unset($content, $index, $edit, $total, $marker, $error, $hit);
-        return [$start, $end, ''];
+        $text = str_replace("\r\n", "\n", $text);
+        return "\n" === $eol ? $text : str_replace("\n", "\r\n", $text);
     }
 
     /**
-     * @param array    $index
-     * @param int      $length
-     * @param int|null $start
-     * @param int|null $end
+     * @param string $line
+     * @param int    $col
      *
-     * @return array
+     * @return string
      */
-    private function regionOffsets(array $index, int $length, ?int $start, ?int $end): array
+    private function clipLine(string $line, int $col): string
     {
-        $total = count($index);
-        $from  = 0;
-        $to    = $length;
+        $length = mb_strlen($line, 'UTF-8');
 
-        if (null !== $start) {
-            [$line, $error] = $this->resolveLine($start, $total, 'start');
+        if (400 >= $length) {
+            $return_data = $line;
+        } elseif (0 >= $col) {
+            $return_data = mb_substr($line, 0, 400, 'UTF-8') . '…';
+        } else {
+            $from = max(0, $col - 160);
+            $to   = min($length, $col + 240);
 
-            if ('' !== $error) {
-                return [0, 0, $error];
-            }
+            $return_data = (0 < $from ? '…' : '')
+                . mb_substr($line, $from, $to - $from, 'UTF-8')
+                . ($length > $to ? '…' : '');
 
-            if ($total < $line) {
-                return [0, 0, 'start=' . $start . '超出总行数' . $total];
-            }
-
-            $from = $index[$line - 1];
+            unset($from, $to);
         }
 
-        if (null !== $end) {
-            [$line, $error] = $this->resolveLine($end, $total, 'end');
-
-            if ('' !== $error) {
-                return [0, 0, $error];
-            }
-
-            if ($total < $line) {
-                return [0, 0, 'end=' . $end . '超出总行数' . $total];
-            }
-
-            $to = $line < $total ? $index[$line] : $length;
-        }
-
-        if ($to < $from) {
-            return [0, 0, 'end行在start行之前，区间内无行'];
-        }
-
-        unset($index, $length, $start, $end, $total, $line, $error);
-        return [$from, $to, ''];
+        unset($line, $col, $length);
+        return $return_data;
     }
 
     /**
-     * @param string $region
-     * @param array  $edit
-     * @param bool   $want_groups
+     * @param int[] $lines
+     *
+     * @return string
+     */
+    private function listLines(array $lines): string
+    {
+        $shown  = array_slice($lines, 0, 10);
+        $result = implode(',', $shown) . (10 < count($lines) ? '…' : '');
+
+        unset($lines, $shown);
+        return $result;
+    }
+
+    /**
+     * @param string $line
+     * @param array  $opt
      *
      * @return array
      */
-    private function collectMatches(string $region, array $edit, bool $want_groups): array
+    private function matchLine(string $line, array $opt): array
     {
-        if (!$edit['regex']) {
-            $needle  = $edit['old'];
-            $matches = [];
-            $offset  = 0;
+        $indexes = [];
+        $column  = 0;
 
-            while (false !== ($position = $edit['ignore_case']
-                    ? stripos($region, $needle, $offset)
-                    : strpos($region, $needle, $offset))) {
-                $matches[] = [$position, strlen($needle), []];
-                $offset    = $position + strlen($needle);
+        foreach ($opt['patterns'] as $i => $term) {
+            if ([] !== $opt['regexes']) {
+                if (1 !== preg_match($opt['regexes'][$i], $line, $found, PREG_OFFSET_CAPTURE) || '' === ($found[0][0] ?? '')) {
+                    continue;
+                }
+
+                $term     = $found[0][0];
+                $position = mb_strlen(substr($line, 0, $found[0][1]), 'UTF-8');
+            } else {
+                $position = mb_stripos($line, $term, 0, 'UTF-8');
+
+                if (false === $position) {
+                    continue;
+                }
             }
 
-            return [$matches, ''];
+            $indexes[] = $i;
+            $column    = 0 === $column ? $position + 1 : $column;
         }
 
-        $pattern = '/' . $edit['old'] . '/' . ($edit['ignore_case'] ? 'i' : '') . 'u';
+        $result = [$indexes, $column];
 
-        try {
-            $flags = PREG_OFFSET_CAPTURE | PREG_UNMATCHED_AS_NULL | ($want_groups ? PREG_SET_ORDER : 0);
-            $found = preg_match_all($pattern, $region, $sets, $flags);
-        } catch (\Throwable $throwable) {
-            return [[], '正则无效：' . $throwable->getMessage() . '（表达式 ' . $this->preview($edit['old']) . '）'];
-        }
-
-        if (false === $found) {
-            return [[], '正则匹配失败：' . preg_last_error_msg() . '（表达式 ' . $this->preview($edit['old']) . '）'];
-        }
-
-        $matches  = [];
-        $taken_to = 0;
-        $hits     = $want_groups ? $sets : ($sets[0] ?? []);
-
-        foreach ($hits as $hit) {
-            $pair     = $want_groups ? ($hit[0] ?? []) : $hit;
-            $text     = $pair[0] ?? null;
-            $position = $pair[1] ?? -1;
-
-            if (!is_string($text) || '' === $text || 0 > $position || $position < $taken_to) {
-                continue;
-            }
-
-            $matches[] = [$position, strlen($text), $want_groups ? $hit : []];
-            $taken_to  = $position + strlen($text);
-        }
-
-        if ([] === $matches && 0 < $found) {
-            return [[], '正则命中均为空串，无法替换；请检查表达式'];
-        }
-
-        unset($region, $edit, $want_groups, $needle, $offset, $position, $pattern, $flags, $found, $sets, $throwable, $taken_to, $hits, $hit, $pair, $text);
-        return [$matches, ''];
+        unset($line, $opt, $indexes, $column, $i, $term, $found, $position);
+        return $result;
     }
 
     /**
@@ -2584,115 +2028,6 @@ class handler extends Factory
 
         unset($index, $bom, $matches, $total, $cursor, $position, $offset);
         return $lines;
-    }
-
-    /**
-     * @param int[] $lines
-     *
-     * @return string
-     */
-    private function listLines(array $lines): string
-    {
-        $shown  = array_slice($lines, 0, 10);
-        $result = implode(',', $shown) . (10 < count($lines) ? '…' : '');
-
-        unset($lines, $shown);
-        return $result;
-    }
-
-    /**
-     * @param array $edit
-     *
-     * @return string
-     */
-    private function replaceMissed(array $edit): string
-    {
-        $result = (null !== $edit['start'] ? 'start–end行段内' : '文件中')
-            . '未找到' . ($edit['regex'] ? '正则' : '文本') . '匹配'
-            . ($edit['ignore_case'] ? '（已忽略大小写）' : '（区分大小写）')
-            . '；查找内容「' . $this->preview($edit['old']) . '」，可先用readFile核对原文';
-
-        unset($edit);
-        return $result;
-    }
-
-    /**
-     * @param string $text
-     * @param int    $limit
-     *
-     * @return string
-     */
-    private function preview(string $text, int $limit = 60): string
-    {
-        $text   = str_replace(["\r", "\n", "\t"], ['\\r', '\\n', '\\t'], $text);
-        $result = mb_strwidth($text, 'UTF-8') <= $limit ? $text : mb_substr($text, 0, $limit, 'UTF-8') . '…';
-
-        unset($text, $limit);
-        return $result;
-    }
-
-    /**
-     * @param        $handle
-     * @param string $data
-     *
-     * @return bool
-     */
-    private function writeAll($handle, string $data): bool
-    {
-        $offset = 0;
-        $length = strlen($data);
-
-        while ($offset < $length) {
-            $written = fwrite($handle, substr($data, $offset, 1048576));
-
-            if (false === $written || 0 === $written) {
-                return false;
-            }
-
-            $offset += $written;
-        }
-
-        unset($handle, $data, $offset, $length, $written);
-        return true;
-    }
-
-    /**
-     * @param string $source
-     * @param        $handle
-     *
-     * @return array
-     */
-    private function copyInto(string $source, $handle): array
-    {
-        try {
-            $src = fopen($source, 'rb');
-        } catch (\Throwable) {
-            $src = false;
-        }
-
-        if (false === $src) {
-            return [0, true, '无法读取当前内容：' . $source];
-        }
-
-        try {
-            $bytes = stream_copy_to_stream($src, $handle);
-
-            if (false === $bytes) {
-                return [0, true, '无法读取当前内容：' . $source];
-            }
-
-            if (0 === $bytes || 0 !== fseek($src, -1, SEEK_END)) {
-                return [$bytes, true, ''];
-            }
-
-            $result = [$bytes, "\n" === fread($src, 1), ''];
-
-            unset($source, $handle, $bytes);
-            return $result;
-        } finally {
-            fclose($src);
-            unset($src);
-        }
     }
 
     /**
@@ -2777,6 +2112,118 @@ class handler extends Factory
     }
 
     /**
+     * @param $handle
+     *
+     * @return int
+     */
+    private function countRemainingLines($handle): int
+    {
+        $lines     = 0;
+        $last_char = '';
+
+        while (true) {
+            $chunk = fread($handle, 8388608);
+
+            if (false === $chunk) {
+                return -1;
+            }
+
+            if ('' === $chunk) {
+                break;
+            }
+
+            $lines     += substr_count($chunk, "\n");
+            $last_char = substr($chunk, -1);
+        }
+
+        if ('' !== $last_char && "\n" !== $last_char) {
+            ++$lines;
+        }
+
+        unset($handle, $last_char, $chunk);
+        return $lines;
+    }
+
+    /**
+     * @param string $dir
+     * @param array  $temps
+     * @param string $error
+     *
+     * @return string|false
+     */
+    private function addTemp(string $dir, array &$temps, string &$error = ''): string|false
+    {
+        $error = '';
+
+        try {
+            $path = tempnam($dir, '.edit-');
+        } catch (\Throwable $throwable) {
+            $path  = false;
+            $error = $throwable->getMessage();
+
+            unset($throwable);
+        }
+
+        if (false !== $path) {
+            $temps[] = $path;
+        }
+
+        unset($dir);
+        return $path;
+    }
+
+    /**
+     * @param string $source
+     * @param array  $edit
+     * @param string $temp_path
+     * @param bool   $verify
+     * @param bool   $byte_edit
+     *
+     * @return array
+     */
+    private function applyEdit(string $source, array $edit, string $temp_path, bool $verify, bool $byte_edit = false): array
+    {
+        try {
+            $handle = fopen($temp_path, 'wb');
+        } catch (\Throwable) {
+            $handle = false;
+        }
+
+        if (false === $handle) {
+            return [[], 0, '无法创建临时文件：' . $temp_path];
+        }
+
+        try {
+            [$result, $error] = match ($edit['op']) {
+                'write' => $this->runWrite($source, $edit, $handle),
+                'write_base64' => $this->runWriteBase64($source, $edit, $handle),
+                'replace' => $this->runReplace($source, $edit, $handle),
+                'insert_lines' => $this->runInsertLines($source, $edit, $handle),
+                'replace_lines' => $this->runReplaceLines($source, $edit, $handle),
+            };
+        } finally {
+            fclose($handle);
+        }
+
+        if ('' !== $error) {
+            return [[], 0, $error];
+        }
+
+        [$total, $error] = ('write_base64' !== $edit['op'] && $verify && !$byte_edit)
+            ? $this->checkFileLines($temp_path)
+            : $this->countFileLines($temp_path);
+
+        if ('' !== $error) {
+            return [[], 0, $error];
+        }
+
+        $result = [$result, $total, ''];
+
+        unset($source, $edit, $temp_path, $verify, $byte_edit, $handle, $error, $total);
+        return $result;
+    }
+
+    /**
      * @param string    $temp_path
      * @param int|false $file_perms
      *
@@ -2791,16 +2238,236 @@ class handler extends Factory
     }
 
     /**
-     * @param string $dir_path
+     * @param        $handle
+     * @param string $data
      *
      * @return bool
      */
-    private function makeDirectory(string $dir_path): bool
+    private function writeAll($handle, string $data): bool
+    {
+        $offset = 0;
+        $length = strlen($data);
+
+        while ($offset < $length) {
+            $written = fwrite($handle, substr($data, $offset, 1048576));
+
+            if (false === $written || 0 === $written) {
+                return false;
+            }
+
+            $offset += $written;
+        }
+
+        unset($handle, $data, $offset, $length, $written);
+        return true;
+    }
+
+    /**
+     * @param        $handle
+     * @param string $prefix
+     * @param string $block
+     * @param string $suffix
+     *
+     * @return bool
+     */
+    private function writeSpliced($handle, string $prefix, string $block, string $suffix): bool
+    {
+        $result = $this->writeAll($handle, $prefix)
+            && $this->writeAll($handle, $block)
+            && $this->writeAll($handle, $suffix);
+
+        unset($handle, $prefix, $block, $suffix);
+        return $result;
+    }
+
+    /**
+     * @param string $temp_path
+     * @param string $data
+     *
+     * @return string
+     */
+    private function writeTemp(string $temp_path, string $data): string
     {
         try {
-            return mkdir($dir_path, 0777, true) || is_dir($dir_path);
+            $handle = fopen($temp_path, 'wb');
         } catch (\Throwable) {
-            return is_dir($dir_path);
+            $handle = false;
+        }
+
+        if (false === $handle) {
+            return '无法写入临时文件：' . $temp_path;
+        }
+
+        $error = '';
+
+        try {
+            $written = $this->writeAll($handle, $data);
+
+            if (false === $written) {
+                throw new \RuntimeException('文件写入时发生错误');
+            }
+        } catch (\Throwable $throwable) {
+            $error = '临时文件"' . $temp_path . '"写入失败：' . $throwable->getMessage();
+        }
+
+        fclose($handle);
+
+        unset($temp_path, $data, $handle, $written);
+        return $error;
+    }
+
+    /**
+     * @param string $source
+     *
+     * @return string
+     */
+    private function detectEol(string $source): string
+    {
+        if ('' === $source) {
+            return '';
+        }
+
+        $result = $this->pickEol($this->readSample($source, self::PROBE_SAMPLE_BYTES));
+
+        unset($source);
+        return $result;
+    }
+
+    /**
+     * @param string $path
+     *
+     * @return string
+     */
+    private function detectEncoding(string $path): string
+    {
+        $profile  = $this->probeSample($this->readSample($path, self::PROBE_SAMPLE_BYTES));
+        $encoding = $profile['encoding'];
+
+        unset($path, $profile);
+        return $encoding;
+    }
+
+    /**
+     * @param string $new
+     * @param string $file_eol
+     *
+     * @return string
+     */
+    private function resolveEol(string $new, string $file_eol): string
+    {
+        if ('' !== $file_eol) {
+            return $file_eol;
+        }
+
+        $own = $this->pickEol($new);
+
+        unset($new, $file_eol);
+        return '' !== $own ? $own : "\n";
+    }
+
+    /**
+     * @param int|null $line
+     * @param int      $total
+     * @param string   $field
+     *
+     * @return array
+     */
+    private function resolveLine(?int $line, int $total, string $field): array
+    {
+        if (null === $line) {
+            return [0, $field . '缺失'];
+        }
+
+        $resolved = 0 < $line ? $line : $total + $line + 1;
+
+        if (1 > $resolved) {
+            return [0, $field . '=' . $line . '超出总行数' . $total . '（负数从末尾倒数，-1为最后一行）'];
+        }
+
+        unset($line, $total, $field);
+        return [$resolved, ''];
+    }
+
+    /**
+     * @param string $content
+     * @param array  $index
+     * @param array  $edit
+     *
+     * @return array
+     */
+    private function resolveLineRegion(string $content, array $index, array $edit): array
+    {
+        $total  = count($index);
+        $start  = null;
+        $end    = null;
+        $marker = null;
+
+        if (null !== $edit['before']) {
+            [$marker, $error] = $this->locateAnchor($content, $index, $edit['before'], $edit['anchor']);
+
+            if ('' !== $error) {
+                return [0, 0, 'before：' . $error];
+            }
+        }
+
+        if (null !== $edit['after']) {
+            [$hit, $error] = $this->locateAnchor(
+                $content,
+                $index,
+                $edit['after'],
+                '' !== $edit['anchor'] ? $edit['anchor'] : 'first',
+                null === $marker ? 1 : $marker + 1
+            );
+
+            if ('' !== $error) {
+                return [0, 0, 'after：' . $error];
+            }
+
+            $start = null === $marker ? $hit : $marker + 1;
+            $end   = null === $marker ? $hit : $hit - 1;
+        } elseif (null !== $marker) {
+            $start = $marker;
+        }
+
+        if (null === $start) {
+            [$start, $error] = $this->resolveLine($edit['start'], $total, 'start');
+
+            if ('' !== $error) {
+                return [0, 0, $error];
+            }
+        }
+
+        if (null === $end) {
+            [$end, $error] = $this->resolveLine($edit['end'] ?? $start, $total, 'end');
+
+            if ('' !== $error) {
+                return [0, 0, $error];
+            }
+        }
+
+        if ($total < $start) {
+            return [0, 0, 'start=' . ($edit['start'] ?? $start) . '超出总行数' . $total];
+        }
+
+        if ($end < $start) {
+            return [0, 0, 'end=' . $end . '小于start=' . $start . '，区间内无行' . (null !== $edit['before'] && null !== $edit['after'] ? '（两锚点相邻）' : '')];
+        }
+
+        unset($content, $index, $edit, $total, $marker, $error, $hit);
+        return [$start, $end, ''];
+    }
+
+    /**
+     * @param string $path
+     *
+     * @return int|false
+     */
+    private function fileSize(string $path): int|false
+    {
+        try {
+            return filesize($path);
+        } catch (\Throwable) {
+            return false;
         }
     }
 
@@ -2819,16 +2486,119 @@ class handler extends Factory
     }
 
     /**
-     * @param string $path
+     * @param string $text
      *
-     * @return int|false
+     * @return string
      */
-    private function fileSize(string $path): int|false
+    private function pickEol(string $text): string
+    {
+        $lf   = substr_count($text, "\n");
+        $crlf = substr_count($text, "\r\n");
+
+        unset($text);
+        return 0 === $lf ? '' : (2 * $crlf > $lf ? "\r\n" : "\n");
+    }
+
+    /**
+     * @param string $sample
+     *
+     * @return string
+     */
+    private function describeEol(string $sample): string
+    {
+        $lf   = substr_count($sample, "\n");
+        $crlf = substr_count($sample, "\r\n");
+
+        $result = match (true) {
+            0 === $lf => 'none',
+            0 === $crlf => 'lf',
+            $crlf === $lf => 'crlf',
+            default => 'mixed',
+        };
+
+        unset($sample, $lf, $crlf);
+        return $result;
+    }
+
+    /**
+     * @param string $source
+     *
+     * @return array
+     */
+    private function loadText(string $source): array
+    {
+        if ('' === $source) {
+            return ['', [], 0, "\n", ''];
+        }
+
+        try {
+            $size = filesize($source);
+        } catch (\Throwable) {
+            $size = false;
+        }
+
+        if (false === $size) {
+            return ['', [], 0, "\n", '无法读取当前内容：' . $source];
+        }
+
+        if (self::MAX_EDIT_BYTES < $size) {
+            return ['', [], 0, "\n", '文件' . $this->humanSize($size) . '超过64MB，按行与按文本编辑需整体载入；请改用write覆写'];
+        }
+
+        try {
+            $content = file_get_contents($source);
+        } catch (\Throwable) {
+            $content = false;
+        }
+
+        if (false === $content) {
+            return ['', [], 0, "\n", '无法读取当前内容：' . $source];
+        }
+
+        $bom = str_starts_with($content, "\xEF\xBB\xBF") ? 3 : 0;
+
+        $result = [$content, $this->lineIndex($content, $bom), $bom, $this->pickEol(substr($content, $bom)), ''];
+
+        unset($source, $size, $content, $bom);
+        return $result;
+    }
+
+    /**
+     * @param string $source
+     * @param        $handle
+     *
+     * @return array
+     */
+    private function copyInto(string $source, $handle): array
     {
         try {
-            return filesize($path);
+            $src = fopen($source, 'rb');
         } catch (\Throwable) {
-            return false;
+            $src = false;
+        }
+
+        if (false === $src) {
+            return [0, true, '无法读取当前内容：' . $source];
+        }
+
+        try {
+            $bytes = stream_copy_to_stream($src, $handle);
+
+            if (false === $bytes) {
+                return [0, true, '无法读取当前内容：' . $source];
+            }
+
+            if (0 === $bytes || 0 !== fseek($src, -1, SEEK_END)) {
+                return [$bytes, true, ''];
+            }
+
+            $result = [$bytes, "\n" === fread($src, 1), ''];
+
+            unset($source, $handle, $bytes);
+            return $result;
+        } finally {
+            fclose($src);
+            unset($src);
         }
     }
 
@@ -2857,33 +2627,152 @@ class handler extends Factory
     }
 
     /**
-     * @param string $dir
-     * @param string $error
+     * @param string $content
+     * @param array  $index
+     * @param string $text
+     * @param string $pick
+     * @param int    $from
      *
-     * @return string|false
+     * @return array
      */
-    private function tempPath(string $dir, string &$error = ''): string|false
+    private function locateAnchor(string $content, array $index, string $text, string $pick, int $from = 1): array
     {
-        $error = '';
+        $total  = count($index);
+        $needle = mb_strtolower($text, 'UTF-8');
+        $hits   = [];
 
-        set_error_handler(function (int $severity, string $message) use (&$error): bool
-        {
-            $error = $message;
-            return true;
-        });
+        for ($line = max(1, $from); $line <= $total; ++$line) {
+            $start = $index[$line - 1];
+            $end   = $line < $total ? $index[$line] : strlen($content);
+            $body  = mb_strtolower(rtrim(substr($content, $start, $end - $start), "\r\n"), 'UTF-8');
 
-        try {
-            $path = tempnam($dir, '.edit-');
-        } catch (\Throwable) {
-            $path = false;
-        } finally {
-            restore_error_handler();
+            if (!str_contains($body, $needle)) {
+                continue;
+            }
+
+            if ('first' === $pick) {
+                return [$line, ''];
+            }
+
+            $hits[] = $line;
+
+            if (20 <= count($hits)) {
+                break;
+            }
         }
 
-        $result = false === $path ? false : $path;
+        if ([] === $hits) {
+            return [0, '锚点「' . $text . '」' . (1 < $from ? '在第' . $from . '行之后' : '')
+                . '未找到；可先用readFile搜索核对'];
+        }
 
-        unset($dir, $error, $severity, $message, $path);
+        if (1 !== count($hits) && '' === $pick) {
+            return [0, '锚点「' . $text . '」命中' . (20 === count($hits) ? '至少' : '')
+                . count($hits) . '行（' . $this->listLines($hits) . '），请加长锚点或传anchor=first/last'];
+        }
+
+        $result = [$hits[count($hits) - 1], ''];
+
+        unset($content, $index, $text, $pick, $from, $total, $needle, $hits, $line, $start, $end, $body);
         return $result;
+    }
+
+    /**
+     * @param array $edit
+     *
+     * @return string
+     */
+    private function replaceMissed(array $edit): string
+    {
+        $result = (null !== $edit['start'] ? 'start–end行段内' : '文件中')
+            . '未找到' . ($edit['regex'] ? '正则' : '文本') . '匹配'
+            . ($edit['ignore_case'] ? '（已忽略大小写）' : '（区分大小写）')
+            . '；查找内容「' . $this->preview($edit['old']) . '」，可先用readFile核对原文';
+
+        unset($edit);
+        return $result;
+    }
+
+    /**
+     * @param string $dir_path
+     *
+     * @return bool
+     */
+    private function makeDirectory(string $dir_path): bool
+    {
+        try {
+            return mkdir($dir_path, 0777, true) || is_dir($dir_path);
+        } catch (\Throwable) {
+            return is_dir($dir_path);
+        }
+    }
+
+    /**
+     * @param string $text
+     * @param int    $limit
+     *
+     * @return string
+     */
+    private function preview(string $text, int $limit = 60): string
+    {
+        $text   = str_replace(["\r", "\n", "\t"], ['\\r', '\\n', '\\t'], $text);
+        $result = mb_strwidth($text, 'UTF-8') <= $limit ? $text : mb_substr($text, 0, $limit, 'UTF-8') . '…';
+
+        unset($text, $limit);
+        return $result;
+    }
+
+    /**
+     * @param array $edit
+     *
+     * @return string[]
+     */
+    private function inferOp(array $edit): array
+    {
+        $filled = fn(mixed $value): bool => null !== $value && '' !== $value;
+
+        if ($filled($edit['old'] ?? null)) {
+            return ['replace', ''];
+        }
+
+        if ($filled($edit['line'] ?? null)) {
+            return ['insert_lines', ''];
+        }
+
+        if ($filled($edit['start'] ?? null) || $filled($edit['end'] ?? null)) {
+            return ['replace_lines', ''];
+        }
+
+        if (true === ($edit['append'] ?? null)) {
+            return ['write', ''];
+        }
+
+        $result = ['', '缺少op参数：' . (
+            $filled($edit['before'] ?? null) || $filled($edit['after'] ?? null)
+                ? '仅给before或after无法区分insert_lines与replace_lines'
+                : '仅给new无法确认是否要覆写全文'
+            ) . '，请补op（' . implode('/', self::EDIT_OPS) . '）'];
+
+        unset($edit, $filled);
+        return $result;
+    }
+
+    /**
+     * @param mixed $value
+     *
+     * @return string
+     */
+    private function showValue(mixed $value): string
+    {
+        if (is_bool($value)) {
+            return '（收到' . ($value ? 'true' : 'false') . '）';
+        }
+
+        if (is_scalar($value)) {
+            return '（收到' . json_encode($value, JSON_FORMAT) . '）';
+        }
+
+        return '（收到' . gettype($value) . '）';
     }
 
     /**
@@ -2897,69 +2786,345 @@ class handler extends Factory
     }
 
     /**
-     * @param string $text
+     * @param string $region
+     * @param array  $edit
+     * @param bool   $want_groups
      *
-     * @return string
+     * @return array
      */
-    private function pickEol(string $text): string
+    private function collectMatches(string $region, array $edit, bool $want_groups): array
     {
-        $lf   = substr_count($text, "\n");
-        $crlf = substr_count($text, "\r\n");
+        if (!$edit['regex']) {
+            $needle  = $edit['old'];
+            $matches = [];
+            $offset  = 0;
 
-        unset($text);
-        return 0 === $lf ? '' : (2 * $crlf > $lf ? "\r\n" : "\n");
+            while (false !== ($position = $edit['ignore_case']
+                    ? stripos($region, $needle, $offset)
+                    : strpos($region, $needle, $offset))) {
+                $matches[] = [$position, strlen($needle), []];
+                $offset    = $position + strlen($needle);
+            }
+
+            return [$matches, ''];
+        }
+
+        $pattern = '/' . $edit['old'] . '/' . ($edit['ignore_case'] ? 'i' : '') . 'u';
+
+        try {
+            $flags = PREG_OFFSET_CAPTURE | PREG_UNMATCHED_AS_NULL | ($want_groups ? PREG_SET_ORDER : 0);
+            $found = preg_match_all($pattern, $region, $sets, $flags);
+        } catch (\Throwable $throwable) {
+            return [[], '正则无效：' . $throwable->getMessage() . '（表达式 ' . $this->preview($edit['old']) . '）'];
+        }
+
+        if (false === $found) {
+            return [[], '正则匹配失败：' . preg_last_error_msg() . '（表达式 ' . $this->preview($edit['old']) . '）'];
+        }
+
+        $matches  = [];
+        $taken_to = 0;
+        $hits     = $want_groups ? $sets : ($sets[0] ?? []);
+
+        foreach ($hits as $hit) {
+            $pair     = $want_groups ? ($hit[0] ?? []) : $hit;
+            $text     = $pair[0] ?? null;
+            $position = $pair[1] ?? -1;
+
+            if (!is_string($text) || '' === $text || 0 > $position || $position < $taken_to) {
+                continue;
+            }
+
+            $matches[] = [$position, strlen($text), $want_groups ? $hit : []];
+            $taken_to  = $position + strlen($text);
+        }
+
+        if ([] === $matches && 0 < $found) {
+            return [[], '正则命中均为空串，无法替换；请检查表达式'];
+        }
+
+        unset($region, $edit, $want_groups, $needle, $offset, $position, $pattern, $flags, $found, $sets, $throwable, $taken_to, $hits, $hit, $pair, $text);
+        return [$matches, ''];
     }
 
     /**
-     * @param string $source
+     * @param array $scanned
+     * @param int   $total_lines
+     * @param array $opt
      *
-     * @return string
+     * @return array
      */
-    private function detectEol(string $source): string
+    private function renderTextResult(array $scanned, int $total_lines, array $opt): array
     {
-        if ('' === $source) {
-            return '';
+        $searching = [] !== $opt['patterns'];
+
+        $result = [
+            'status'      => 'success',
+            'file_type'   => 'text',
+            'total_lines' => $total_lines,
+            'content'     => ''
+        ];
+
+        if ($searching) {
+            $result['total_matches']    = $scanned['matches'];
+            $result['matches_returned'] = $scanned['returned'];
+
+            if (1 < count($opt['patterns'])) {
+                $result['pattern_hits'] = $scanned['hits'];
+            }
         }
 
-        $result = $this->pickEol($this->readSample($source, self::PROBE_SAMPLE_BYTES));
+        if ([] !== $scanned['output']) {
+            $formatted = [];
+            $last      = 0;
 
-        unset($source);
+            foreach ($scanned['output'] as $number => $text) {
+                if (0 < $last && $number > $last + 1) {
+                    $formatted[] = '...';
+                }
+
+                $prefix      = isset($scanned['matched'][$number]) ? '>> ' : '';
+                $formatted[] = $opt['line_numbers'] ? $prefix . $number . ': ' . $text : $prefix . $text;
+
+                $last = $number;
+            }
+
+            $result['content'] = implode("\n", $formatted);
+
+            unset($scanned, $total_lines, $opt, $searching, $formatted, $last, $number, $text, $prefix);
+            return $result;
+        }
+
+        if (0 === $total_lines) {
+            $result['message'] = '文件为空';
+        } elseif ($scanned['start'] > $total_lines) {
+            $result['message'] = '起始行超出总行数（共' . $total_lines . '行）';
+        } elseif ($searching) {
+            $result['message'] = '范围内无匹配行';
+
+            if ($scanned['scanned_to'] < $total_lines) {
+                $result['message'] .= '（已扫至第' . $scanned['scanned_to'] . '行，共' . $total_lines . '行）';
+            }
+
+            if ([] !== $opt['regexes'] && str_contains(implode('', $opt['patterns']), chr(92))) {
+                $result['message'] .= '（正则含反斜杠：若你要匹配的是转义符本身，入参里需写成两个反斜杠；不确定就改用字符类，如[0-9]）';
+            }
+        }
+
+        unset($scanned, $total_lines, $opt, $searching);
         return $result;
+    }
+
+    /**
+     * @param string $template
+     * @param array  $groups
+     *
+     * @return string[]
+     */
+    private function expandRefs(string $template, array $groups): array
+    {
+        $length = strlen($template);
+        $count  = 0;
+
+        foreach (array_keys($groups) as $key) {
+            if (is_int($key) && $key > $count) {
+                $count = $key;
+            }
+        }
+
+        $text   = '';
+        $offset = 0;
+
+        while ($offset < $length) {
+            $char = $template[$offset];
+            $next = $offset + 1 < $length ? $template[$offset + 1] : '';
+
+            if ('\\' === $char && ('$' === $next || '\\' === $next)) {
+                $text   .= $next;
+                $offset += 2;
+                continue;
+            }
+
+            if ('$' !== $char) {
+                $text .= $char;
+                ++$offset;
+                continue;
+            }
+
+            if ('$' === $next) {
+                $text   .= '$';
+                $offset += 2;
+                continue;
+            }
+
+            if ('{' === $next) {
+                $closed = strpos($template, '}', $offset + 2);
+
+                if (false === $closed) {
+                    return ['', '替换模板中的${缺少收尾大括号（' . $this->preview($template) . '）'];
+                }
+
+                $name   = substr($template, $offset + 2, $closed - $offset - 2);
+                $brace  = true;
+                $offset = $closed + 1;
+            } else {
+                $digits = '';
+
+                while (2 > strlen($digits) && $offset + 1 + strlen($digits) < $length
+                    && ctype_digit($template[$offset + 1 + strlen($digits)])) {
+                    $digits .= $template[$offset + 1 + strlen($digits)];
+                }
+
+                if ('' === $digits) {
+                    $text .= '$';
+                    ++$offset;
+                    continue;
+                }
+
+                $name   = $digits;
+                $brace  = false;
+                $offset += 1 + strlen($digits);
+            }
+
+            if (!array_key_exists($name, $groups)) {
+                return ['', '替换模板引用' . ($brace ? '${' . $name . '}' : '$' . $name) . '，但'
+                    . (
+                    $brace
+                        ? '表达式无该命名捕获组'
+                        : '表达式' . (0 === $count ? '无捕获组' : '仅' . $count . '个捕获组（$1-$' . $count . '）')
+                    ) . '；字面$请改写$$'];
+            }
+
+            $value = $groups[$name][0] ?? null;
+            $text  .= is_string($value) ? $value : '';
+        }
+
+        unset($template, $groups, $length, $count, $key, $offset, $char, $next, $closed, $name, $brace, $digits, $value);
+        return [$text, ''];
     }
 
     /**
      * @param string $sample
      *
-     * @return string
+     * @return array
      */
-    private function describeEol(string $sample): string
+    private function probeSample(string $sample): array
     {
-        $lf   = substr_count($sample, "\n");
-        $crlf = substr_count($sample, "\r\n");
+        $utf16    = $this->utf16Bom($sample);
+        $encoding = 'UTF-8';
 
-        $result = match (true) {
-            0 === $lf => 'none',
-            0 === $crlf => 'lf',
-            $crlf === $lf => 'crlf',
-            default => 'mixed',
-        };
+        if ('' !== $utf16) {
+            $encoding = $utf16;
+        } elseif ('' !== $sample && !mb_check_encoding($sample, 'UTF-8')) {
+            $encoding = mb_detect_encoding($sample, ['GB18030', 'BIG-5'], true) ?: 'UNKNOWN';
+        }
 
-        unset($sample, $lf, $crlf);
+        $bom = str_starts_with($sample, "\xEF\xBB\xBF") || '' !== $utf16;
+
+        $result = [
+            'encoding'    => $encoding,
+            'line_ending' => $this->describeEol($sample),
+            'bom'         => $bom
+        ];
+
+        unset($sample, $utf16, $encoding, $bom);
         return $result;
     }
 
     /**
-     * @param string $path
+     * @param array    $index
+     * @param int      $length
+     * @param int|null $start
+     * @param int|null $end
+     *
+     * @return array
+     */
+    private function regionOffsets(array $index, int $length, ?int $start, ?int $end): array
+    {
+        $total = count($index);
+        $from  = 0;
+        $to    = $length;
+
+        if (null !== $start) {
+            [$line, $error] = $this->resolveLine($start, $total, 'start');
+
+            if ('' !== $error) {
+                return [0, 0, $error];
+            }
+
+            if ($total < $line) {
+                return [0, 0, 'start=' . $start . '超出总行数' . $total];
+            }
+
+            $from = $index[$line - 1];
+        }
+
+        if (null !== $end) {
+            [$line, $error] = $this->resolveLine($end, $total, 'end');
+
+            if ('' !== $error) {
+                return [0, 0, $error];
+            }
+
+            if ($total < $line) {
+                return [0, 0, 'end=' . $end . '超出总行数' . $total];
+            }
+
+            $to = $line < $total ? $index[$line] : $length;
+        }
+
+        if ($to < $from) {
+            return [0, 0, 'end行在start行之前，区间内无行'];
+        }
+
+        unset($index, $length, $start, $end, $total, $line, $error);
+        return [$from, $to, ''];
+    }
+
+    /**
+     * @param array $edits
      *
      * @return string
      */
-    private function detectEncoding(string $path): string
+    private function byteEditBlocker(array $edits): string
     {
-        $profile  = $this->probeSample($this->readSample($path, self::PROBE_SAMPLE_BYTES));
-        $encoding = $profile['encoding'];
+        foreach ($edits as $index => $edit) {
+            if (in_array($edit['op'], ['write', 'write_base64'], true)) {
+                continue;
+            }
 
-        unset($path, $profile);
-        return $encoding;
+            foreach (['new', 'old'] as $field) {
+                if (!isset($edit[$field]) || !is_string($edit[$field]) || '' === $edit[$field]) {
+                    continue;
+                }
+
+                if (!mb_check_encoding($edit[$field], 'ASCII')) {
+                    return '第' . ($index + 1) . '项' . $edit['op'] . '的' . $field . '含非ASCII字符，按字节编辑无法转码；请先转为UTF-8，或改用write覆写';
+                }
+            }
+        }
+
+        unset($edits, $index, $edit, $field);
+        return '';
+    }
+
+    /**
+     * @param string $encoding
+     * @param string $line_ending
+     * @param bool   $bom
+     *
+     * @return array
+     */
+    private function textMetaFromProfile(string $encoding, string $line_ending, bool $bom): array
+    {
+        $result = [
+            'encoding'    => $encoding,
+            'line_ending' => $line_ending,
+            'bom'         => $bom
+        ];
+
+        unset($encoding, $line_ending, $bom);
+        return $result;
     }
 
     /**
@@ -3061,38 +3226,6 @@ class handler extends Factory
 
     /**
      * @param string $path
-     * @param int    $bytes
-     *
-     * @return string
-     */
-    private function readSample(string $path, int $bytes): string
-    {
-        try {
-            $handle = fopen($path, 'rb');
-        } catch (\Throwable) {
-            $handle = false;
-        }
-
-        if (false === $handle) {
-            unset($path, $bytes);
-
-            return '';
-        }
-
-        try {
-            $sample = fread($handle, $bytes);
-        } catch (\Throwable) {
-            $sample = false;
-        } finally {
-            fclose($handle);
-        }
-
-        unset($path, $handle, $bytes);
-        return false === $sample ? '' : $sample;
-    }
-
-    /**
-     * @param string $path
      * @param string $enc
      *
      * @return array|string[]
@@ -3129,159 +3262,5 @@ class handler extends Factory
 
         unset($path, $enc, $raw);
         return [$utf8, $bom, ''];
-    }
-
-    /**
-     * @param string $temp_path
-     * @param string $data
-     *
-     * @return string
-     */
-    private function writeTemp(string $temp_path, string $data): string
-    {
-        try {
-            $handle = fopen($temp_path, 'wb');
-        } catch (\Throwable) {
-            $handle = false;
-        }
-
-        if (false === $handle) {
-            return '无法写入临时文件：' . $temp_path;
-        }
-
-        $failed = false;
-
-        try {
-            $written = $this->writeAll($handle, $data);
-
-            if (false === $written) {
-                $failed = true;
-            }
-        } catch (\Throwable) {
-            $failed = true;
-        } finally {
-            fclose($handle);
-        }
-
-        unset($temp_path, $data, $handle, $written);
-        return $failed ? '临时文件写入失败' : '';
-    }
-
-    /**
-     * @param string $new
-     * @param string $file_eol
-     *
-     * @return string
-     */
-    private function resolveEol(string $new, string $file_eol): string
-    {
-        if ('' !== $file_eol) {
-            return $file_eol;
-        }
-
-        $own = $this->pickEol($new);
-
-        unset($new, $file_eol);
-        return '' !== $own ? $own : "\n";
-    }
-
-    /**
-     * @param string $text
-     * @param string $eol
-     *
-     * @return string
-     */
-    private function matchEol(string $text, string $eol): string
-    {
-        $text = str_replace("\r\n", "\n", $text);
-        return "\n" === $eol ? $text : str_replace("\n", "\r\n", $text);
-    }
-
-    /**
-     * @param string $template
-     * @param array  $groups
-     *
-     * @return string[]
-     */
-    private function expandRefs(string $template, array $groups): array
-    {
-        $length = strlen($template);
-        $count  = 0;
-
-        foreach (array_keys($groups) as $key) {
-            if (is_int($key) && $key > $count) {
-                $count = $key;
-            }
-        }
-
-        $text   = '';
-        $offset = 0;
-
-        while ($offset < $length) {
-            $char = $template[$offset];
-            $next = $offset + 1 < $length ? $template[$offset + 1] : '';
-
-            if ('\\' === $char && ('$' === $next || '\\' === $next)) {
-                $text   .= $next;
-                $offset += 2;
-                continue;
-            }
-
-            if ('$' !== $char) {
-                $text .= $char;
-                ++$offset;
-                continue;
-            }
-
-            if ('$' === $next) {
-                $text   .= '$';
-                $offset += 2;
-                continue;
-            }
-
-            if ('{' === $next) {
-                $closed = strpos($template, '}', $offset + 2);
-
-                if (false === $closed) {
-                    return ['', '替换模板中的${缺少收尾大括号（' . $this->preview($template) . '）'];
-                }
-
-                $name   = substr($template, $offset + 2, $closed - $offset - 2);
-                $brace  = true;
-                $offset = $closed + 1;
-            } else {
-                $digits = '';
-
-                while (2 > strlen($digits) && $offset + 1 + strlen($digits) < $length
-                    && ctype_digit($template[$offset + 1 + strlen($digits)])) {
-                    $digits .= $template[$offset + 1 + strlen($digits)];
-                }
-
-                if ('' === $digits) {
-                    $text .= '$';
-                    ++$offset;
-                    continue;
-                }
-
-                $name   = $digits;
-                $brace  = false;
-                $offset += 1 + strlen($digits);
-            }
-
-            if (!array_key_exists($name, $groups)) {
-                return ['', '替换模板引用' . ($brace ? '${' . $name . '}' : '$' . $name) . '，但'
-                    . (
-                    $brace
-                        ? '表达式无该命名捕获组'
-                        : '表达式' . (0 === $count ? '无捕获组' : '仅' . $count . '个捕获组（$1-$' . $count . '）')
-                    ) . '；字面$请改写$$'];
-            }
-
-            $value = $groups[$name][0] ?? null;
-            $text  .= is_string($value) ? $value : '';
-        }
-
-        unset($template, $groups, $length, $count, $key, $offset, $char, $next, $closed, $name, $brace, $digits, $value);
-        return [$text, ''];
     }
 }

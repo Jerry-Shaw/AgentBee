@@ -154,4 +154,28 @@ describe('multi-step thinking and tool merging', () => {
     expect(thinkOnly[0].think).toBe('Thinking');
     expect(thinkOnly[0].toolEvents).toBeUndefined();
   });
+
+  it('keeps renderKey anchored to the first message id from think-only through tools and final reply', () => {
+    const step1 = mainMessage('t1', { think: 'Initial thought', status: 'loading' });
+    const step1WithTool = mainTool('t1', { think: 'Initial thought', status: 'loading' });
+    const step2WithTool = mainTool('t2', { think: 'Next thought', status: 'loading' });
+    const finalReply = mainMessage('final', { think: 'Done thinking', content: 'Answer', status: 'done' });
+
+    const stage1 = mergeToolOnlyMessages([step1]);
+    const stage2 = mergeToolOnlyMessages([step1WithTool]);
+    const stage3 = mergeToolOnlyMessages([step1WithTool, step2WithTool]);
+    const stage4 = mergeToolOnlyMessages([step1WithTool, step2WithTool, finalReply]);
+
+    expect(stage1[0].renderKey || stage1[0].id).toBe('t1');
+    expect(stage2[0].renderKey || stage2[0].id).toBe('t1');
+    expect(stage3[0].renderKey || stage3[0].id).toBe('t1');
+    expect(stage4[0].renderKey || stage4[0].id).toBe('t1');
+    expect(stage4[0].id).toBe('final');
+
+    const groupedStage3 = groupToolMessages([step1WithTool, step2WithTool]);
+    const groupedStage4 = groupToolMessages([step1WithTool, step2WithTool, finalReply]);
+    expect(groupedStage3[0].renderKey || groupedStage3[0].id).toBe('t1');
+    expect(groupedStage4[0].renderKey || groupedStage4[0].id).toBe('t1');
+    expect(groupedStage4[0].id).toBe('final');
+  });
 });

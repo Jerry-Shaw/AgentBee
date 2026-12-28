@@ -114,6 +114,7 @@ export function Sidebar({
         />
       </nav>
 
+      {/* Jerry (95620e6 / 12ad544): WS 地址状态条移至插件管理上方，点击直达设置页「WebSocket 设置」。 */}
       <button
         type="button"
         onClick={onOpenConnectionSettings}

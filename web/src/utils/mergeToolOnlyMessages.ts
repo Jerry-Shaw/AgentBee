@@ -36,8 +36,10 @@ export function mergeToolOnlyMessages(messages: ChatMessage[], options: { childW
   function combine(target: ChatMessage, prefix: ChatMessage[]): ChatMessage {
     const toolEvents = [...prefix.flatMap(message => message.toolEvents || []), ...(target.toolEvents || [])];
     const think = joinThink([...prefix.map(message => message.think), target.think]);
+    const renderKey = prefix.length ? (prefix[0].renderKey || prefix[0].id) : target.renderKey;
     return {
       ...target,
+      ...(renderKey ? { renderKey } : {}),
       ...(think ? { think } : {}),
       ...(toolEvents.length ? { toolEvents } : {}),
     };
@@ -50,12 +52,17 @@ export function mergeToolOnlyMessages(messages: ChatMessage[], options: { childW
   }
 
   for (const source of messages) {
+    const hasMissingCreateId = (event: ToolEvent): boolean => (
+      event.memoryCreateId === undefined || Boolean(event.calls?.some(hasMissingCreateId))
+    );
     const withSource = (event: ToolEvent): ToolEvent => ({
       ...event,
       memoryCreateId: event.memoryCreateId ?? source.memoryCreateId,
       calls: event.calls?.map(withSource),
     });
     const message = source.toolEvents?.length
+      && source.memoryCreateId !== undefined
+      && source.toolEvents.some(hasMissingCreateId)
       ? { ...source, toolEvents: source.toolEvents.map(withSource) } : source;
     // Main-process bubbles are not targets; keep pending child tools for the next reply.
     if (options.childWindow && message.role === 'assistant' && message.sender === 'AgentBee') {

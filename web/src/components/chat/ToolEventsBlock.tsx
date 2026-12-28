@@ -41,7 +41,13 @@ export function ToolEventsBlock({
     const flat = events.flatMap((event) => (event.calls?.length ? event.calls : [event]));
     const calls = flat.filter((event) => event.kind === 'tool_calls');
     const results = flat.filter((event) => event.kind === 'tool_result');
-    const paired: ToolRound[] = calls.map((call) => ({ key: `call-${call.id}`, call }));
+    // Jerry (95620e6): 配对行 key 去掉数组 index 后缀以稳定展开态；仅在 ID 重复时追加序号避免冲突。
+    const seenCallIds = new Map<string, number>();
+    const paired: ToolRound[] = calls.map((call) => {
+      const count = seenCallIds.get(call.id) ?? 0;
+      seenCallIds.set(call.id, count + 1);
+      return { key: count ? `call-${call.id}-${count}` : `call-${call.id}`, call };
+    });
     const used = new Set<ToolEvent>();
 
     for (const round of paired) {
@@ -66,8 +72,13 @@ export function ToolEventsBlock({
       }
     }
 
-    results.forEach((result, index) => {
-      if (!used.has(result)) paired.push({ key: `result-${result.id}`, result });
+    const seenResultIds = new Map<string, number>();
+    results.forEach((result) => {
+      if (!used.has(result)) {
+        const count = seenResultIds.get(result.id) ?? 0;
+        seenResultIds.set(result.id, count + 1);
+        paired.push({ key: count ? `result-${result.id}-${count}` : `result-${result.id}`, result });
+      }
     });
     return paired;
   }, [events]);

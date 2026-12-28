@@ -89,26 +89,23 @@ export function ChatPane() {
   const items = useMemo<ChatItem[]>(() => {
     const slice = conversationLocal.slice(Math.max(0, conversationLocal.length - visibleCount));
     const merged = mergeToolOnlyMessages(mergeLocalAndMemoryMessages(slice, memoryRecords));
-    // 合并后的 message.id 属于最后一条消息，追加工具或正文时会变。
-    // 只用首个工具的身份固定整组的 React 子树，不改业务 id，也不用同轮共享的 messageId。
-    const usedToolKeys = new Set<string>();
+    // 取代 Jerry (9dabf76) 的 tool-group key：该 key 仅在有工具时才生效，think 先到、工具后到时
+    // key 会突变导致整条 ChatMessage 卸载重建并闪烁。改用合并层锚定的首条消息 id（renderKey）。
+    const usedKeys = new Set<string>();
     return merged
       .filter((message) => message.isSubTalk !== 1 && !(message.role === 'system' && !message.isRemoteHistory))
-      .map((message): ChatItem => {
-        const first = message.toolEvents?.[0];
-        const tool = first?.calls?.[0] ?? first;
-        let key = message.id;
-        if (tool?.id) {
-          const groupKey = `tool-group:${JSON.stringify([activeSessionId, tool.kind, tool.id])}`;
-          // 若不同组复用了工具 ID，后续组仍用各自的消息 ID，避免重复 key。
-          if (!usedToolKeys.has(groupKey)) {
-            usedToolKeys.add(groupKey);
-            key = groupKey;
-          }
-        }
+      .map((message, index): ChatItem => {
+        const baseKey = message.renderKey || message.id;
+        let key = baseKey;
+        if (usedKeys.has(key)) key = message.id;
+        if (usedKeys.has(key)) key = `${message.id}:${index}`;
+        usedKeys.add(key);
         return { key, type: 'message', message };
       });
-  }, [activeSessionId, conversationLocal, memoryRecords, visibleCount]);
+  }, [conversationLocal, memoryRecords, visibleCount]);
+
+  const itemsRef = useRef<ChatItem[]>(items);
+  itemsRef.current = items;
 
   /**
    * 只在「末尾那条消息有变化」时变化。
@@ -319,6 +316,45 @@ export function ChatPane() {
   /** 这个会话一条历史都没有（本地没有、服务端也没有）：显示空态引导，而不是「没有更早记录」。 */
   const sessionIsEmpty = !conversationLocal.length && !memoryRecords.length;
 
+  const handleDeleteMemory = useCallback((createId: number) => {
+    controller.deleteMemoryMessage(createId);
+  }, [controller]);
+
+  const handlePreviewFile = useCallback((file: Parameters<typeof controller.openFilePreview>[0]) => {
+    controller.openFilePreview(file);
+  }, [controller]);
+
+  const handleResendUserMessage = useCallback((messageId: string) => {
+    const source = itemsRef.current
+      .map((item) => item.message)
+      .find((message) => message?.id === messageId && message.role === 'user');
+    if (!source) return;
+    if (source.isRemoteHistory) {
+      if (source.content.trim()) {
+        agent.sendText(source.content);
+        scrollToBottom();
+      }
+      return;
+    }
+    if (!source.content.trim() && !source.attachments?.length) return;
+    agent.sendText(source.content, (source.attachments || []).map((attachment) => ({ ...attachment })));
+    scrollToBottom();
+  }, [agent, scrollToBottom]);
+
+  const handleUpdateAndResend = useCallback((messageId: string, content: string) => {
+    const history = itemsRef.current
+      .map((item) => item.message)
+      .find((message) => message?.id === messageId && message.role === 'user' && message.isRemoteHistory);
+    if (history) {
+      agent.sendText(content);
+      scrollToBottom();
+      return;
+    }
+    const updated = sessions.updateMessageContent(messageId, content);
+    if (updated) agent.resendEditedText(messageId, content);
+    scrollToBottom();
+  }, [agent, scrollToBottom, sessions]);
+
   return (
     <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
       <SystemLogGroup key={activeSessionId} messages={systemEvents} />
@@ -413,10 +449,10 @@ export function ChatPane() {
                   <ChatMessage
                     message={item.message}
                     memoryDeleteDisabled={!canSend || memoryReadMode !== null}
-                    onDeleteMemory={(createId) => controller.deleteMemoryMessage(createId)}
-                    onResend={(messageId) => resendUserMessage(messageId)}
-                    onUpdateAndResend={(messageId, content) => updateAndResend(messageId, content)}
-                    onPreviewFile={(file) => controller.openFilePreview(file)}
+                    onDeleteMemory={handleDeleteMemory}
+                    onResend={handleResendUserMessage}
+                    onUpdateAndResend={handleUpdateAndResend}
+                    onPreviewFile={handlePreviewFile}
                     onInteract={pauseFollowing}
                     showDebugInfo={showDebugInfo}
                   />
@@ -443,35 +479,4 @@ export function ChatPane() {
       ) : null}
     </div>
   );
-
-  function resendUserMessage(messageId: string) {
-    const source = items
-      .map((item) => item.message)
-      .find((message) => message?.id === messageId && message.role === 'user');
-    if (!source) return;
-    if (source.isRemoteHistory) {
-      if (source.content.trim()) {
-        agent.sendText(source.content);
-        scrollToBottom();
-      }
-      return;
-    }
-    if (!source.content.trim() && !source.attachments?.length) return;
-    agent.sendText(source.content, (source.attachments || []).map((attachment) => ({ ...attachment })));
-    scrollToBottom();
-  }
-
-  function updateAndResend(messageId: string, content: string) {
-    const history = items
-      .map((item) => item.message)
-      .find((message) => message?.id === messageId && message.role === 'user' && message.isRemoteHistory);
-    if (history) {
-      agent.sendText(content);
-      scrollToBottom();
-      return;
-    }
-    const updated = sessions.updateMessageContent(messageId, content);
-    if (updated) agent.resendEditedText(messageId, content);
-    scrollToBottom();
-  }
 }

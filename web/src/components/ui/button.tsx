@@ -10,6 +10,7 @@ import { cn } from '../../lib/cn';
  * 主操作靠对比度而不是靠彩色。状态的黄/橙/绿只出现在圆点和文字上。
  */
 const buttonVariants = cva(
+  // Jerry (95620e6): 增加 active:scale-[0.97] 按压缩放与按压色阶反馈。
   'inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-sm font-medium transition-colors duration-150 active:scale-[0.97] disabled:pointer-events-none disabled:opacity-45 [&_svg]:shrink-0',
   {
     variants: {

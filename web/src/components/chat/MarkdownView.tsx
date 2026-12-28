@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import { memo, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { useLabels } from '../../lib/useLabels';
 import {
   buildMarkdownHtml,
@@ -19,23 +19,31 @@ interface MarkdownViewProps {
   text: string;
   /** 正在流式输出：启用「稳定段 + 尾巴」切分。 */
   streaming?: boolean;
+  /** 转义正文里的原始 HTML 标签（如思考文本中的 `<dir>` / `<div>`），代码块不受影响。 */
+  escapeRawHtml?: boolean;
   /** 收窄的正文（历史消息、子专家）也用同一套渲染。 */
   className?: string;
 }
 
-export function MarkdownView({ text, streaming = false, className }: MarkdownViewProps) {
+export const MarkdownView = memo(function MarkdownView({
+  text,
+  streaming = false,
+  escapeRawHtml = false,
+  className,
+}: MarkdownViewProps) {
   const t = useLabels();
   const bodyRef = useRef<HTMLDivElement>(null);
   const positionsRef = useRef<number[]>([]);
 
   const { stable, tail } = useMemo(() => {
-    if (!streaming) return { stable: buildMarkdownHtml(text, t), tail: '' };
+    const options = escapeRawHtml ? { escapeRawHtml: true } : undefined;
+    if (!streaming) return { stable: buildMarkdownHtml(text, t, options), tail: '' };
     const split = splitStreamingMarkdown(text);
     return {
-      stable: split.stable ? buildMarkdownHtml(split.stable, t) : '',
-      tail: split.tail ? buildMarkdownHtml(split.tail, t) : '',
+      stable: split.stable ? buildMarkdownHtml(split.stable, t, options) : '',
+      tail: split.tail ? buildMarkdownHtml(split.tail, t, options) : '',
     };
-  }, [streaming, text, t]);
+  }, [escapeRawHtml, streaming, text, t]);
 
   // 用户滚动时记位置（捕获阶段，容器内部的滚动也能收到）。
   useEffect(() => {
@@ -84,7 +92,7 @@ export function MarkdownView({ text, streaming = false, className }: MarkdownVie
       {tail ? <div dangerouslySetInnerHTML={{ __html: tail }} /> : null}
     </div>
   );
-}
+});
 
 /** 复制到剪贴板；受限环境（file:// / 无权限）退回 textarea + execCommand。 */
 export async function copyText(text: string): Promise<void> {

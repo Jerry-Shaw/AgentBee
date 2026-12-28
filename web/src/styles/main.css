@@ -155,7 +155,7 @@ body {
   outline: none;
 }
 
-/* 桌面输入栏与会话栏底部：不依赖主指针的 (hover: hover)，兼容触屏电脑外接鼠标。 */
+/* Jerry (12ad544): 桌面输入栏与会话栏底部 hover 反馈，不依赖主指针 (hover: hover)，兼容触屏电脑外接鼠标。 */
 @media (width > 820px) {
   :where(footer textarea + div button, aside > nav ~ button, aside > nav ~ div button):enabled:hover {
     cursor: pointer;

@@ -28,6 +28,8 @@ export type ServerEventType =
 
 export interface ChatMessage {
   id: string;
+  /** Display-only stable React key anchored to the first message in a merged assistant group. */
+  renderKey?: string;
   role: MessageRole;
   content: string;
   time: string;

@@ -284,21 +284,24 @@ export function SubAgentPanel({ agentName }: { agentName: string }) {
       ) : null}
 
       <div className="grid min-w-0 grid-cols-1 gap-3">
-        {items.map((message) => (
-          <div key={message.id} data-chat-anchor={message.id} className="min-w-0">
-            <ChatMessage
-              message={message}
-              serverIdentityOnly
-              copyOnly
-              memoryDeleteDisabled={!canSend}
-              onDeleteMemory={(createId) => controller.deleteChildMemoryMessage(createId)}
-              onPreviewFile={(file) => controller.openFilePreview(file)}
-              onInteract={pauseFollowing}
-              childWindow
-              showDebugInfo={showDebugInfo}
-            />
-          </div>
-        ))}
+        {items.map((message) => {
+          const key = message.renderKey || message.id;
+          return (
+            <div key={key} data-chat-anchor={key} className="min-w-0">
+              <ChatMessage
+                message={message}
+                serverIdentityOnly
+                copyOnly
+                memoryDeleteDisabled={!canSend}
+                onDeleteMemory={(createId) => controller.deleteChildMemoryMessage(createId)}
+                onPreviewFile={(file) => controller.openFilePreview(file)}
+                onInteract={pauseFollowing}
+                childWindow
+                showDebugInfo={showDebugInfo}
+              />
+            </div>
+          );
+        })}
       </div>
     </div>
   );

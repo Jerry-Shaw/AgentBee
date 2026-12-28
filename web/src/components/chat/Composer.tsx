@@ -338,6 +338,7 @@ export function Composer() {
               disabled={!canSend || configSaving || reconnectPending}
               onSelect={(model) => controller.selectComposerModel(model)}
             />
+            {/* Jerry (95620e6): 停止按钮改为桌面端常驻可见且随时可点击。 */}
             <button
               type="button"
               onClick={() => agent.stopCurrent()}

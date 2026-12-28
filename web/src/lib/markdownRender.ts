@@ -9,8 +9,12 @@ import type { Messages } from '../core/i18n';
  * 这两层包裹**必须保留**：`ChatMessage` 靠它们定位 `scrollLeft`，
  * 流式重渲染时把读者正在看的列位置还原回去（见 `usePreservedScrollLeft`）。
  */
-export function buildMarkdownHtml(markdown: string, labels: Messages): string {
-  const html = renderMarkdown(markdown);
+export function buildMarkdownHtml(
+  markdown: string,
+  labels: Messages,
+  options?: { escapeRawHtml?: boolean },
+): string {
+  const html = renderMarkdown(markdown, false, options);
   if (!/<(?:pre|table)\b/i.test(html)) return html;
 
   const container = document.createElement('div');

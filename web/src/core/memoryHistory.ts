@@ -254,8 +254,10 @@ export function groupToolMessages(messages: ChatMessage[]): ChatMessage[] {
   const combine = (target: ChatMessage, prefix: ChatMessage): ChatMessage => {
     const toolEvents = [...(prefix.toolEvents || []), ...(target.toolEvents || [])];
     const think = joinThink([prefix.think, target.think]);
+    const renderKey = prefix.renderKey || prefix.id;
     return {
       ...target,
+      renderKey,
       ...(think ? { think } : {}),
       ...(toolEvents.length ? { toolEvents } : {}),
     };

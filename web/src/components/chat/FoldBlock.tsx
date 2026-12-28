@@ -25,6 +25,8 @@ interface FoldBlockProps {
   className?: string;
 }
 
+const SUMMARY_MAX_CHARS = 320;
+
 export function FoldBlock({
   icon,
   title,
@@ -38,17 +40,23 @@ export function FoldBlock({
 }: FoldBlockProps) {
   const [open, setOpen] = useState(defaultOpen);
 
+  // 收起态只截取前段文本解析，避免超长思考在流式期间每帧全文重跑 marked + DOMPurify。
+  const summaryPreview = useMemo(() => {
+    if (open || !summary) return '';
+    return summary.slice(0, SUMMARY_MAX_CHARS);
+  }, [open, summary]);
+
   const summaryHtml = useMemo(() => {
-    if (!summary || !markdown) return '';
-    return summary
+    if (!summaryPreview || !markdown) return '';
+    return summaryPreview
       .split(/\r?\n[ \t]*\r?\n+/)
       .map((part) => part.replace(/\s+/g, ' ').trim())
       .filter(Boolean)
       .map((part) => renderInlineMarkdown(part))
       .join(' ');
-  }, [markdown, summary]);
+  }, [markdown, summaryPreview]);
 
-  const plainSummary = useMemo(() => (summary || '').replace(/\s+/g, ' ').trim(), [summary]);
+  const plainSummary = useMemo(() => summaryPreview.replace(/\s+/g, ' ').trim(), [summaryPreview]);
 
   const toggle = () => {
     const next = !open;
@@ -62,7 +70,7 @@ export function FoldBlock({
         type="button"
         onClick={toggle}
         aria-expanded={open}
-        className="flex h-8 w-full min-w-0 items-center gap-2 rounded-sm px-1 text-left transition-colors hover:bg-card-muted"
+        className="flex h-8 w-full min-w-0 items-center gap-2 overflow-hidden rounded-sm px-1 text-left transition-colors hover:bg-card-muted"
       >
         <span className="flex size-4 shrink-0 items-center justify-center text-fg-faint">
           {icon}

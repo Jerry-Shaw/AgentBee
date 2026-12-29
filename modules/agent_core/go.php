@@ -110,7 +110,7 @@ class go extends Factory
                 $this->core->app->script_path,
                 '/modules/agent_openai/go/' . $worker_type,
                 $this->core->utils->config->user_name,
-                $this->core->utils->config->IOData->src_input['port'] ?? 8686
+                $this->core->utils->config->user_port
             ]
         )->run($proc_idx);
 

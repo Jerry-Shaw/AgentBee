@@ -30,11 +30,11 @@ class skills
                 'type'     => 'function',
                 'function' => [
                     'name'        => 'reboot',
-                    'description' => '重启系统，仅需要时调用。',
+                    'description' => '重启当前Agent进程，仅需要时调用；调用前先总结需执行的任务。',
                     'parameters'  => [
                         'type'       => 'object',
                         'properties' => [
-                            'startup_tasks' => ['type' => 'string', 'default' => '', 'description' => '一次性启动任务，重启后执行；空串=无任务。']
+                            'startup_tasks' => ['type' => 'string', 'default' => '', 'description' => '重启后执行的一次性启动任务；空串=无任务。']
                         ]
                     ]
                 ]

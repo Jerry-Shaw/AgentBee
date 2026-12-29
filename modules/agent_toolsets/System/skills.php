@@ -29,6 +29,19 @@ class skills
             [
                 'type'     => 'function',
                 'function' => [
+                    'name'        => 'reboot',
+                    'description' => '重启系统，仅需要时调用。',
+                    'parameters'  => [
+                        'type'       => 'object',
+                        'properties' => [
+                            'startup_tasks' => ['type' => 'string', 'default' => '', 'description' => '一次性启动任务，重启后执行；空串=无任务。']
+                        ]
+                    ]
+                ]
+            ],
+            [
+                'type'     => 'function',
+                'function' => [
                     'name'        => 'cleanContext',
                     'description' => '上下文过长时清理较早的消息，保留摘要及近期消息；返回history衔接摘要。',
                     'parameters'  => [

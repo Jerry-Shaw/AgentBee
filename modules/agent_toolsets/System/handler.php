@@ -46,6 +46,55 @@ class handler extends Factory
      * @param array      $payload_data
      * @param agent_core $agent_core
      *
+     * @return string[]
+     * @throws \ReflectionException
+     * @throws \Exception
+     */
+    public function reboot(array $payload_data, agent_core $agent_core): array
+    {
+        if ('' !== $payload_data['startup_tasks']) {
+            $agent_core->memory->addTask(
+                $payload_data['session_id'],
+                $payload_data['startup_tasks'],
+                date('Y-m-d H:i:s', time() + 10)
+            );
+        }
+
+        $worker_pid = $agent_core->core->utils->getChildWorker(WORKER_MAIN, WORKER_MAIN, 'worker_pid');
+
+        $agent_core->core->OSMgr->killPid($worker_pid);
+
+        fclose($agent_core->core->socketMgr->master_sock[$agent_core->core->socketMgr->master_id]);
+
+        $agent_core->core->caller->runAsync(
+            $agent_core->core->OSMgr->getPhpPath() . ' '
+            . $agent_core->core->app->script_path . ' '
+            . '-c="/modules/agent_core/go/reboot" '
+            . '-d="' . http_build_query(
+                [
+                    'name' => $agent_core->core->utils->config->user_name,
+                    'port' => $agent_core->core->utils->config->user_port
+                ]
+            ) . '"',
+            true,
+            true
+        );
+
+        $agent_core->core->OSMgr->killPid(getmypid());
+
+        $result = [
+            'status'  => 'success',
+            'message' => '[系统提醒] 系统即将重启！'
+        ];
+
+        unset($payload_data, $agent_core, $worker_pid);
+        return $result;
+    }
+
+    /**
+     * @param array      $payload_data
+     * @param agent_core $agent_core
+     *
      * @return array
      */
     public function cleanContext(array $payload_data, agent_core $agent_core): array

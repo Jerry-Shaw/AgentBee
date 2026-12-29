@@ -141,6 +141,31 @@ class go extends Factory
     }
 
     /**
+     * @param string $name
+     * @param int    $port
+     *
+     * @return void
+     * @throws \ReflectionException
+     * @throws \Exception
+     */
+    public function reboot(string $name, int $port): void
+    {
+        sleep(3);
+
+        $this->core->caller->runAsync(
+            $this->core->OSMgr->getPhpPath() . ' '
+            . $this->core->app->script_path . ' '
+            . '/modules/agent_core/go/start '
+            . $name . ' '
+            . $port,
+            true,
+            true
+        );
+
+        unset($name, $port);
+    }
+
+    /**
      * Start WebSocket server and worker process.
      *
      * @return void

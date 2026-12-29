@@ -41,6 +41,26 @@ class go extends Factory
     /**
      * Placeholder — intercepted by procWorker, forwarded to main process.
      *
+     * @param string $startup_tasks
+     *
+     * @return array
+     */
+    public function reboot(string $startup_tasks = ''): array
+    {
+        $result = [
+            'action'        => __FUNCTION__,
+            'worker_name'   => WORKER_MAIN,
+            'startup_tasks' => $startup_tasks,
+            'handler'       => handler::class
+        ];
+
+        unset($startup_tasks);
+        return $result;
+    }
+
+    /**
+     * Placeholder — intercepted by procWorker, forwarded to main process.
+     *
      * @param string $history_summary
      * @param int    $keep_normal
      * @param int    $max_tool_pairs

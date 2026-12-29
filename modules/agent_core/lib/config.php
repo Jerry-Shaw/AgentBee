@@ -101,6 +101,8 @@ class config extends Factory
 
             if (0 < $this->user_port) {
                 $config_data['agent_server']['port'] = $this->user_port;
+            } else {
+                $this->user_port = $config_data['agent_server']['port'];
             }
 
             if (!isset($config_data['workspace_path']) || '' === $config_data['workspace_path']) {

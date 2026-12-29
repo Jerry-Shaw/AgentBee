@@ -61,10 +61,10 @@ class handler extends Factory
         }
 
         $worker_pid = $agent_core->core->utils->getChildWorker(WORKER_MAIN, WORKER_MAIN, 'worker_pid');
-
         $agent_core->core->OSMgr->killPid($worker_pid);
 
         fclose($agent_core->core->socketMgr->master_sock[$agent_core->core->socketMgr->master_id]);
+        flock($agent_core->boot_fp, LOCK_UN);
 
         $agent_core->core->caller->runAsync(
             $agent_core->core->OSMgr->getPhpPath() . ' '

@@ -70,7 +70,7 @@ class go extends Factory
     public function initChild(bool $reload = false): void
     {
         $llm_params  = [];
-        $config_file = $this->core->utils->config->config_path . DIRECTORY_SEPARATOR . 'Collaborator.json';
+        $config_file = $this->core->utils->config->conf_path . DIRECTORY_SEPARATOR . 'Collaborator.json';
 
         if (is_file($config_file)) {
             $llm_params = json_decode(file_get_contents($config_file), true) ?? [];

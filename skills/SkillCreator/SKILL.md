@@ -129,7 +129,7 @@ triggers:
 
 ```php
 use modules\agent_core\lib\config;
-$config_file = config::new()->config_path . DIRECTORY_SEPARATOR . 'ToolName.json';
+$config_file = config::new()->conf_path . DIRECTORY_SEPARATOR . 'ToolName.json';
 ```
 
 - **材料**：提供脱敏 `config/ToolName.json` 与中英双语 `config/README.md`。说明类型、必填项、默认值、范围、获取方式、部署、验证和缺失后果。实用模板只列生效字段，教学占位须标注不生效。

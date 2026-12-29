@@ -22,7 +22,7 @@
    ```php
    use modules\agent_core\lib\config;
 
-   $config_file = config::new()->config_path . DIRECTORY_SEPARATOR . 'Calculator.json';
+   $config_file = config::new()->conf_path . DIRECTORY_SEPARATOR . 'Calculator.json';
    ```
 
    `modules/agent_core/lib/config.php` 是类文件，不是配置目录。不得硬编码用户名、根目录 `config/` 或工具目录，也不得回退读取旧目录或其他用户的配置。该表达式只取得路径，不读取文件；`config::get()` 读取的是 Agent 主配置，不能代替工具配置读取。
@@ -55,7 +55,7 @@
    ```php
    use modules\agent_core\lib\config;
 
-   $config_file = config::new()->config_path . DIRECTORY_SEPARATOR . 'Calculator.json';
+   $config_file = config::new()->conf_path . DIRECTORY_SEPARATOR . 'Calculator.json';
    ```
 
    `modules/agent_core/lib/config.php` is the class file, not the configuration directory. Do not hardcode a username, the project-root `config/` directory, or the tool directory. Never fall back to legacy directories or another user's configuration. This expression only resolves the path; it does not read the file. `config::get()` reads the Agent's main configuration, not arbitrary tool configuration.

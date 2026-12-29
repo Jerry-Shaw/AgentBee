@@ -35,11 +35,12 @@ class config extends Factory
 
     public int $user_port = 0;
 
+    public string $boot_file     = '';
     public string $user_name     = '';
     public string $base_path     = '';
     public string $user_path     = '';
     public string $proc_path     = '';
-    public string $config_path   = '';
+    public string $conf_path     = '';
     public string $config_file   = '';
     public string $hardware_hash = '';
 
@@ -59,8 +60,9 @@ class config extends Factory
         $this->base_path   = $this->app->root_path . DIRECTORY_SEPARATOR . 'user';
         $this->user_path   = $this->base_path . DIRECTORY_SEPARATOR . $this->user_name;
         $this->proc_path   = $this->user_path . DIRECTORY_SEPARATOR . '.proc';
-        $this->config_path = $this->user_path . DIRECTORY_SEPARATOR . 'config';
-        $this->config_file = $this->config_path . DIRECTORY_SEPARATOR . WORKER_MAIN . '.json';
+        $this->conf_path   = $this->user_path . DIRECTORY_SEPARATOR . 'config';
+        $this->boot_file   = $this->user_path . DIRECTORY_SEPARATOR . '.boot';
+        $this->config_file = $this->conf_path . DIRECTORY_SEPARATOR . WORKER_MAIN . '.json';
 
         if (isset($this->IOData->src_argv[1]) && is_numeric($this->IOData->src_argv[1])) {
             $user_port = (int)$this->IOData->src_argv[1];
@@ -179,8 +181,8 @@ class config extends Factory
         $config_data = array_merge($this->agent_config, $config_data);
         $config_hash = $config_data['agent_llm']['hw_hash'];
 
-        if (!is_dir($this->config_path)) {
-            mkdir($this->config_path, 0777, true);
+        if (!is_dir($this->conf_path)) {
+            mkdir($this->conf_path, 0777, true);
         }
 
         $this->writeJson($this->config_file, $config_data);

@@ -525,7 +525,7 @@ class utils extends Factory
      */
     public function loadConfig(string $name, array $required = []): array
     {
-        $conf_file = $this->config->config_path . DIRECTORY_SEPARATOR . $name . '.json';
+        $conf_file = $this->config->conf_path . DIRECTORY_SEPARATOR . $name . '.json';
 
         if (!is_file($conf_file) || !is_readable($conf_file)) {
             throw new \RuntimeException('Missing config file: ' . $conf_file);
@@ -804,7 +804,7 @@ class utils extends Factory
         $prompts[] = '- 系统：' . PHP_OS . ' ' . php_uname('r');
         $prompts[] = '- 版本：' . AGENT_NAME . ' v' . AGENT_VERSION . '（架构：' . NS_NAMESPACE . '/' . NS_VER . '）';
         $prompts[] = '- 工作区：`' . $work_path . '`；根目录：`' . $this->app->root_path . DIRECTORY_SEPARATOR . '`';
-        $prompts[] = '- 配置目录：`' . $this->config->config_path . DIRECTORY_SEPARATOR . '`';
+        $prompts[] = '- 配置目录：`' . $this->config->conf_path . DIRECTORY_SEPARATOR . '`';
         $prompts[] = '- 技能目录：`' . $this->app->root_path . DIRECTORY_SEPARATOR . 'skills' . DIRECTORY_SEPARATOR . '`';
         $prompts[] = '- 入口脚本：`' . $this->app->script_path . '`';
         $prompts[] = '- PHP：' . PHP_VERSION . '（`' . $php_path . '`）';
@@ -916,7 +916,7 @@ class utils extends Factory
         $prompts[] = '## 你的环境';
         $prompts[] = '- 系统：' . PHP_OS . ' ' . php_uname('r');
         $prompts[] = '- 工作区：`' . $work_path . '`；根目录：`' . $this->app->root_path . DIRECTORY_SEPARATOR . '`';
-        $prompts[] = '- 配置目录：`' . $this->config->config_path . DIRECTORY_SEPARATOR . '`';
+        $prompts[] = '- 配置目录：`' . $this->config->conf_path . DIRECTORY_SEPARATOR . '`';
         $prompts[] = '- 技能目录：`' . $this->app->root_path . DIRECTORY_SEPARATOR . 'skills' . DIRECTORY_SEPARATOR . '`';
         $prompts[] = '- 入口脚本：`' . $this->app->script_path . '`';
         $prompts[] = '- PHP：' . PHP_VERSION . '（`' . $this->OSMgr->getPhpPath() . '`）';

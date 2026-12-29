@@ -210,7 +210,7 @@ class plugins extends Factory
                 $disabled[] = $id;
             }
 
-            $this->utils->config->writeJson($this->utils->config->config_path . DIRECTORY_SEPARATOR . 'Plugins.json', ['disabled' => $disabled]);
+            $this->utils->config->writeJson($this->utils->config->conf_path . DIRECTORY_SEPARATOR . 'Plugins.json', ['disabled' => $disabled]);
         }
 
         $result = ['enabled' => $enabled, 'configured' => $plugin_item['configured']];
@@ -324,7 +324,7 @@ class plugins extends Factory
 
             $configured  = false;
             $config_mode = $mod_data['config'] ?? false ? 'required' : 'optional';
-            $user_config = $this->utils->config->config_path . DIRECTORY_SEPARATOR . $conf_file;
+            $user_config = $this->utils->config->conf_path . DIRECTORY_SEPARATOR . $conf_file;
 
             if (is_file($user_config)) {
                 $config_data = $this->utils->config->readJson($user_config);
@@ -361,7 +361,7 @@ class plugins extends Factory
      */
     private function getDisabledList(): array
     {
-        $conf_file = $this->utils->config->config_path . DIRECTORY_SEPARATOR . 'Plugins.json';
+        $conf_file = $this->utils->config->conf_path . DIRECTORY_SEPARATOR . 'Plugins.json';
 
         if (!is_file($conf_file)) {
             return [];
@@ -409,7 +409,7 @@ class plugins extends Factory
 
         $result = [
             $plugin['dir'] . DIRECTORY_SEPARATOR . 'config' . DIRECTORY_SEPARATOR . $plugin['conf_file'],
-            $this->utils->config->config_path . DIRECTORY_SEPARATOR . $plugin['conf_file']
+            $this->utils->config->conf_path . DIRECTORY_SEPARATOR . $plugin['conf_file']
         ];
 
         unset($id, $plugin, $default_file, $core_root, $core_list, $name);

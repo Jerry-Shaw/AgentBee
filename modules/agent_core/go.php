@@ -187,6 +187,8 @@ class go extends Factory
             function () use ($boot_fp): void
             {
                 flock($boot_fp, LOCK_UN);
+                fclose($boot_fp);
+                unset($boot_fp);
             }
         );
 

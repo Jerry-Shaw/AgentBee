@@ -65,6 +65,7 @@ class handler extends Factory
 
         fclose($agent_core->core->socketMgr->master_sock[$agent_core->core->socketMgr->master_id]);
         flock($agent_core->boot_fp, LOCK_UN);
+        fclose($agent_core->boot_fp);
 
         $agent_core->core->caller->runAsync(
             $agent_core->core->OSMgr->getPhpPath() . ' '

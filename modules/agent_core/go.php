@@ -724,7 +724,9 @@ class go extends Factory
         }
 
         while (null !== ($buffer = array_shift($this->core->utils->message_buffers))) {
-            $this->core->sendMessage($buffer);
+            if (0 === $this->core->sendMessage($buffer)) {
+                break;
+            }
         }
 
         unset($socket_id, $buffer);

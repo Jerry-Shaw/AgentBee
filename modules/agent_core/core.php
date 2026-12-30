@@ -197,15 +197,15 @@ final class core extends Factory
      * @param array $message
      * @param array $to_sockets
      *
-     * @return void
+     * @return int
      * @throws \Random\RandomException
      * @throws \ReflectionException
      */
-    public function sendMessage(array $message, array $to_sockets = []): void
+    public function sendMessage(array $message, array $to_sockets = []): int
     {
         if (!isset($message['type'])) {
             $this->utils->debug('System', 'Missing type (' . json_encode($message, JSON_FORMAT) . ')', 'debug');
-            return;
+            return -1;
         }
 
         if ([] === $to_sockets) {
@@ -213,9 +213,9 @@ final class core extends Factory
         }
 
         if ([] === $to_sockets) {
-            $this->utils->message_buffers[] = $message;
+            array_unshift($this->utils->message_buffers, $message);
             $this->utils->debug('System', 'No client online, message queued in buffer for next delivery.', 'debug');
-            return;
+            return 0;
         }
 
         $buffers = ['create_id' => (int)(microtime(true) * 1000000)] + $message;
@@ -231,6 +231,7 @@ final class core extends Factory
         }
 
         unset($message, $to_sockets, $buffers, $socket_id, $socket_status);
+        return 1;
     }
 
     /**

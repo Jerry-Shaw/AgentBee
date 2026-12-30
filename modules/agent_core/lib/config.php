@@ -35,14 +35,14 @@ class config extends Factory
 
     public int $user_port = 0;
 
-    public string $boot_file     = '';
-    public string $user_name     = '';
-    public string $base_path     = '';
-    public string $user_path     = '';
-    public string $proc_path     = '';
-    public string $conf_path     = '';
-    public string $config_file   = '';
-    public string $hardware_hash = '';
+    public string $boot_file   = '';
+    public string $user_name   = '';
+    public string $base_path   = '';
+    public string $user_path   = '';
+    public string $proc_path   = '';
+    public string $conf_path   = '';
+    public string $conf_file   = '';
+    public string $fingerprint = '';
 
     public array $agent_config = [];
 
@@ -56,13 +56,13 @@ class config extends Factory
         $this->IOData   = IOData::new();
         $this->libCrypt = libCrypt::new()->bindKeygen(libKeygen::new());
 
-        $this->user_name   = getenv('user') ?: ($this->IOData->src_argv[0] ?? WORKER_MAIN);
-        $this->base_path   = $this->app->root_path . DIRECTORY_SEPARATOR . 'user';
-        $this->user_path   = $this->base_path . DIRECTORY_SEPARATOR . $this->user_name;
-        $this->proc_path   = $this->user_path . DIRECTORY_SEPARATOR . '.proc';
-        $this->conf_path   = $this->user_path . DIRECTORY_SEPARATOR . 'config';
-        $this->boot_file   = $this->user_path . DIRECTORY_SEPARATOR . '.boot';
-        $this->config_file = $this->conf_path . DIRECTORY_SEPARATOR . WORKER_MAIN . '.json';
+        $this->user_name = getenv('user') ?: ($this->IOData->src_argv[0] ?? WORKER_MAIN);
+        $this->base_path = $this->app->root_path . DIRECTORY_SEPARATOR . 'user';
+        $this->user_path = $this->base_path . DIRECTORY_SEPARATOR . $this->user_name;
+        $this->proc_path = $this->user_path . DIRECTORY_SEPARATOR . '.proc';
+        $this->conf_path = $this->user_path . DIRECTORY_SEPARATOR . 'config';
+        $this->boot_file = $this->user_path . DIRECTORY_SEPARATOR . '.boot';
+        $this->conf_file = $this->conf_path . DIRECTORY_SEPARATOR . WORKER_MAIN . '.json';
 
         if (isset($this->IOData->src_argv[1]) && is_numeric($this->IOData->src_argv[1])) {
             $user_port = (int)$this->IOData->src_argv[1];
@@ -77,7 +77,7 @@ class config extends Factory
             unset($user_port);
         }
 
-        $this->hardware_hash = OSMgr::new()->getHwHash();
+        $this->fingerprint = OSMgr::new()->getHwHash();
 
         putenv('user=' . $this->user_name);
     }
@@ -95,7 +95,7 @@ class config extends Factory
         if (!$reload && [] !== $this->agent_config) {
             $config_data = $this->agent_config;
         } else {
-            $config_data = $this->readJson($this->config_file);
+            $config_data = $this->readJson($this->conf_file);
 
             if ([] === $config_data) {
                 $config_data = $this->getDefault();
@@ -185,7 +185,7 @@ class config extends Factory
             mkdir($this->conf_path, 0777, true);
         }
 
-        $this->writeJson($this->config_file, $config_data);
+        $this->writeJson($this->conf_file, $config_data);
 
         unset($config_data, $api_key, $key_data);
         return $config_hash;
@@ -327,9 +327,9 @@ class config extends Factory
      */
     private function encryptKey(string $api_key): array
     {
-        $key_hash = $this->libCrypt->encrypt($api_key, $this->hardware_hash);
+        $key_hash = $this->libCrypt->encrypt($api_key, $this->fingerprint);
         $key_sign = $this->libCrypt->sign($key_hash);
-        $hw_hash  = hash('sha256', $this->hardware_hash . $key_sign);
+        $hw_hash  = hash('sha256', $this->fingerprint . $key_sign);
 
         $result = [
             'api_key' => $key_sign,
@@ -349,9 +349,9 @@ class config extends Factory
      */
     private function decryptKey(string $api_key, string $hw_hash): string
     {
-        if (hash('sha256', $this->hardware_hash . $api_key) === $hw_hash) {
+        if (hash('sha256', $this->fingerprint . $api_key) === $hw_hash) {
             $key_hash = $this->libCrypt->verify($api_key);
-            $api_key  = $this->libCrypt->decrypt($key_hash, $this->hardware_hash);
+            $api_key  = $this->libCrypt->decrypt($key_hash, $this->fingerprint);
         }
 
         unset($hw_hash, $key_hash);

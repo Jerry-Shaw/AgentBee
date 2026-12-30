@@ -64,6 +64,15 @@ class handler extends Factory
         $agent_core->core->OSMgr->killPid($worker_pid);
 
         fclose($agent_core->core->socketMgr->master_sock[$agent_core->core->socketMgr->master_id]);
+
+        foreach ($agent_core->core->socketMgr->connections as $socket_id => $connection) {
+            $agent_core->core->socketMgr->closeSocket($socket_id);
+        }
+
+        foreach ($agent_core->core->socketMgr->external_stream as $ext_id => $item) {
+            $agent_core->core->socketMgr->closeExternalProc($ext_id);
+        }
+
         flock($agent_core->boot_fp, LOCK_UN);
         fclose($agent_core->boot_fp);
 
@@ -88,7 +97,7 @@ class handler extends Factory
             'message' => '[系统提醒] 系统即将重启！'
         ];
 
-        unset($payload_data, $agent_core, $worker_pid);
+        unset($payload_data, $agent_core, $worker_pid, $socket_id, $connection, $ext_id, $item);
         return $result;
     }
 

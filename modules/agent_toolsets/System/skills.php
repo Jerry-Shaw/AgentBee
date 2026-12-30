@@ -34,7 +34,7 @@ class skills
                     'parameters'  => [
                         'type'       => 'object',
                         'properties' => [
-                            'startup_tasks' => ['type' => 'string', 'default' => '', 'description' => '重启后执行的一次性启动任务，包含必要上下文；空串=无任务。']
+                            'startup_tasks' => ['type' => 'string', 'default' => '', 'description' => '重启后执行的一次性任务，包含必要上下文；空串=无任务。']
                         ]
                     ]
                 ]

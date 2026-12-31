@@ -1,7 +1,7 @@
 ---
 name: SkillCreator
 author: 秋水之冰
-version: 4.0.6
+version: 4.0.8
 description: 将业务目标整理为可执行、可验证的技能或内部工具，支持创建、检查、修正和优化，也可将外部技能适配并安装到蜂小秘。
 triggers:
   - 创建技能
@@ -87,6 +87,7 @@ triggers:
 - **模块信息**：按真实名称、版本、描述、作者、入口、依赖和 PHP 要求填写，不虚构字段。
 - **接口**：逐个确定业务方法的用途、参数名、类型、必填性、默认值、范围、返回值、错误、副作用和重复执行策略。双入口共用同一 public 方法和契约。
 - **入口**：`go.php` 定义继承 `Nervsys\Core\Factory` 的 `go` 类。public 方法收参、校验、执行并返回；复杂逻辑放 `lib/`，内部类不直接暴露。
+- **占位/实处理双类**：需要将实处理转到主进程执行时，拆为 `go.php` 占位类 + 同目录 `handler.php` 实处理类。`go.php` 的 public 方法只收参、原样打包并返回 `['action' => __FUNCTION__, 'params' => $params, ..., 'handler' => handler::class]`，不做业务、不校验；`handler.php` 定义同名方法，签名固定为 `public function <method>(array $payload_data, agent_core $agent_core): array`，内部按参数表取值调用。`module.json.entry` 仍指向 `go.php`；`skills.php` 的 `getMeta()` 只描述 `go.php` 的 public 方法名与参数，不暴露 `handler` 方法。
 - **校验**：执行端检查能力、权限、路径、可读性、数量、格式、枚举和范围。明确多余字段忽略或拒绝；拒绝须在能读取原始输入的边界实现。
 - **异常**：区分校验失败、业务失败和异常。调用前绑定失败按框架真实响应处理，不假设业务方法能捕获。
 - **执行**：默认同步；异步或流式须有框架规范或已验证参考。文件和外部交互落实授权、超时、失败处理及重复执行保护。
@@ -122,6 +123,12 @@ triggers:
 
 **开发者模式（免重启调试工具集）**：工具集形态（`go.php` + `skills.php`，按平台注册）开发期不必重启 Agent 即可边改边测——入口命令每次按磁盘最新 `go.php` 直接调用 public 方法，绕过运行中进程已注册的工具 schema。`php modules/agent_bee.php -c=<ModuleName>/<method> -d={json} -r=json` 验证业务逻辑与返回契约；`skills.php` 的 `getMeta()` 改动需重启或 reload 后才在 LLM 工具列表生效，故先用入口命令把每个方法测通，最后再定稿 `getMeta()`。临时调试报错可在 `dispatch` 的 `catch (\Throwable)` 临时回显异常类名与行号，定稿前改回友好提示。
 
+**占位/实处理双类的开发者模式调用**：`go.php` 为占位类、`handler.php` 为实处理类时，开发者模式直接打 `handler`，不走 `go.php` 的占位返回。`-c` 用完整命名空间路径 `/skills/<ModuleName>/handler/<method>` 或 `/modules/agent_toolsets/<ModuleName>/handler/<method>`（`<ModuleName>` 与 `module.json.name` 一致）；`-d` 顶层 JSON 按 `handler` 方法签名封包：`payload_data` 放业务参数（`go.php` 占位方法收的那组键原样平铺，外加 `session_id`、`worker_name` 等运行时键，以 `handler` 方法体实际读取的键为准）；`agent_core` 省略不传，框架按类型自动注入实例；`-r=json` 照旧。`handler` 返回的 `status/message/data` 原样输出，不经 `go.php` 包装。
+
+```json
+["<Agent Root>/modules/agent_bee.php", "-c=/skills/<ModuleName>/handler/<method>", "-d={\"payload_data\":{\"param_1\":1,\"param_2\":\"text\",\"session_id\":\"test_id\",\"process_name\":\"test_proc\"}}", "-r=json"]
+```
+
 ### 4.4 配置｜仅蜂小秘用户配置
 
 - **无依赖**：不为工具配置引入 `config` 类、`module.json.config` 或模板，不删除其他用途的代码。
@@ -144,7 +151,7 @@ $config_file = config::new()->conf_path . DIRECTORY_SEPARATOR . 'ToolName.json';
 - **文档**：检查 YAML、名称、触发词、引用、路径、步骤、失败出口、乱码、重复和冲突。至少推演两例：一例成功，另一例失败或信息不足。
 - **直接调用与集成**：按正文实际调用配套程序或已有接口，核对输入、输出与失败路径。未注册的配套工具不测注册。
 - **工具模块**：核对目录、入口和依赖。每个业务方法至少一例成功、一例失败或边界；覆盖适用的空输入、缺参、类型错误、多余字段、数量和路径限制。
-- **入口命令**：验证 `-c`、`-d`、`-f`、键冲突优先级、无效 JSON 和输出解析。
+- **入口命令**：验证 `-c`、`-d`、`-f`、键冲突优先级、无效 JSON 和输出解析。占位/实处理双类模块另验 `handler` 直打：`-c=/skills/<ModuleName>/handler/<method>` 能返回 `status/message/data` 契约；漏传 `payload_data`、`agent_core` 传 `null`、`payload_data` 缺运行时键三种失败均能从 `logs/error-<date>.log` 定位。
 - **注册**：核对第4.2节的注册声明签名和实际返回；分支逐一验证方法集合、描述、约束及不支持项排除。取得授权后，重启 Agent 或执行已验证的 reload，再验最终名称、注册与 tool calls。
 - **配置**：蜂小秘模块按第4.4节核对当前用户目录，验证配置有效、缺失、格式错误、字段不足和权限不足时的执行结果；仅注册模块另验配置缺失时跳过注册。外部工具按其实际配置契约验证。
 - **外部交互**：隔离测试超时、网络失败、限流、覆盖保护、重复执行和恢复。用测试账号、隔离目录、模拟端点或 dry-run，不用生产数据。

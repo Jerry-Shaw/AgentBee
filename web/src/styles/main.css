@@ -143,10 +143,16 @@ body {
     --chip-size: clamp(36px, calc(var(--app-height, 100dvh) * 0.13), 68px);
   }
 
-  /* 仅视口确实被键盘占用时收紧底边；外接键盘仍保留 Home 指示条安全区。 */
-  .mobile-shell .chat-composer:focus-within {
+  /* iOS 的失焦可能早于键盘收起。用工具栏展开时的稳定高度作参照，
+     仅在实际可视高度恢复时还原安全区；外接键盘不因聚焦而压缩间距。 */
+  :root[data-ios-viewport] .mobile-shell .chat-composer {
+    --inset-reference: 100svh;
+  }
+
+  .mobile-shell .chat-composer:focus-within,
+  :root[data-ios-viewport] .mobile-shell .chat-composer {
     --safe-bottom: max(8px, env(safe-area-inset-bottom));
-    --visible-inset: clamp(8px, var(--app-height, 100dvh) - 100dvh + var(--safe-bottom), var(--safe-bottom));
+    --visible-inset: clamp(8px, var(--app-height, 100dvh) - var(--inset-reference, 100dvh) + var(--safe-bottom), var(--safe-bottom));
     padding-bottom: calc(var(--visible-inset) + var(--composer-focus-lift, 0px));
   }
 

@@ -18,80 +18,32 @@ export interface ViewportSyncOptions {
 export function installViewportSync(options: ViewportSyncOptions = {}): () => void {
   let frame: number | null = null;
   let settleTimer: number | undefined;
+  let keyboardSettleTimer: number | undefined;
   const style = document.documentElement.style;
   const ua = options.userAgent ?? navigator.userAgent;
   const isAndroidChrome = /Android/i.test(ua) && /Chrome\//i.test(ua)
     && !/EdgA\/|OPR\/|SamsungBrowser\//i.test(ua);
   const isIOS = /iPhone|iPad|iPod/i.test(ua) || (/Macintosh/i.test(ua) && navigator.maxTouchPoints > 1);
   style.setProperty('--composer-focus-lift', isAndroidChrome ? '8px' : '0px');
+  // 仅在安装时标记能力。焦点变化不切换样式，底部安全区跟随外壳的实测高度。
+  const useIOSInsets = isIOS && !!window.visualViewport && window.CSS?.supports?.('height', '100svh');
+  if (useIOSInsets) document.documentElement.setAttribute('data-ios-viewport', '');
   let lastHeight = -1;
   let lastOffset = -1;
 
-  // WebKit 有时只在键盘动画结束时发送 resize。只在聊天框开合的一小段时间内逐帧取样。
+  // WebKit 可能延迟通知键盘尺寸。只在开合期间短暂补采样，不预测键盘位置。
+  // 输入栏必须一直留在原来的 flex 布局里，不能另外平移或覆盖 shell 的高度：
+  // 键盘弹起时 height 变小而 offsetTop 增大，两者之和可能根本没变。
   let trackUntil = 0;
-  let closedWidth = 0;
-  let closedHeight = 0;
-  let closedOffset = 0;
-  // 地址栏收展会改变绝对高度。缓存键盘实际占用的距离，不缓存输入栏的屏幕坐标。
-  const storageKey = 'agentbee.iosKeyboardInset.v1';
-  const minInset = 100;
-  let keyboard: { width: number; inset: number } | undefined;
-  let measureTimer: number | undefined;
-  let previewBottom = 0;
-  let allowEstimate = true;
-  if (isIOS) {
-    try {
-      const saved = JSON.parse(window.sessionStorage.getItem(storageKey) || 'null');
-      if (Number.isFinite(saved?.width) && Number.isFinite(saved?.inset) && saved.inset > minInset) {
-        keyboard = { width: saved.width, inset: saved.inset };
-      }
-    } catch { /* Safari 隐私设置可能禁止存储，退回当前页面的测量。 */ }
-  }
-
-  function rememberInset() {
-    if (!closedWidth || !document.activeElement?.matches('textarea.chat-input')) return;
-    const inset = closedHeight + closedOffset - lastHeight - lastOffset;
-    if (inset <= minInset || lastHeight < 120 || closedHeight - lastHeight <= minInset) return;
-    allowEstimate = true;
-    if (keyboard?.width === closedWidth && keyboard.inset === inset) return;
-    keyboard = { width: closedWidth, inset };
-    try {
-      window.sessionStorage.setItem(storageKey, JSON.stringify(keyboard));
-    } catch { /* 内存值仍可复用。 */ }
-  }
-
-  let stopPreview: (() => void) | undefined;
-
-  function stopMotion() {
-    stopPreview?.();
-    stopPreview = undefined;
-  }
 
   function updateViewport() {
     const viewport = window.visualViewport;
-    if (viewport && viewport.scale !== 1) {
-      stopMotion();
-      return;
-    }
+    if (viewport && viewport.scale !== 1) return;
     const height = Math.round(viewport?.height ?? window.innerHeight);
     const offsetTop = Math.max(0, Math.round(viewport?.offsetTop ?? 0));
     if (!Number.isFinite(height) || height <= 0 || !Number.isFinite(offsetTop)) return;
-    if (isIOS && viewport && closedWidth) {
-      const width = Math.round(viewport.width);
-      const changed = height !== lastHeight || offsetTop !== lastOffset;
-      if (Math.abs(width - closedWidth) > 2) {
-        stopMotion();
-        window.clearTimeout(measureTimer);
-        closedWidth = 0;
-      } else if (changed) {
-        // 键盘动画前常有几像素的地址栏抖动；相对起点判断，避免逐帧小变化一直被忽略。
-        if (Math.abs(height + offsetTop - previewBottom) > 8) stopMotion();
-        // 不把系统动画中的过渡高度写入下一次打开的缓存。
-        window.clearTimeout(measureTimer);
-        if (closedHeight - height > minInset) measureTimer = window.setTimeout(rememberInset, 140);
-      }
-    }
-    // Safari 在回弹、地址栏滚动时可能连续报告亚像素变化，避免反复使整棵树失效。
+
+    // 同一帧先读取完整几何，再按需写入。两次写入之间不读取布局。
     if (height !== lastHeight) {
       lastHeight = height;
       style.setProperty('--app-height', `${height}px`);
@@ -106,12 +58,6 @@ export function installViewportSync(options: ViewportSyncOptions = {}): () => vo
     frame = null;
     updateViewport();
     if (performance.now() < trackUntil) scheduleUpdate();
-    else {
-      // 外接键盘等场景没有视口收缩；撤销预移动，本页后续不再猜测，直到实测到软键盘。
-      if (stopPreview && document.activeElement?.matches('textarea.chat-input')
-        && closedHeight - lastHeight < minInset) allowEstimate = false;
-      stopMotion();
-    }
   }
 
   function scheduleUpdate() {
@@ -120,75 +66,21 @@ export function installViewportSync(options: ViewportSyncOptions = {}): () => vo
 
   function onFocusChange(event: FocusEvent) {
     const input = event.target;
-    const shell = isIOS && input instanceof HTMLTextAreaElement && input.matches('.chat-input')
-      ? input.closest<HTMLElement>('.mobile-shell') : null;
-    const viewport = window.visualViewport;
-    if (!shell || !viewport) {
+    if (!isIOS || !window.visualViewport || !(input instanceof HTMLTextAreaElement)
+      || !input.matches('.mobile-shell .chat-input')) {
       resync();
       return;
     }
-
-    const opening = event.type === 'focusin';
-    const width = Math.round(viewport.width);
-    stopMotion();
-    window.clearTimeout(settleTimer);
-    window.clearTimeout(measureTimer);
-    if (opening) {
-      // 刚收起又马上聚焦时，上一帧可能还是键盘展开高度，不能拿它覆盖基准。
-      const reopening = Math.abs(width - closedWidth) <= 2 && closedHeight - lastHeight > minInset
-        && performance.now() < trackUntil;
-      if (!reopening) {
-        closedWidth = width;
-        closedHeight = lastHeight;
-        closedOffset = lastOffset;
-      }
-    }
-    previewBottom = lastHeight + lastOffset;
+    // 部分 Safari 版本只在动画终点触发 resize；另一些会把高度与偏移分两帧更新。
+    // 快速收展共用同一个 rAF，不启动第二个定位流程，也没有需要撤销的临时样式。
     trackUntil = performance.now() + 600;
     scheduleUpdate();
-    // 个别 WebKit 版本最终尺寸更新较晚且没有对应的 resize，补读不阻塞前面的帧。
-    settleTimer = window.setTimeout(scheduleUpdate, 950);
-    if (viewport.scale !== 1 || Math.abs(width - closedWidth) > 2 || closedHeight <= 0
-      || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    if (!opening && event.relatedTarget instanceof Element
-      && event.relatedTarget.matches('textarea, input, [contenteditable]')) return;
-
-    const footer = shell.querySelector<HTMLElement>('.chat-composer');
-    if (!footer?.animate || Math.abs(Math.round(viewport.height) - lastHeight) > 8) return;
-    let inset = closedHeight + closedOffset - previewBottom;
-    if (opening) {
-      if (!allowEstimate || closedHeight - lastHeight > minInset) return;
-      if (keyboard && Math.abs(keyboard.width - width) <= 2) {
-        inset = keyboard.inset;
-      } else {
-        // 全新标签页没有实测值。仅 iPhone 竖屏触摸键盘做保守预移，不修改视口或缓存。
-        if (!/iPhone/i.test(ua) || width >= closedHeight || !window.matchMedia('(pointer: coarse)').matches) return;
-        inset = Math.round(Math.min(width * 0.85, closedHeight * 0.5));
-      }
-    }
-    if (inset <= minInset || closedHeight - inset < 120) return;
-    const delta = -inset;
-
-    // 仅平移输入栏，不让长消息列表随动画逐帧重排。收起时先一次性恢复外壳空间，
-    // 否则 overflow:hidden 会把正在下移的输入栏裁掉。
-    if (!opening) {
-      shell.style.setProperty('--app-height', `${closedHeight}px`);
-      shell.style.setProperty('--app-offset-top', `${closedOffset}px`);
-    }
-    const raised = `translate3d(0, ${delta}px, 0)`;
-    const animation = footer.animate({ transform: opening ? ['none', raised] : [raised, 'none'] }, {
-      duration: 220, easing: 'ease-out', fill: 'forwards',
-    });
-    stopPreview = () => {
-      animation.cancel();
-      if (!opening) {
-        shell.style.removeProperty('--app-height');
-        shell.style.removeProperty('--app-offset-top');
-      }
-    };
+    // 键盘末次补读不应被控件切换或页面恢复事件取消。
+    window.clearTimeout(keyboardSettleTimer);
+    keyboardSettleTimer = window.setTimeout(scheduleUpdate, 950);
   }
 
-  // 键盘动画结束、从相机切回时 WebKit 不总会派发最后一次 resize。
+  // 普通焦点和页面恢复独立补读，重叠的更新仍合并到同一帧。
   function resync() {
     scheduleUpdate();
     window.clearTimeout(settleTimer);
@@ -214,8 +106,8 @@ export function installViewportSync(options: ViewportSyncOptions = {}): () => vo
 
   return () => {
     releaseComposerGuard?.();
-    window.clearTimeout(measureTimer);
-    stopMotion();
+    window.clearTimeout(keyboardSettleTimer);
+    if (useIOSInsets) document.documentElement.removeAttribute('data-ios-viewport');
     if (frame !== null) window.cancelAnimationFrame(frame);
     window.clearTimeout(settleTimer);
     window.removeEventListener('resize', scheduleUpdate);

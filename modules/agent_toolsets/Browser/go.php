@@ -25,15 +25,315 @@ use Nervsys\Core\Factory;
 class go extends Factory
 {
     /**
-     * @param bool $headless
+     * @param string $url
+     * @param bool   $headless
+     * @param bool   $new_tab
+     * @param string $mode
+     * @param string $selector
+     * @param int    $max_chars
+     * @param string $wait_selector
+     * @param string $wait_text
+     * @param bool   $wait_visible
+     * @param int    $timeout
      *
      * @return array
      */
-    public function start(bool $headless = true): array
+    public function open(
+        string $url = '',
+        bool   $headless = true,
+        bool   $new_tab = false,
+        string $mode = 'text',
+        string $selector = '',
+        int    $max_chars = 0,
+        string $wait_selector = '',
+        string $wait_text = '',
+        bool   $wait_visible = false,
+        int    $timeout = 0
+    ): array
+    {
+        if (!in_array($mode, ['text', 'html', 'links'], true)) {
+            $mode = 'text';
+        }
+
+        return [
+            'action'  => __FUNCTION__,
+            'params'  => [
+                'url'           => $url,
+                'headless'      => $headless,
+                'new_tab'       => $new_tab,
+                'mode'          => $mode,
+                'selector'      => $selector,
+                'max_chars'     => $max_chars,
+                'wait_selector' => $wait_selector,
+                'wait_text'     => $wait_text,
+                'wait_visible'  => $wait_visible,
+                'timeout'       => $timeout,
+            ],
+            'handler' => handler::class,
+        ];
+    }
+
+    /**
+     * @param string $selector
+     * @param string $mode
+     * @param int    $max_chars
+     * @param string $wait_selector
+     * @param string $wait_text
+     * @param bool   $wait_visible
+     * @param int    $timeout
+     *
+     * @return array
+     */
+    public function read(
+        string $selector = '',
+        string $mode = 'text',
+        int    $max_chars = 0,
+        string $wait_selector = '',
+        string $wait_text = '',
+        bool   $wait_visible = false,
+        int    $timeout = 0
+    ): array
+    {
+        if (!in_array($mode, ['text', 'html', 'links'], true)) {
+            $mode = 'text';
+        }
+
+        return [
+            'action'  => __FUNCTION__,
+            'params'  => [
+                'selector'      => $selector,
+                'mode'          => $mode,
+                'max_chars'     => $max_chars,
+                'wait_selector' => $wait_selector,
+                'wait_text'     => $wait_text,
+                'wait_visible'  => $wait_visible,
+                'timeout'       => $timeout,
+            ],
+            'handler' => handler::class,
+        ];
+    }
+
+    /**
+     * @param string $selector
+     * @param string $wait_selector
+     * @param string $wait_text
+     * @param string $wait_url
+     * @param bool   $wait_visible
+     * @param int    $max_chars
+     * @param int    $timeout
+     * @param int    $ready_timeout
+     *
+     * @return array
+     */
+    public function click(
+        string $selector,
+        string $wait_selector = '',
+        string $wait_text = '',
+        string $wait_url = '',
+        bool   $wait_visible = false,
+        int    $max_chars = 0,
+        int    $timeout = 0,
+        int    $ready_timeout = 0
+    ): array
     {
         return [
             'action'  => __FUNCTION__,
-            'params'  => ['headless' => $headless],
+            'params'  => [
+                'selector'      => $selector,
+                'wait_selector' => $wait_selector,
+                'wait_text'     => $wait_text,
+                'wait_url'      => $wait_url,
+                'wait_visible'  => $wait_visible,
+                'max_chars'     => $max_chars,
+                'timeout'       => $timeout,
+                'ready_timeout' => $ready_timeout,
+            ],
+            'handler' => handler::class,
+        ];
+    }
+
+    /**
+     * @param string $selector
+     * @param string $text
+     * @param bool   $submit
+     * @param bool   $verify
+     * @param string $form
+     * @param string $wait_selector
+     * @param string $wait_text
+     * @param int    $timeout
+     *
+     * @return array
+     */
+    public function fill(
+        string $selector,
+        string $text,
+        bool   $submit = false,
+        bool   $verify = true,
+        string $form = 'form',
+        string $wait_selector = '',
+        string $wait_text = '',
+        int    $timeout = 0
+    ): array
+    {
+        return [
+            'action'  => __FUNCTION__,
+            'params'  => [
+                'selector'      => $selector,
+                'text'          => $text,
+                'submit'        => $submit,
+                'verify'        => $verify,
+                'form'          => $form,
+                'wait_selector' => $wait_selector,
+                'wait_text'     => $wait_text,
+                'timeout'       => $timeout,
+            ],
+            'handler' => handler::class,
+        ];
+    }
+
+    /**
+     * @param string $action
+     * @param string $selector
+     * @param string $script
+     * @param bool   $return_by_value
+     * @param string $key
+     * @param array  $modifiers
+     * @param string $event_type
+     * @param string $url
+     * @param string $filename
+     * @param string $format
+     * @param int    $quality
+     * @param bool   $to_context
+     * @param string $attribute
+     * @param string $value
+     * @param int    $timeout
+     *
+     * @return array
+     */
+    public function act(
+        string $action,
+        string $selector = '',
+        string $script = '',
+        bool   $return_by_value = true,
+        string $key = '',
+        array  $modifiers = [],
+        string $event_type = 'keyDown',
+        string $url = '',
+        string $filename = '',
+        string $format = 'jpeg',
+        int    $quality = 80,
+        bool   $to_context = true,
+        string $attribute = '',
+        string $value = '',
+        int    $timeout = 0
+    ): array
+    {
+        if (!in_array($format, ['jpeg', 'png'], true)) {
+            $format = 'jpeg';
+        }
+
+        if (!in_array($event_type, ['keyDown', 'keyUp'], true)) {
+            $event_type = 'keyDown';
+        }
+
+        return [
+            'action'  => __FUNCTION__,
+            'params'  => [
+                'action'          => $action,
+                'selector'        => $selector,
+                'script'          => $script,
+                'return_by_value' => $return_by_value,
+                'key'             => $key,
+                'modifiers'       => $modifiers,
+                'event_type'      => $event_type,
+                'url'             => $url,
+                'filename'        => $filename,
+                'format'          => $format,
+                'quality'         => $quality,
+                'to_context'      => $to_context,
+                'attribute'       => $attribute,
+                'value'           => $value,
+                'timeout'         => $timeout,
+            ],
+            'handler' => handler::class,
+        ];
+    }
+
+    /**
+     * @param array $items
+     * @param int   $timeout
+     *
+     * @return array
+     */
+    public function find(array $items, int $timeout = 0): array
+    {
+        return [
+            'action'  => __FUNCTION__,
+            'params'  => ['items' => $items, 'timeout' => $timeout],
+            'handler' => handler::class,
+        ];
+    }
+
+    /**
+     * @param string $new
+     * @param string $switch_to
+     * @param string $close
+     *
+     * @return array
+     */
+    public function tabs(string $new = '', string $switch_to = '', string $close = ''): array
+    {
+        return [
+            'action'  => __FUNCTION__,
+            'params'  => ['new' => $new, 'switch_to' => $switch_to, 'close' => $close],
+            'handler' => handler::class,
+        ];
+    }
+
+    /**
+     * @param string $selector
+     * @param string $text
+     * @param string $url
+     * @param bool   $visible
+     * @param bool   $load
+     * @param int    $timeout
+     *
+     * @return array
+     */
+    public function waitFor(
+        string $selector = '',
+        string $text = '',
+        string $url = '',
+        bool   $visible = false,
+        bool   $load = false,
+        int    $timeout = 0
+    ): array
+    {
+        return [
+            'action'  => __FUNCTION__,
+            'params'  => [
+                'selector' => $selector,
+                'text'     => $text,
+                'url'      => $url,
+                'visible'  => $visible,
+                'load'     => $load,
+                'timeout'  => $timeout,
+            ],
+            'handler' => handler::class,
+        ];
+    }
+
+    /**
+     * @param array $steps
+     * @param bool  $stop_on_error
+     *
+     * @return array
+     */
+    public function steps(array $steps, bool $stop_on_error = true): array
+    {
+        return [
+            'action'  => __FUNCTION__,
+            'params'  => ['steps' => $steps, 'stop_on_error' => $stop_on_error],
             'handler' => handler::class,
         ];
     }
@@ -46,361 +346,6 @@ class go extends Factory
         return [
             'action'  => __FUNCTION__,
             'params'  => [],
-            'handler' => handler::class,
-        ];
-    }
-
-    /**
-     * @param string $url
-     *
-     * @return array
-     */
-    public function createTab(string $url = 'about:blank'): array
-    {
-        return [
-            'action'  => __FUNCTION__,
-            'params'  => ['url' => $url],
-            'handler' => handler::class,
-        ];
-    }
-
-    /**
-     * @param string $target_id
-     *
-     * @return array
-     */
-    public function switchTab(string $target_id): array
-    {
-        return [
-            'action'  => __FUNCTION__,
-            'params'  => ['target_id' => $target_id],
-            'handler' => handler::class,
-        ];
-    }
-
-    /**
-     * @return array
-     */
-    public function listTabs(): array
-    {
-        return [
-            'action'  => __FUNCTION__,
-            'params'  => [],
-            'handler' => handler::class,
-        ];
-    }
-
-    /**
-     * @param string $target_id
-     *
-     * @return array
-     */
-    public function closeTab(string $target_id): array
-    {
-        return [
-            'action'  => __FUNCTION__,
-            'params'  => ['target_id' => $target_id],
-            'handler' => handler::class,
-        ];
-    }
-
-    /**
-     * @param string $url
-     *
-     * @return array
-     */
-    public function navigate(string $url): array
-    {
-        return [
-            'action'  => __FUNCTION__,
-            'params'  => ['url' => $url],
-            'handler' => handler::class,
-        ];
-    }
-
-    /**
-     * @param string $selector
-     *
-     * @return array
-     */
-    public function click(string $selector): array
-    {
-        return [
-            'action'  => __FUNCTION__,
-            'params'  => ['selector' => $selector],
-            'handler' => handler::class,
-        ];
-    }
-
-    /**
-     * @param string $selector
-     * @param string $text
-     *
-     * @return array
-     */
-    public function type(string $selector, string $text): array
-    {
-        return [
-            'action'  => __FUNCTION__,
-            'params'  => ['selector' => $selector, 'text' => $text],
-            'handler' => handler::class,
-        ];
-    }
-
-    /**
-     * @param string $selector
-     *
-     * @return array
-     */
-    public function submit(string $selector = 'form'): array
-    {
-        return [
-            'action'  => __FUNCTION__,
-            'params'  => ['selector' => $selector],
-            'handler' => handler::class,
-        ];
-    }
-
-    /**
-     * @return array
-     */
-    public function getUrl(): array
-    {
-        return [
-            'action'  => __FUNCTION__,
-            'params'  => [],
-            'handler' => handler::class,
-        ];
-    }
-
-    /**
-     * @return array
-     */
-    public function getTitle(): array
-    {
-        return [
-            'action'  => __FUNCTION__,
-            'params'  => [],
-            'handler' => handler::class,
-        ];
-    }
-
-    /**
-     * @param bool $html
-     *
-     * @return array
-     */
-    public function getContent(bool $html = false): array
-    {
-        return [
-            'action'  => __FUNCTION__,
-            'params'  => ['html' => $html],
-            'handler' => handler::class,
-        ];
-    }
-
-    /**
-     * @param string $selector
-     *
-     * @return array
-     */
-    public function getValue(string $selector): array
-    {
-        return [
-            'action'  => __FUNCTION__,
-            'params'  => ['selector' => $selector],
-            'handler' => handler::class,
-        ];
-    }
-
-    /**
-     * @param string $selector
-     * @param string $attribute
-     *
-     * @return array
-     */
-    public function getAttribute(string $selector, string $attribute): array
-    {
-        return [
-            'action'  => __FUNCTION__,
-            'params'  => ['selector' => $selector, 'attribute' => $attribute],
-            'handler' => handler::class,
-        ];
-    }
-
-    /**
-     * @param string $selector
-     * @param string $attribute
-     * @param string $value
-     *
-     * @return array
-     */
-    public function setAttribute(string $selector, string $attribute, string $value): array
-    {
-        return [
-            'action'  => __FUNCTION__,
-            'params'  => ['selector' => $selector, 'attribute' => $attribute, 'value' => $value],
-            'handler' => handler::class,
-        ];
-    }
-
-    /**
-     * @param string $selector
-     *
-     * @return array
-     */
-    public function scrollIntoView(string $selector): array
-    {
-        return [
-            'action'  => __FUNCTION__,
-            'params'  => ['selector' => $selector],
-            'handler' => handler::class,
-        ];
-    }
-
-    /**
-     * @param string $selector
-     * @param string $value
-     *
-     * @return array
-     */
-    public function selectOption(string $selector, string $value): array
-    {
-        return [
-            'action'  => __FUNCTION__,
-            'params'  => ['selector' => $selector, 'value' => $value],
-            'handler' => handler::class,
-        ];
-    }
-
-    /**
-     * @param string $script
-     * @param bool   $return_by_value
-     *
-     * @return array
-     */
-    public function evaluate(string $script, bool $return_by_value = true): array
-    {
-        return [
-            'action'  => __FUNCTION__,
-            'params'  => ['script' => $script, 'return_by_value' => $return_by_value],
-            'handler' => handler::class,
-        ];
-    }
-
-    /**
-     * @param string $filename
-     * @param string $format
-     * @param int    $quality
-     *
-     * @return array
-     */
-    public function screenshot(string $filename, string $format = 'jpeg', int $quality = 80): array
-    {
-        if (!in_array($format, ['jpeg', 'png'], true)) {
-            $format = 'jpeg';
-        }
-
-        return [
-            'action'  => __FUNCTION__,
-            'params'  => ['filename' => $filename, 'format' => $format, 'quality' => $quality],
-            'handler' => handler::class,
-        ];
-    }
-
-    /**
-     * @param string $selector
-     *
-     * @return array
-     */
-    public function waitForSelector(string $selector): array
-    {
-        return [
-            'action'  => __FUNCTION__,
-            'params'  => ['selector' => $selector],
-            'handler' => handler::class,
-        ];
-    }
-
-    /**
-     * @return array
-     */
-    public function waitForPageLoad(): array
-    {
-        return [
-            'action'  => __FUNCTION__,
-            'params'  => [],
-            'handler' => handler::class,
-        ];
-    }
-
-    /**
-     * @param string $text
-     *
-     * @return array
-     */
-    public function waitForText(string $text): array
-    {
-        return [
-            'action'  => __FUNCTION__,
-            'params'  => ['text' => $text],
-            'handler' => handler::class,
-        ];
-    }
-
-    /**
-     * @param string $selector
-     *
-     * @return array
-     */
-    public function waitForElementVisible(string $selector): array
-    {
-        return [
-            'action'  => __FUNCTION__,
-            'params'  => ['selector' => $selector],
-            'handler' => handler::class,
-        ];
-    }
-
-    /**
-     * @param string $url_pattern
-     *
-     * @return array
-     */
-    public function waitForUrl(string $url_pattern): array
-    {
-        return [
-            'action'  => __FUNCTION__,
-            'params'  => ['url_pattern' => $url_pattern],
-            'handler' => handler::class,
-        ];
-    }
-
-    /**
-     * @param string $selector
-     *
-     * @return array
-     */
-    public function hover(string $selector): array
-    {
-        return [
-            'action'  => __FUNCTION__,
-            'params'  => ['selector' => $selector],
-            'handler' => handler::class,
-        ];
-    }
-
-    /**
-     * @param string $key
-     * @param array  $modifiers
-     *
-     * @return array
-     */
-    public function pressKey(string $key, array $modifiers = []): array
-    {
-        return [
-            'action'  => __FUNCTION__,
-            'params'  => ['key' => $key, 'modifiers' => $modifiers],
             'handler' => handler::class,
         ];
     }

@@ -1,8 +1,8 @@
 {
   "name": "Browser",
   "author": "秋水之冰",
-  "version": "2.1.0",
-  "description": "通过 Chrome/Edge DevTools Protocol 控制浏览器，完成页面导航、DOM 操作、点击输入、截图和网络监听等自动化任务。",
+  "version": "3.0.0",
+  "description": "通过 Chrome/Edge DevTools Protocol 控制浏览器，以 10 个工具完成打开、读取、点击、填写、批量取值、标签页与步骤链等自动化任务。",
   "entry": "go.php",
   "config": "Browser.json",
   "repo": "",

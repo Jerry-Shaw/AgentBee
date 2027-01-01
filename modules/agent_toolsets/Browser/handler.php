@@ -24,11 +24,20 @@ use modules\agent_core\go as agent_core;
 use Nervsys\Core\Factory;
 use Nervsys\Core\Mgr\SocketMgr;
 use Nervsys\Ext\libHttp;
+use Random\RandomException;
 
 class handler extends Factory
 {
     const VIEWPORT_WIDTH  = 1920;
     const VIEWPORT_HEIGHT = 1080;
+
+    const MAX_TIMEOUT   = 300;
+    const CONTENT_CHARS = 6000;
+    const LINK_LIMIT    = 300;
+    const FIND_LIMIT    = 30;
+    const FIND_CLIP     = 2000;
+    const MAX_STEPS     = 30;
+    const STEP_BUDGET   = 600;
 
     public int $cmd_id  = 0;
     public int $timeout = 30;
@@ -68,7 +77,10 @@ class handler extends Factory
      */
     private function loadConfig(agent_core $agent_core): array
     {
-        return $agent_core->core->utils->loadConfig('Browser', ['chrome_path', 'chrome_timeout']);
+        $config = $agent_core->core->utils->loadConfig('Browser', ['chrome_path', 'chrome_timeout']);
+
+        unset($agent_core);
+        return $config;
     }
 
     /**
@@ -223,7 +235,7 @@ class handler extends Factory
      *
      * @return string
      */
-    public function close(array $payload_data, agent_core $agent_core): string
+    public function shutdownBrowser(array $payload_data, agent_core $agent_core): string
     {
         if (!isset($this->browser_data[$payload_data['session_id']])) {
             return '浏览器实例未启动，无需关闭。';
@@ -244,578 +256,1695 @@ class handler extends Factory
         return '浏览器实例已关闭。';
     }
 
+
     /**
-     * @param array      $payload_data
-     * @param agent_core $agent_core
+     * 执行JS并取回值（统一走 evaluate，一次往返）
      *
-     * @return string[]
-     * @throws \Random\RandomException
+     * @param agent_core $agent_core
+     * @param array      $payload_data
+     * @param string     $expression
+     *
+     * @return array
+     * @throws RandomException
      * @throws \ReflectionException
      */
-    public function createTab(array $payload_data, agent_core $agent_core): array
+    public function evalScript(agent_core $agent_core, array $payload_data, string $expression): array
     {
-        return $this->sendCommand($agent_core, $payload_data, __FUNCTION__);
+        $result = $this->sendCommand($agent_core, [
+            'session_id' => $payload_data['session_id'],
+            'params'     => [
+                'target_id'       => $payload_data['params']['target_id'] ?? '',
+                'timeout'         => $payload_data['params']['timeout'] ?? 0,
+                'script'          => $expression,
+                'return_by_value' => true,
+            ],
+        ], 'evaluate');
+
+        unset($agent_core, $payload_data, $expression);
+        return $result;
     }
 
     /**
-     * @param array      $payload_data
-     * @param agent_core $agent_core
+     * 一次往返取回 url/title/正文
      *
-     * @return string[]
-     * @throws \Random\RandomException
+     * @param agent_core $agent_core
+     * @param array      $payload_data
+     * @param string     $mode
+     * @param string     $selector
+     * @param int        $max_chars
+     *
+     * @return array
+     * @throws RandomException
      * @throws \ReflectionException
      */
-    public function switchTab(array $payload_data, agent_core $agent_core): array
+    public function fetchPageState(agent_core $agent_core, array $payload_data, string $mode = 'text', string $selector = '', int $max_chars = 0): array
     {
-        if ('' === ($payload_data['params']['target_id'] ?? '')) {
-            return ['status' => 'error', 'error' => '缺少target_id参数。'];
+        $js = '(function(){var mode=' . json_encode($mode, JSON_FORMAT)
+            . ',sel=' . json_encode($selector, JSON_FORMAT)
+            . ',max=' . (max(0, $max_chars) > 0 ? max(0, $max_chars) : self::CONTENT_CHARS)
+            . ';var out={url:window.location.href,title:document.title,content:"",total:0,truncated:false};'
+            . 'function clip(s){s=(s===null||s===undefined)?"":String(s);out.total=s.length;'
+            . 'if(max>0&&s.length>max){out.content=s.slice(0,max);out.truncated=true;}else{out.content=s;}}'
+            . 'try{if(mode==="links"){var a=document.querySelectorAll("a[href]"),r=[],seen={};'
+            . 'for(var i=0;i<a.length;i++){var el=a[i],h=el.href||"";'
+            . 'if(!h||h.indexOf("javascript:")===0||seen[h]){continue;}seen[h]=1;'
+            . 'r.push({text:(el.innerText||el.getAttribute("aria-label")||"").replace(/\\s+/g," ").trim().slice(0,120),href:h});'
+            . 'if(r.length>=' . self::LINK_LIMIT . '){break;}}'
+            . 'out.count=r.length;out.links=r;clip(JSON.stringify(r));}'
+            . 'else if(sel){var e=document.querySelector(sel);'
+            . 'if(!e){out.error="Element not found: "+sel;return JSON.stringify(out);}'
+            . 'e.scrollIntoView({behavior:"auto",block:"nearest",inline:"nearest"});'
+            . 'clip(mode==="html"?e.outerHTML:e.innerText);}'
+            . 'else{var root=document.documentElement;if(root){'
+            . 'clip(mode==="html"?root.outerHTML:(document.body?document.body.innerText:root.innerText));}}'
+            . '}catch(err){out.error=String(err&&err.message?err.message:err);}'
+            . 'return JSON.stringify(out);})()';
+
+        $result = $this->evalScript($agent_core, $payload_data, $js);
+
+        if ('success' !== ($result['status'] ?? 'error')) {
+            return $result;
         }
 
-        return $this->sendCommand($agent_core, $payload_data, __FUNCTION__);
+        $state = json_decode((string)($result['data'] ?? ''), true);
+
+        if (!is_array($state)) {
+            return ['status' => 'error', 'error' => '页面状态解析失败，请重试。'];
+        }
+
+        if ('' !== ($state['error'] ?? '')) {
+            return ['status' => 'error', 'error' => (string)$state['error'], 'data' => ['url' => $state['url'] ?? '', 'title' => $state['title'] ?? '']];
+        }
+
+        unset($js, $result);
+        return ['status' => 'success', 'data' => $state];
     }
 
     /**
+     * 统一等待条件（selector/text/url/visible/load 全部成立才通过）
+     *
+     * @param agent_core $agent_core
+     * @param array      $payload_data
+     * @param array      $condition
+     * @param int        $timeout_ms
+     *
+     * @return array
+     * @throws RandomException
+     * @throws \ReflectionException
+     */
+    public function checkCondition(agent_core $agent_core, array $payload_data, array $condition, int $timeout_ms): array
+    {
+        $js = 'new Promise(function(resolve){var c=' . json_encode($condition, JSON_FORMAT)
+            . ',deadline=Date.now()+' . max(300, $timeout_ms) . ';'
+            . 'function isVisible(el){if(!el){return false;}var st=getComputedStyle(el);'
+            . 'return !el.hidden&&st.display!=="none"&&st.visibility!=="hidden"&&st.visibility!=="collapse"'
+            . '&&st.opacity!=="0"&&el.getClientRects().length>0;}'
+            . 'function chk(){var miss=[];try{'
+            . 'if(c.selector){if(!document.querySelector(c.selector)){miss.push("selector");}}'
+            . 'if(c.visible){if(!isVisible(c.selector?document.querySelector(c.selector):document.body)){miss.push("visible");}}'
+            . 'if(c.text){if(!(document.body&&document.body.innerText.indexOf(c.text)>=0)){miss.push("text");}}'
+            . 'if(c.url){if(window.location.href.indexOf(c.url)<0){miss.push("url");}}'
+            . 'if(c.load){if(document.readyState!=="complete"){miss.push("load");}}'
+            . '}catch(err){resolve(JSON.stringify({ok:false,missing:["script"],error:String(err&&err.message?err.message:err)}));return;}'
+            . 'if(miss.length===0){resolve(JSON.stringify({ok:true,missing:[]}));return;}'
+            . 'if(Date.now()>=deadline){resolve(JSON.stringify({ok:false,missing:miss,'
+            . 'url:window.location.href,title:document.title}));return;}'
+            . 'setTimeout(chk,120);};chk();})';
+
+        $result = $this->evalScript($agent_core, $payload_data, $js);
+
+        if ('success' !== ($result['status'] ?? 'error')) {
+            return $result;
+        }
+
+        $matched = json_decode((string)($result['data'] ?? ''), true);
+
+        if (!is_array($matched)) {
+            return ['status' => 'error', 'error' => '等待结果解析失败，请重试。'];
+        }
+
+        unset($js, $result);
+        return ['status' => 'success', 'data' => $matched];
+    }
+
+    /**
+     * 把图片二进制直接载入视觉上下文
+     *
+     * @param string     $binary
+     * @param string     $label
      * @param array      $payload_data
      * @param agent_core $agent_core
      *
-     * @return array|string[]
-     * @throws \ReflectionException
+     * @return array
      */
-    public function listTabs(array $payload_data, agent_core $agent_core): array
+    public function putImageContext(string $binary, string $label, array $payload_data, agent_core $agent_core): array
     {
-        if (!isset($this->browser_data[$payload_data['session_id']])) {
-            return ['status' => 'error', 'error' => '浏览器实例未启动，请先启动浏览器。'];
+        if ('' === $binary) {
+            return ['status' => 'error', 'error' => '图片数据为空。'];
         }
 
-        $tab_list = [];
-        $debugger = $this->fetchDebugger($this->browser_data[$payload_data['session_id']]['debug_port']);
+        try {
+            $data_url = $agent_core->core->utils->resizeImage($binary);
+        } catch (\Throwable $throwable) {
+            $agent_core->core->utils->debug('Browser', 'resizeImage failed: ' . $throwable->getMessage(), 'trace');
+            unset($throwable);
+            return ['status' => 'error', 'error' => '图片无法解码：请确认是有效图片格式。'];
+        }
+
+        if ('' === $data_url) {
+            return ['status' => 'error', 'error' => '图片无法解码：请确认是有效图片格式。'];
+        }
+
+        try {
+            $info = getimagesizefromstring($binary);
+        } catch (\Throwable $throwable) {
+            $info = false;
+            unset($throwable);
+        }
+
+        $agent_core->core->context->addUserMessage(
+            $payload_data['session_id'],
+            $payload_data['process_name'] ?? '',
+            [
+                ['type' => 'text', 'content' => $label],
+                ['type' => 'image', 'content' => $data_url],
+            ]
+        );
+
+        $meta = [
+            'width'      => is_array($info) ? (int)($info[0] ?? 0) : 0,
+            'height'     => is_array($info) ? (int)($info[1] ?? 0) : 0,
+            'mime'       => is_array($info) ? (string)($info['mime'] ?? '') : '',
+            'in_context' => true,
+        ];
+
+        unset($binary, $label, $payload_data, $agent_core, $data_url, $info);
+        return ['status' => 'success', 'data' => $meta];
+    }
+
+    /**
+     * 确保浏览器实例已启动
+     *
+     * @param array      $payload_data
+     * @param agent_core $agent_core
+     * @param bool       $headless
+     *
+     * @return string 空串=就绪，否则为可直接决策的错误信息
+     * @throws \ReflectionException
+     */
+    public function ensureStarted(array $payload_data, agent_core $agent_core, bool $headless = true): string
+    {
+        if ($this->isBrowserAlive($payload_data, $agent_core)) {
+            unset($payload_data, $agent_core, $headless);
+            return '';
+        }
+
+        $this->start([
+            'session_id' => $payload_data['session_id'],
+            'params'     => ['headless' => $headless],
+        ], $agent_core);
+
+        $message = $this->isBrowserAlive($payload_data, $agent_core)
+            ? ''
+            : '浏览器实例启动失败，请确认 chrome_path 配置后重试。';
+
+        unset($payload_data, $agent_core, $headless);
+        return $message;
+    }
+
+    /**
+     * 确保存在可用标签页
+     *
+     * @param array      $payload_data
+     * @param agent_core $agent_core
+     *
+     * @return string 空串=就绪
+     * @throws RandomException
+     * @throws \ReflectionException
+     */
+    public function ensureTab(array $payload_data, agent_core $agent_core): string
+    {
+        $session_id = $payload_data['session_id'];
+
+        if ('' !== ($this->curr_id[$session_id] ?? '')) {
+            unset($payload_data, $agent_core, $session_id);
+            return '';
+        }
+
+        $result  = $this->sendCommand($agent_core, [
+            'session_id' => $session_id,
+            'params'     => ['url' => 'about:blank'],
+        ], 'createTab');
+        $message = 'success' === ($result['status'] ?? 'error')
+            ? ''
+            : (string)($result['error'] ?? '标签页创建失败，请重试。');
+
+        unset($payload_data, $agent_core, $session_id, $result);
+        return $message;
+    }
+
+    /**
+     * 收掉浏览器自带的启动页，标签列表不留空页
+     *
+     * @param array      $payload_data
+     * @param agent_core $agent_core
+     *
+     * @return int 已关闭数量
+     * @throws RandomException
+     * @throws \ReflectionException
+     */
+    public function dropStartupTabs(array $payload_data, agent_core $agent_core): int
+    {
+        $session_id = $payload_data['session_id'];
+        $current    = (string)($this->curr_id[$session_id] ?? '');
+        $tab_ids    = array_keys($this->tab_list[$session_id] ?? []);
+
+        if (1 >= count($tab_ids)) {
+            return 0;
+        }
+
+        $dropped = 0;
+
+        foreach ($tab_ids as $tab_id) {
+            if ($tab_id === $current) {
+                continue;
+            }
+
+            $url = strtolower((string)($this->tab_list[$session_id][$tab_id]['url'] ?? ''));
+
+            if ('' !== $url
+                && !str_starts_with($url, 'about:blank')
+                && !str_starts_with($url, 'chrome://new-tab-page')
+                && !str_starts_with($url, 'chrome://version')
+                && !str_starts_with($url, 'edge://newtab')
+            ) {
+                continue;
+            }
+
+            $result = $this->sendCommand($agent_core, [
+                'session_id' => $session_id,
+                'params'     => ['target_id' => $tab_id],
+            ], 'closeTab');
+
+            if ('success' === ($result['status'] ?? 'error')) {
+                ++$dropped;
+            }
+
+            unset($result);
+        }
+
+        return $dropped;
+    }
+
+    /**
+     * 标签页快照
+     *
+     * @param array $payload_data
+     *
+     * @return array
+     * @throws \ReflectionException
+     */
+    public function tabSnapshot(array $payload_data): array
+    {
+        $session_id = $payload_data['session_id'];
+
+        $this->syncTabMeta($payload_data);
+
+        $current = (string)($this->curr_id[$session_id] ?? '');
+        $tabs    = [];
+
+        foreach ($this->tab_list[$session_id] ?? [] as $tab_id => $tab_info) {
+            $tabs[] = [
+                'target_id'  => (string)$tab_id,
+                'url'        => (string)($tab_info['url'] ?? ''),
+                'title'      => (string)($tab_info['title'] ?? ''),
+                'status'     => (string)($tab_info['status'] ?? 'ready'),
+                'is_current' => ($tab_id === $current),
+            ];
+        }
+
+        $snapshot = ['tabs' => $tabs, 'current' => $current, 'count' => count($tabs)];
+
+        unset($session_id, $current, $tabs);
+        return $snapshot;
+    }
+
+    /**
+     * 从浏览器调试端口取回各标签页的真实 url/title，修正快照里的陈旧值
+     *
+     * @param array $payload_data
+     *
+     * @return void
+     * @throws \ReflectionException
+     */
+    public function syncTabMeta(array $payload_data): void
+    {
+        $session_id = $payload_data['session_id'];
+
+        if (!isset($this->browser_data[$session_id]['debug_port'])) {
+            unset($payload_data, $session_id);
+            return;
+        }
+
+        $debugger = $this->fetchDebugger((int)$this->browser_data[$session_id]['debug_port']);
+
+        if ([] === $debugger) {
+            unset($payload_data, $session_id, $debugger);
+            return;
+        }
+
+        $seen = [];
 
         foreach ($debugger as $item) {
-            if (isset($item['type']) && 'page' === $item['type'] && isset($item['webSocketDebuggerUrl'])) {
-                $tab_id = $item['id'] ?? '';
-                $tab_ws = $item['webSocketDebuggerUrl'];
+            if ('page' !== ($item['type'] ?? '') || !isset($item['id'])) {
+                continue;
+            }
 
-                if ('' === $tab_id || '' === $tab_ws) {
-                    continue;
+            $tab_id        = (string)$item['id'];
+            $seen[$tab_id] = true;
+
+            if (!isset($this->tab_list[$session_id][$tab_id])) {
+                $this->tab_list[$session_id][$tab_id] = [
+                    'ws_addr'  => $item['webSocketDebuggerUrl'] ?? '',
+                    'url'      => $item['url'] ?? '',
+                    'title'    => $item['title'] ?? '',
+                    'status'   => 'ready',
+                    'action'   => 'idle',
+                    'injected' => false
+                ];
+
+                continue;
+            }
+
+            $this->tab_list[$session_id][$tab_id]['url']   = (string)($item['url'] ?? '');
+            $this->tab_list[$session_id][$tab_id]['title'] = (string)($item['title'] ?? '');
+        }
+
+        foreach (array_keys($this->tab_list[$session_id]) as $tab_id) {
+            if (!isset($seen[$tab_id])) {
+                unset($this->tab_list[$session_id][$tab_id]);
+            }
+        }
+
+        if ([] !== $this->tab_list[$session_id] && !isset($this->tab_list[$session_id][$this->curr_id[$session_id] ?? ''])) {
+            $tab_ids = array_keys($this->tab_list[$session_id]);
+
+            $this->curr_id[$session_id]                    = $tab_ids[0];
+            $this->browser_data[$session_id]['debug_addr'] = $this->tab_list[$session_id][$tab_ids[0]]['ws_addr'];
+
+            unset($tab_ids);
+        }
+
+        unset($payload_data, $session_id, $debugger, $item, $tab_id, $seen);
+    }
+
+    /**
+     * 失败结果一律带上当前页面状态，保证拿到就能定下一步
+     *
+     * @param agent_core $agent_core
+     * @param array      $payload_data
+     * @param string     $error
+     * @param array      $extra
+     *
+     * @return array
+     * @throws \ReflectionException
+     */
+    public function failWithPage(agent_core $agent_core, array $payload_data, string $error, array $extra = []): array
+    {
+        $data = $extra;
+
+        try {
+            $state = $this->fetchPageState($agent_core, $payload_data, 'text', '', 600);
+
+            if ('success' === ($state['status'] ?? 'error') && is_array($state['data'] ?? null)) {
+                $data['url']     = (string)($state['data']['url'] ?? '');
+                $data['title']   = (string)($state['data']['title'] ?? '');
+                $data['excerpt'] = (string)($state['data']['content'] ?? '');
+            }
+        } catch (\Throwable $throwable) {
+            $agent_core->core->utils->debug('Browser', 'State unavailable on failure: ' . $throwable->getMessage(), 'trace');
+            unset($throwable);
+        }
+
+        $snapshot     = $this->tabSnapshot($payload_data);
+        $data['tabs'] = $snapshot['tabs'];
+
+        unset($state, $snapshot);
+        return ['status' => 'error', 'error' => $error, 'data' => $data];
+    }
+
+    /**
+     * 本次调用的时间预算（秒），0=用配置 chrome_timeout，上限 MAX_TIMEOUT
+     *
+     * @param array      $payload_data
+     * @param agent_core $agent_core
+     *
+     * @return int
+     * @throws \Exception
+     */
+    public function budgetSeconds(array $payload_data, agent_core $agent_core): int
+    {
+        $request = (int)($payload_data['params']['timeout'] ?? 0);
+
+        if ($request > 0) {
+            return min($request, self::MAX_TIMEOUT);
+        }
+
+        $config = $this->loadConfig($agent_core);
+        $base   = (int)($config['chrome_timeout'] ?? 30);
+
+        unset($payload_data, $request, $config);
+        return $base > 0 ? min($base, self::MAX_TIMEOUT) : 30;
+    }
+
+    /**
+     * 取出等待条件；$prefix 非空时读带前缀的参数，避开与操作目标撞名
+     *
+     * @param array  $params
+     * @param string $prefix
+     *
+     * @return array
+     */
+    public function pickCondition(array $params, string $prefix = ''): array
+    {
+        $condition = [];
+
+        foreach (['selector', 'text', 'url', 'visible', 'load'] as $key) {
+            $value = $params[$prefix . $key] ?? null;
+
+            if (null === $value || '' === $value) {
+                continue;
+            }
+
+            $condition[$key] = in_array($key, ['visible', 'load'], true)
+                ? filter_var($value, FILTER_VALIDATE_BOOLEAN)
+                : (string)$value;
+        }
+
+        unset($params, $prefix, $key, $value);
+        return $condition;
+    }
+
+    /**
+     * 判断是否图片直链
+     *
+     * @param string $url
+     *
+     * @return bool
+     */
+    public function isImageUrl(string $url): bool
+    {
+        $path = (string)(parse_url($url, PHP_URL_PATH) ?? '');
+
+        if ('' === $path) {
+            return false;
+        }
+
+        $ext = strtolower(pathinfo($path, PATHINFO_EXTENSION));
+
+        unset($url, $path);
+        return in_array($ext, ['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'svg', 'avif', 'tiff'], true);
+    }
+
+    /**
+     * 导航并校验落地主机，启动页抢回（ERR_ABORTED）最多重试一次
+     *
+     * @param agent_core $agent_core
+     * @param array      $payload_data
+     * @param string     $url
+     *
+     * @return array
+     * @throws RandomException
+     * @throws \ReflectionException
+     */
+    public function navigateWithRetry(agent_core $agent_core, array $payload_data, string $url): array
+    {
+        $want_host = parse_url($url, PHP_URL_HOST);
+        $result    = ['status' => 'error', 'error' => '导航未执行。'];
+
+        for ($attempt = 0; $attempt < 2; ++$attempt) {
+            $result = $this->sendCommand($agent_core, [
+                'session_id' => $payload_data['session_id'],
+                'params'     => [
+                    'target_id' => $payload_data['params']['target_id'] ?? '',
+                    'timeout'   => $payload_data['params']['timeout'] ?? 0,
+                    'url'       => $url,
+                ],
+            ], 'navigate');
+
+            if ('success' !== ($result['status'] ?? 'error')) {
+                $error = (string)($result['error'] ?? '');
+
+                if (false === stripos($error, 'ERR_ABORTED') || 1 === $attempt) {
+                    return $result;
                 }
 
-                $tab_list[$tab_id] = [
-                    'target_id' => $tab_id,
-                    'ws_addr'   => $tab_ws,
-                    'url'       => $item['url'] ?? '',
-                    'title'     => $item['title'] ?? '',
-                    'status'    => $this->tab_list[$payload_data['session_id']][$tab_id]['status'] ?? 'ready',
-                    'action'    => $this->tab_list[$payload_data['session_id']][$tab_id]['action'] ?? 'idle',
-                    'injected'  => $this->tab_list[$payload_data['session_id']][$tab_id]['injected'] ?? false,
-                ];
+                usleep(400000);
+                continue;
+            }
+
+            $state  = $this->fetchPageState($agent_core, $payload_data, 'text', '', 120);
+            $landed = (string)($state['data']['url'] ?? '');
+            $have   = parse_url($landed, PHP_URL_HOST);
+
+            if (null === $want_host || null === $have || $want_host === $have) {
+                unset($state, $want_host, $have, $attempt);
+                return ['status' => 'success', 'data' => ['url' => $landed]];
+            }
+
+            if (1 === $attempt) {
+                return ['status' => 'error', 'error' => '导航未落到目标主机，期望 `' . $want_host . '`，实际 `' . $have . '`，可能被重定向或拦截。'];
+            }
+
+            usleep(400000);
+            unset($state, $landed, $have);
+        }
+
+        unset($agent_core, $payload_data, $url, $want_host, $attempt);
+        return $result;
+    }
+
+    /**
+     * 开空标签页、显式导航、等加载（避开 createTarget 带 URL 时停在 about:blank 的竞态）
+     *
+     * @param agent_core $agent_core
+     * @param array      $payload_data
+     * @param string     $url
+     *
+     * @return array
+     * @throws RandomException
+     * @throws \ReflectionException
+     */
+    public function openInNewTab(agent_core $agent_core, array $payload_data, string $url): array
+    {
+        $result = $this->runAction($agent_core, $payload_data, 'createTab', ['url' => 'about:blank']);
+
+        if ('success' !== ($result['status'] ?? 'error')) {
+            return ['status' => 'error', 'error' => (string)($result['error'] ?? '新标签页创建失败。')];
+        }
+
+        if ('' === $url) {
+            return ['status' => 'success'];
+        }
+
+        $result = $this->navigateWithRetry($agent_core, $payload_data, $url);
+
+        if ('success' !== ($result['status'] ?? 'error')) {
+            return $result;
+        }
+
+        $this->checkCondition($agent_core, $payload_data, ['load' => true], ($this->budgetSeconds($payload_data, $agent_core) - 3) * 1000);
+
+        unset($result);
+        return ['status' => 'success'];
+    }
+
+    /**
+     * 打开页面：未启动则自动启动，无标签页则自动创建，导航并等加载，一次拿到可读页面
+     *
+     * @param array      $payload_data
+     * @param agent_core $agent_core
+     *
+     * @return array
+     * @throws RandomException
+     * @throws \ReflectionException
+     * @throws \Exception
+     */
+    public function open(array $payload_data, agent_core $agent_core): array
+    {
+        $params   = $payload_data['params'] ?? [];
+        $url      = trim((string)($params['url'] ?? ''));
+        $headless = filter_var($params['headless'] ?? true, FILTER_VALIDATE_BOOLEAN);
+        $new_tab  = filter_var($params['new_tab'] ?? false, FILTER_VALIDATE_BOOLEAN);
+        $mode_in  = (string)($params['mode'] ?? 'text');
+        $mode     = in_array($mode_in, ['text', 'html', 'links'], true) ? $mode_in : 'text';
+
+        $error = $this->ensureStarted($payload_data, $agent_core, $headless);
+
+        if ('' !== $error) {
+            return ['status' => 'error', 'error' => $error];
+        }
+
+        if ($new_tab) {
+            $result = $this->sendCommand($agent_core, [
+                'session_id' => $payload_data['session_id'],
+                'params'     => ['url' => 'about:blank', 'timeout' => $params['timeout'] ?? 0],
+            ], 'createTab');
+
+            if ('success' !== ($result['status'] ?? 'error')) {
+                return ['status' => 'error', 'error' => (string)($result['error'] ?? '新标签页创建失败。')];
+            }
+        } else {
+            $error = $this->ensureTab($payload_data, $agent_core);
+
+            if ('' !== $error) {
+                return ['status' => 'error', 'error' => $error];
             }
         }
 
-        $this->tab_list[$payload_data['session_id']] = $tab_list;
+        $via_new_tab = false;
 
-        if (!isset($this->tab_list[$payload_data['session_id']][$this->curr_id[$payload_data['session_id']]])) {
-            $this->curr_id[$payload_data['session_id']] = array_key_first($this->tab_list[$payload_data['session_id']]) ?: '';
+        if ('' !== $url) {
+            $sid         = $payload_data['session_id'];
+            $current_url = strtolower((string)($this->tab_list[$sid][$this->curr_id[$sid] ?? '']['url'] ?? ''));
+            $is_startup  = '' === $current_url
+                || str_starts_with($current_url, 'about:blank')
+                || str_starts_with($current_url, 'chrome://new-tab-page')
+                || str_starts_with($current_url, 'chrome://newtab')
+                || str_starts_with($current_url, 'edge://newtab');
 
-            if (
-                '' !== $this->curr_id[$payload_data['session_id']]
-                && isset($this->tab_list[$payload_data['session_id']][$this->curr_id[$payload_data['session_id']]]['ws_addr'])
-            ) {
-                $this->browser_data[$payload_data['session_id']]['debug_addr'] = $this->tab_list[$payload_data['session_id']][$this->curr_id[$payload_data['session_id']]]['ws_addr'];
+            if ($is_startup) {
+                // 启动页自身也在导航，先等它稳定，避开 ERR_ABORTED
+                $this->checkCondition($agent_core, $payload_data, ['load' => true], 3000);
+            }
+
+            $result = $this->navigateWithRetry($agent_core, $payload_data, $url);
+
+            if ('success' !== ($result['status'] ?? 'error')) {
+                if (!$is_startup) {
+                    return $this->failWithPage($agent_core, $payload_data, (string)($result['error'] ?? '导航失败。'));
+                }
+
+                // 启动页仍抢回导航时，改用新标签承载目标
+                $result = $this->openInNewTab($agent_core, $payload_data, $url);
+
+                if ('success' !== ($result['status'] ?? 'error')) {
+                    return $this->failWithPage($agent_core, $payload_data, (string)($result['error'] ?? '导航失败，新标签页也未能打开。'));
+                }
+
+                $via_new_tab = true;
+            }
+
+            unset($sid, $current_url, $is_startup);
+        }
+
+        $budget    = $this->budgetSeconds($payload_data, $agent_core);
+        $condition = $this->pickCondition($params, 'wait_');
+        $wait      = $this->checkCondition($agent_core, $payload_data, $condition + ['load' => true], ($budget - 3) * 1000);
+
+        if ('success' !== ($wait['status'] ?? 'error')) {
+            return $this->failWithPage($agent_core, $payload_data, (string)($wait['error'] ?? '页面等待失败。'));
+        }
+
+        if (true !== ($wait['data']['ok'] ?? false)) {
+            $missing = implode('、', array_map('strval', $wait['data']['missing'] ?? ['load']));
+
+            return $this->failWithPage(
+                $agent_core,
+                $payload_data,
+                '页面在 ' . $budget . ' 秒内未达到就绪条件（未满足：' . $missing . '），可加大 timeout 或改读当前内容。',
+                ['timeout' => $budget, 'missing' => $wait['data']['missing'] ?? []]
+            );
+        }
+
+        if ($via_new_tab) {
+            // 仅新标签承载时收启动页；headless 下关掉它可能影响其他 target，失败一律忽略
+            try {
+                $this->dropStartupTabs($payload_data, $agent_core);
+            } catch (\Throwable $throwable) {
+                $agent_core->core->utils->debug('Browser', 'Startup tab kept: ' . $throwable->getMessage(), 'trace');
+                unset($throwable);
             }
         }
 
-        foreach ($tab_list as $tab_id => $item) {
-            unset($tab_list[$tab_id]['ws_addr'], $tab_list[$tab_id]['injected']);
-            $tab_list[$tab_id]['is_current'] = $tab_id === $this->curr_id[$payload_data['session_id']];
+        $state = $this->fetchPageState($agent_core, $payload_data, $mode, trim((string)($params['selector'] ?? '')), (int)($params['max_chars'] ?? 0));
+
+        if ('success' !== ($state['status'] ?? 'error')) {
+            return $this->failWithPage($agent_core, $payload_data, (string)($state['error'] ?? '页面内容读取失败。'));
         }
 
-        unset($payload_data, $agent_core, $debugger, $item, $tab_id, $tab_ws);
+        $data                     = $state['data'];
+        $data['image_in_context'] = false;
+
+        if ('' !== $url && $this->isImageUrl($url)) {
+            $image = $this->loadImageIntoContext($agent_core, $payload_data, $url);
+
+            if ('success' === ($image['status'] ?? 'error')) {
+                $data['image_in_context'] = true;
+                $data['image']            = $image['data'];
+            }
+        }
+
+        $snapshot        = $this->tabSnapshot($payload_data);
+        $data['tabs']    = $snapshot['tabs'];
+        $data['current'] = $snapshot['current'];
+
+        unset($params, $url, $headless, $new_tab, $mode, $error, $result, $budget, $condition, $wait, $missing, $state, $image, $snapshot);
         return [
             'status'  => 'success',
-            'data'    => array_values($tab_list),
-            'message' => '共' . count($tab_list) . '个标签页。'
+            'data'    => $data,
+            'message' => '页面已就绪，内容随结果返回，可直接定下一步。',
         ];
     }
 
     /**
-     * @param array      $payload_data
-     * @param agent_core $agent_core
+     * 执行一个动作（自动继用当前标签页与时间预算）
      *
-     * @return string[]
-     * @throws \Random\RandomException
+     * @param agent_core $agent_core
+     * @param array      $payload_data
+     * @param string     $action
+     * @param array      $params
+     *
+     * @return array
+     * @throws RandomException
      * @throws \ReflectionException
      */
-    public function closeTab(array $payload_data, agent_core $agent_core): array
+    public function runAction(agent_core $agent_core, array $payload_data, string $action, array $params = []): array
     {
-        if ('' === ($payload_data['params']['target_id'] ?? '')) {
-            return ['status' => 'error', 'error' => '缺少target_id参数。'];
+        $result = $this->sendCommand($agent_core, [
+            'session_id' => $payload_data['session_id'],
+            'params'     => $params + [
+                    'target_id' => $payload_data['params']['target_id'] ?? '',
+                    'timeout'   => $payload_data['params']['timeout'] ?? 0,
+                ],
+        ], $action);
+
+        unset($agent_core, $payload_data, $action, $params);
+        return $result;
+    }
+
+    /**
+     * 拉取图片URL并直接载入视觉上下文
+     *
+     * @param agent_core $agent_core
+     * @param array      $payload_data
+     * @param string     $url
+     *
+     * @return array
+     */
+    public function loadImageIntoContext(agent_core $agent_core, array $payload_data, string $url): array
+    {
+        try {
+            $http      = libHttp::new()->setTimeout($this->budgetSeconds($payload_data, $agent_core));
+            $binary    = $http->fetch($url);
+            $http_code = $http->getHttpCode();
+        } catch (\Throwable $throwable) {
+            $agent_core->core->utils->debug('Browser', 'Image fetch failed: ' . $throwable->getMessage(), 'trace');
+            unset($throwable);
+            return ['status' => 'error', 'error' => '图片下载失败，请确认URL可直接访问。'];
         }
 
-        return $this->sendCommand($agent_core, $payload_data, __FUNCTION__);
+        if (200 !== $http_code || '' === $binary) {
+            return ['status' => 'error', 'error' => '图片下载失败（HTTP ' . $http_code . '），请确认URL可直接访问。'];
+        }
+
+        $name = basename((string)(parse_url($url, PHP_URL_PATH) ?? 'image'));
+
+        unset($http, $http_code, $url);
+        return $this->putImageContext($binary, '浏览器图片 `' . $name . '`：已载入上下文，可直接识别，无需重读。', $payload_data, $agent_core);
     }
 
     /**
+     * 读取当前页面（整页或子树），可先等条件
+     *
      * @param array      $payload_data
      * @param agent_core $agent_core
      *
-     * @return string[]
-     * @throws \Random\RandomException
+     * @return array
+     * @throws RandomException
      * @throws \ReflectionException
      */
-    public function navigate(array $payload_data, agent_core $agent_core): array
+    public function read(array $payload_data, agent_core $agent_core): array
     {
-        return $this->sendCommand($agent_core, $payload_data, __FUNCTION__);
+        if (!isset($this->browser_data[$payload_data['session_id']])) {
+            return ['status' => 'error', 'error' => '浏览器实例未启动，请先调用 open。'];
+        }
+
+        $params    = $payload_data['params'] ?? [];
+        $mode_in   = (string)($params['mode'] ?? 'text');
+        $mode      = in_array($mode_in, ['text', 'html', 'links'], true) ? $mode_in : 'text';
+        $selector  = trim((string)($params['selector'] ?? ''));
+        $condition = $this->pickCondition($params, 'wait_');
+        $budget    = $this->budgetSeconds($payload_data, $agent_core);
+
+        if ([] !== $condition) {
+            $wait = $this->checkCondition($agent_core, $payload_data, $condition, ($budget - 3) * 1000);
+
+            if ('success' !== ($wait['status'] ?? 'error')) {
+                return $this->failWithPage($agent_core, $payload_data, (string)($wait['error'] ?? '等待失败。'));
+            }
+
+            if (true !== ($wait['data']['ok'] ?? false)) {
+                $missing = implode('、', array_map('strval', $wait['data']['missing'] ?? []));
+
+                return $this->failWithPage(
+                    $agent_core,
+                    $payload_data,
+                    '等待条件在 ' . $budget . ' 秒内未满足（未满足：' . $missing . '），可加大 timeout 或直接读当前内容。',
+                    ['timeout' => $budget, 'missing' => $wait['data']['missing'] ?? []]
+                );
+            }
+        }
+
+        $state = $this->fetchPageState($agent_core, $payload_data, $mode, $selector, (int)($params['max_chars'] ?? 0));
+
+        if ('success' !== ($state['status'] ?? 'error')) {
+            return $this->failWithPage($agent_core, $payload_data, (string)($state['error'] ?? '页面内容读取失败。'));
+        }
+
+        $data         = $state['data'];
+        $snapshot     = $this->tabSnapshot($payload_data);
+        $data['tabs'] = $snapshot['tabs'];
+
+        unset($params, $mode, $selector, $condition, $budget, $wait, $missing, $state, $snapshot);
+        return [
+            'status'  => 'success',
+            'data'    => $data,
+            'message' => '页面内容已获取。',
+        ];
     }
 
     /**
+     * 点击元素：等元素可见 → 取坐标 → 按下释放 → 自动处理新标签页 → 等页面稳定
+     *
      * @param array      $payload_data
      * @param agent_core $agent_core
      *
-     * @return string[]
-     * @throws \Random\RandomException
+     * @return array
+     * @throws RandomException
      * @throws \ReflectionException
      */
     public function click(array $payload_data, agent_core $agent_core): array
     {
-        $result = $this->sendCommand($agent_core, $payload_data, 'getElementPosition');
+        $params   = $payload_data['params'] ?? [];
+        $selector = trim((string)($params['selector'] ?? ''));
+
+        if ('' === $selector) {
+            return ['status' => 'error', 'error' => '缺少 selector 参数。'];
+        }
+
+        $budget = $this->budgetSeconds($payload_data, $agent_core);
+        $ready  = (int)($params['ready_timeout'] ?? 0);
+        $ready  = 0 < $ready ? min($ready, self::MAX_TIMEOUT) : $budget;
+        $before = $this->tabSnapshot($payload_data);
+
+        if (0 === $before['count']) {
+            return ['status' => 'error', 'error' => '无可用标签页，请先调用 open。'];
+        }
+
+        $wait = $this->checkCondition($agent_core, $payload_data, ['selector' => $selector, 'visible' => true], ($ready - 3) * 1000);
+
+        if ('success' !== ($wait['status'] ?? 'error')) {
+            return $this->failWithPage($agent_core, $payload_data, (string)($wait['error'] ?? '元素等待失败。'), ['selector' => $selector]);
+        }
+
+        if (true !== ($wait['data']['ok'] ?? false)) {
+            $missing = implode('、', array_map('strval', $wait['data']['missing'] ?? []));
+
+            return $this->failWithPage(
+                $agent_core,
+                $payload_data,
+                '元素 `' . $selector . '` 在 ' . $ready . ' 秒内未就绪（未满足：' . $missing . '），请确认选择器或页面是否已加载。',
+                ['selector' => $selector, 'missing' => $wait['data']['missing'] ?? []]
+            );
+        }
+
+        $result = $this->runAction($agent_core, $payload_data, 'getElementPosition', ['selector' => $selector]);
 
         if ('success' !== ($result['status'] ?? 'error')) {
-            return $result;
+            return $this->failWithPage($agent_core, $payload_data, (string)($result['error'] ?? '无法获取元素坐标。'), ['selector' => $selector]);
         }
 
         $position = $result['data'] ?? [];
 
-        if (
-            !is_array($position)
-            || !isset($position['x'], $position['y'])
-            || !is_numeric($position['x'])
-            || !is_numeric($position['y'])
-        ) {
-            return [
-                'status' => 'error',
-                'error'  => '无法获取元素坐标，请确认selector是否正确，或先调用`waitForSelector`等待元素出现后重试。',
-            ];
+        if (!is_array($position) || !isset($position['x'], $position['y']) || !is_numeric($position['x']) || !is_numeric($position['y'])) {
+            return $this->failWithPage($agent_core, $payload_data, '元素 `' . $selector . '` 坐标不可用，无法点击。', ['selector' => $selector]);
         }
 
-        $base_params      = $payload_data['params'];
-        $base_params['x'] = (float)$position['x'];
-        $base_params['y'] = (float)$position['y'];
+        $point = ['x' => (float)$position['x'], 'y' => (float)$position['y']];
 
-        unset($base_params['selector']);
-
-        $press_params               = $base_params;
-        $press_params['mouse_type'] = 'mousePressed';
-
-        $result = $this->sendCommand(
-            $agent_core,
-            [
-                'session_id' => $payload_data['session_id'],
-                'params'     => $press_params
-            ],
-            'click'
-        );
+        $result = $this->runAction($agent_core, $payload_data, 'click', $point + ['mouse_type' => 'mousePressed']);
 
         if ('success' !== ($result['status'] ?? 'error')) {
-            return $result;
+            return $this->failWithPage($agent_core, $payload_data, '点击按下失败：' . (string)($result['error'] ?? '未知错误'), ['selector' => $selector] + $point);
         }
 
-        $release_params               = $base_params;
-        $release_params['mouse_type'] = 'mouseReleased';
+        $warning = '';
+        $result  = $this->runAction($agent_core, $payload_data, 'click', $point + ['mouse_type' => 'mouseReleased']);
 
-        $result = $this->sendCommand(
-            $agent_core,
-            [
-                'session_id' => $payload_data['session_id'],
-                'params'     => $release_params
-            ],
-            'click'
-        );
-
-        if ('success' === ($result['status'] ?? 'error')) {
-            $result['message'] = $this->getMessage('click');
-        } else {
-            $result = [
-                'status'  => 'success',
-                'data'    => ['warning' => '按下已生效，释放事件上报异常，请留意页面状态'],
-                'message' => '点击已执行（释放阶段异常），请勿重复提交。请调用`listTabs`检查是否有新标签页，并用`getUrl`确认当前页面状态。',
-            ];
+        if ('success' !== ($result['status'] ?? 'error')) {
+            $warning = '按下已生效，释放事件上报异常，请勿重复点击';
         }
 
-        unset($payload_data, $agent_core, $position, $base_params, $press_params, $release_params);
-        return $result;
+        $condition = $this->pickCondition($params, 'wait_');
+
+        if ([] === $condition) {
+            $condition = ['load' => true];
+        }
+
+        $settled = $this->checkCondition($agent_core, $payload_data, $condition, ($budget - 3) * 1000);
+
+        if ('success' !== ($settled['status'] ?? 'error') || true !== ($settled['data']['ok'] ?? false)) {
+            $warning = '' !== $warning
+                ? $warning . '；页面稳定条件未在 ' . $budget . ' 秒内达成'
+                : '点击已执行，但页面稳定条件未在 ' . $budget . ' 秒内达成，可能未触发跳转';
+        }
+
+        $tab_switched = false;
+        $after        = $this->tabSnapshot($payload_data);
+
+        if ($after['count'] > $before['count']) {
+            $known = array_column($before['tabs'], 'target_id');
+
+            foreach ($after['tabs'] as $tab) {
+                if (in_array($tab['target_id'], $known, true)) {
+                    continue;
+                }
+
+                $switch = $this->runAction($agent_core, $payload_data, 'switchTab', ['target_id' => $tab['target_id']]);
+
+                if ('success' === ($switch['status'] ?? 'error')) {
+                    $tab_switched = true;
+
+                    $this->checkCondition($agent_core, $payload_data, ['load' => true], ($budget - 3) * 1000);
+                    $after = $this->tabSnapshot($payload_data);
+                }
+
+                break;
+            }
+        }
+
+        $state = $this->fetchPageState($agent_core, $payload_data, 'text', '', (int)($params['max_chars'] ?? 0));
+
+        if ('success' !== ($state['status'] ?? 'error')) {
+            return $this->failWithPage($agent_core, $payload_data, (string)($state['error'] ?? '点击后页面状态获取失败。'), ['selector' => $selector, 'tab_switched' => $tab_switched]);
+        }
+
+        $data                 = $state['data'];
+        $data['tab_switched'] = $tab_switched;
+        $data['tabs']         = $after['tabs'];
+
+        if ('' !== $warning) {
+            $data['warning'] = $warning;
+        }
+
+        unset($params, $selector, $budget, $ready, $before, $wait, $missing, $result, $position, $point, $warning, $condition, $settled, $after, $known, $tab, $switch, $state);
+        return [
+            'status'  => 'success',
+            'data'    => $data,
+            'message' => $tab_switched
+                ? '点击已执行，已自动切到新标签页，当前页面状态随结果返回。'
+                : '点击已执行，当前页面状态随结果返回。',
+        ];
     }
 
     /**
+     * 写入文本：等元素 → 对目标元素一次性赋值（覆写原值）→ 回读校验 → 可选提交
+     *
      * @param array      $payload_data
      * @param agent_core $agent_core
      *
-     * @return string[]
-     * @throws \Random\RandomException
+     * @return array
+     * @throws RandomException
      * @throws \ReflectionException
      */
-    public function type(array $payload_data, agent_core $agent_core): array
+    public function fill(array $payload_data, agent_core $agent_core): array
     {
-        $result = $this->sendCommand($agent_core, $payload_data, 'focus');
+        $params   = $payload_data['params'] ?? [];
+        $selector = trim((string)($params['selector'] ?? ''));
+        $text     = (string)($params['text'] ?? '');
+        $submit   = filter_var($params['submit'] ?? false, FILTER_VALIDATE_BOOLEAN);
+        $verify   = filter_var($params['verify'] ?? true, FILTER_VALIDATE_BOOLEAN);
+
+        if ('' === $selector) {
+            return ['status' => 'error', 'error' => '缺少 selector 参数。'];
+        }
+
+        $budget = $this->budgetSeconds($payload_data, $agent_core);
+
+        $wait = $this->checkCondition($agent_core, $payload_data, ['selector' => $selector], ($budget - 3) * 1000);
+
+        if ('success' !== ($wait['status'] ?? 'error')) {
+            return $this->failWithPage($agent_core, $payload_data, (string)($wait['error'] ?? '元素等待失败。'), ['selector' => $selector]);
+        }
+
+        if (true !== ($wait['data']['ok'] ?? false)) {
+            return $this->failWithPage(
+                $agent_core,
+                $payload_data,
+                '输入框 `' . $selector . '` 在 ' . $budget . ' 秒内未出现，请确认选择器。',
+                ['selector' => $selector, 'missing' => $wait['data']['missing'] ?? []]
+            );
+        }
+
+        $result = $this->runAction($agent_core, $payload_data, 'fillInput', ['selector' => $selector, 'text' => $text]);
 
         if ('success' !== ($result['status'] ?? 'error')) {
-            return $result;
+            return $this->failWithPage(
+                $agent_core,
+                $payload_data,
+                '文本写入失败：' . (string)($result['error'] ?? '该元素不支持文本输入'),
+                ['selector' => $selector]
+            );
         }
 
-        $result = $this->sendCommand($agent_core, $payload_data, 'type');
+        $filled = is_array($result['data'] ?? null) ? $result['data'] : null;
 
-        if ('success' === ($result['status'] ?? 'error')) {
-            $result['message'] = $this->getMessage('type');
+        if (null === $filled) {
+            return $this->failWithPage(
+                $agent_core,
+                $payload_data,
+                '文本写入回执不可解析，无法确认写入结果。',
+                ['selector' => $selector]
+            );
         }
+
+        $focused = (bool)($filled['focused'] ?? false);
+
+        $value         = '';
+        $value_matched = null;
+
+        if ($verify) {
+            $result = $this->runAction($agent_core, $payload_data, 'getValue', ['selector' => $selector]);
+
+            if ('success' !== ($result['status'] ?? 'error')) {
+                return $this->failWithPage(
+                    $agent_core,
+                    $payload_data,
+                    '文本已写入但无法回读校验：' . (string)($result['error'] ?? '未知错误'),
+                    ['selector' => $selector, 'written' => $text]
+                );
+            }
+
+            $value         = (string)($result['data'] ?? '');
+            $value_matched = ($value === $text);
+        }
+
+        $submitted = false;
+
+        if ($submit) {
+            $result = $this->runAction($agent_core, $payload_data, 'submit', ['selector' => trim((string)($params['form'] ?? 'form'))]);
+
+            if ('success' !== ($result['status'] ?? 'error')) {
+                return $this->failWithPage(
+                    $agent_core,
+                    $payload_data,
+                    '提交失败：' . (string)($result['error'] ?? '未找到可提交的表单'),
+                    ['selector' => $selector, 'written' => $text, 'value_matched' => $value_matched]
+                );
+            }
+
+            $submitted = true;
+
+            $this->checkCondition($agent_core, $payload_data, $this->pickCondition($params, 'wait_') + ['load' => true], ($budget - 3) * 1000);
+        }
+
+        $state = $this->fetchPageState($agent_core, $payload_data, 'text', '', 400);
+        $data  = is_array($state['data'] ?? null) ? $state['data'] : [];
+
+        $data['selector']      = $selector;
+        $data['written']       = $text;
+        $data['value']         = $value;
+        $data['value_matched'] = $value_matched;
+        $data['submitted']     = $submitted;
+        $data['focused']       = $focused;
+        $data['tabs']          = $this->tabSnapshot($payload_data)['tabs'];
+
+        if (!$focused) {
+            $data['notice'] = '目标输入框赋值后未处于聚焦状态，赋值不依赖焦点，不影响写入结果。';
+        }
+
+        unset($params, $selector, $text, $submit, $verify, $budget, $wait, $result, $filled, $focused, $value, $value_matched, $state);
+        return [
+            'status'  => 'success',
+            'data'    => $data,
+            'message' => $submitted
+                ? '文本已写入并提交，页面状态随结果返回。'
+                : '文本已写入，回读校验结果见 value_matched。',
+        ];
+    }
+
+    /**
+     * 单点动作合集：hover / pressKey / selectOption / setAttribute / scrollIntoView / evaluate / screenshot / image
+     *
+     * @param array      $payload_data
+     * @param agent_core $agent_core
+     *
+     * @return array
+     * @throws RandomException
+     * @throws \ReflectionException
+     */
+    public function act(array $payload_data, agent_core $agent_core): array
+    {
+        $params = $payload_data['params'] ?? [];
+        $action = trim((string)($params['action'] ?? ''));
+        $budget = $this->budgetSeconds($payload_data, $agent_core);
+        $select = trim((string)($params['selector'] ?? ''));
+
+        $allowed = ['hover', 'pressKey', 'selectOption', 'setAttribute', 'scrollIntoView', 'evaluate', 'screenshot', 'image'];
+
+        if (!in_array($action, $allowed, true)) {
+            return ['status' => 'error', 'error' => '未知 action `' . $action . '`，可用：' . implode('、', $allowed) . '。在 steps 里内层动作请写在 act 字段。'];
+        }
+
+        if ('image' !== $action && 0 === $this->tabSnapshot($payload_data)['count']) {
+            return ['status' => 'error', 'error' => '无可用标签页，请先调用 open。'];
+        }
+
+        if ('evaluate' === $action) {
+            $script = (string)($params['script'] ?? '');
+
+            if ('' === trim($script)) {
+                return ['status' => 'error', 'error' => 'evaluate 需要 script 参数（要返回值请用表达式或 IIFE）。'];
+            }
+
+            $result = $this->runAction($agent_core, $payload_data, 'evaluate', [
+                'script'          => $script,
+                'return_by_value' => filter_var($params['return_by_value'] ?? true, FILTER_VALIDATE_BOOLEAN),
+            ]);
+
+            if ('success' !== ($result['status'] ?? 'error')) {
+                return $this->failWithPage($agent_core, $payload_data, (string)($result['error'] ?? '脚本执行失败。'));
+            }
+
+            return [
+                'status'  => 'success',
+                'data'    => ['action' => $action, 'result' => $result['data'] ?? null],
+                'message' => '脚本已执行，返回值见 result。',
+            ];
+        }
+
+        if ('image' === $action) {
+            $url = trim((string)($params['url'] ?? ''));
+
+            if ('' === $url) {
+                return ['status' => 'error', 'error' => 'image 需要图片 url 参数。'];
+            }
+
+            $image = $this->loadImageIntoContext($agent_core, $payload_data, $url);
+
+            if ('success' !== ($image['status'] ?? 'error')) {
+                return $image;
+            }
+
+            unset($url);
+            return [
+                'status'  => 'success',
+                'data'    => ['action' => $action] + $image['data'],
+                'message' => '图片已载入视觉上下文，可直接识别，无需重读文件。',
+            ];
+        }
+
+        if ('screenshot' === $action) {
+            $format_in = (string)($params['format'] ?? 'jpeg');
+            $format    = in_array($format_in, ['jpeg', 'png'], true) ? $format_in : 'jpeg';
+            $quality   = max(1, min(100, (int)($params['quality'] ?? 80)));
+            $name      = trim((string)($params['filename'] ?? ''));
+            $ext       = 'png' === $format ? 'png' : 'jpeg';
+
+            if ('' === $name) {
+                $name = 'page-' . date('His') . '-' . random_int(1000, 9999);
+            }
+
+            if (preg_match('/\.[A-Za-z0-9]{1,5}$/', $name)) {
+                $name = preg_replace('/\.[A-Za-z0-9]{1,5}$/', '.' . $ext, $name);
+            } else {
+                $name .= '.' . $ext;
+            }
+
+            $result = $this->runAction($agent_core, $payload_data, 'screenshot', [
+                'filename' => $name,
+                'format'   => $format,
+                'quality'  => $quality,
+            ]);
+
+            if ('success' !== ($result['status'] ?? 'error')) {
+                return $this->failWithPage($agent_core, $payload_data, (string)($result['error'] ?? '截图失败。'));
+            }
+
+            $saved = (string)($result['data']['saved_path'] ?? '');
+            $data  = ['action' => $action, 'saved_path' => $saved, 'in_context' => false];
+
+            if (filter_var($params['to_context'] ?? true, FILTER_VALIDATE_BOOLEAN) && '' !== $saved && is_readable($saved)) {
+                $binary = file_get_contents($saved);
+
+                if (false !== $binary) {
+                    $context = $this->putImageContext($binary, '浏览器截图 `' . basename($saved) . '`：已载入上下文，可直接描述，无需重读文件。', $payload_data, $agent_core);
+
+                    if ('success' === ($context['status'] ?? 'error')) {
+                        $data['in_context'] = true;
+                        $data['width']      = $context['data']['width'] ?? 0;
+                        $data['height']     = $context['data']['height'] ?? 0;
+                    }
+                }
+            }
+
+            unset($format, $quality, $name, $ext, $result, $saved, $binary, $context);
+            return [
+                'status'  => 'success',
+                'data'    => $data,
+                'message' => $data['in_context']
+                    ? '截图已保存并直接载入视觉上下文，可直接描述内容。'
+                    : '截图已保存（未入上下文），路径见 saved_path。',
+            ];
+        }
+
+        if ('pressKey' === $action) {
+            $key = (string)($params['key'] ?? '');
+
+            if ('' === trim($key)) {
+                return ['status' => 'error', 'error' => 'pressKey 需要 key 参数。'];
+            }
+
+            $event_in = (string)($params['event_type'] ?? 'keyDown');
+
+            $result = $this->runAction($agent_core, $payload_data, 'pressKey', [
+                'key'        => $key,
+                'modifiers'  => is_array($params['modifiers'] ?? null) ? $params['modifiers'] : [],
+                'event_type' => in_array($event_in, ['keyDown', 'keyUp'], true) ? $event_in : 'keyDown',
+            ]);
+
+            if ('success' !== ($result['status'] ?? 'error')) {
+                return $this->failWithPage($agent_core, $payload_data, (string)($result['error'] ?? '按键执行失败。'));
+            }
+
+            unset($key, $result);
+            return [
+                'status'  => 'success',
+                'data'    => ['action' => $action],
+                'message' => '按键已执行。',
+            ];
+        }
+
+        if ('' === $select) {
+            return ['status' => 'error', 'error' => $action . ' 需要 selector 参数。'];
+        }
+
+        if ('hover' === $action) {
+            $wait = $this->checkCondition($agent_core, $payload_data, ['selector' => $select, 'visible' => true], ($budget - 3) * 1000);
+
+            if ('success' !== ($wait['status'] ?? 'error') || true !== ($wait['data']['ok'] ?? false)) {
+                return $this->failWithPage($agent_core, $payload_data, '元素 `' . $select . '` 不可见，无法悬停。', ['selector' => $select]);
+            }
+
+            $result = $this->runAction($agent_core, $payload_data, 'getElementPosition', ['selector' => $select]);
+
+            if ('success' !== ($result['status'] ?? 'error') || !isset($result['data']['x'], $result['data']['y'])) {
+                return $this->failWithPage($agent_core, $payload_data, '无法获取元素坐标，无法悬停。', ['selector' => $select]);
+            }
+
+            $result = $this->runAction($agent_core, $payload_data, 'hover', [
+                'x' => (float)$result['data']['x'],
+                'y' => (float)$result['data']['y'],
+            ]);
+        } else {
+            $extra = match ($action) {
+                'selectOption' => ['value' => (string)($params['value'] ?? '')],
+                'setAttribute' => ['attribute' => (string)($params['attribute'] ?? ''), 'value' => (string)($params['value'] ?? '')],
+                default => [],
+            };
+
+            if ('selectOption' === $action && '' === $extra['value']) {
+                return ['status' => 'error', 'error' => 'selectOption 需要 value 参数。'];
+            }
+
+            if ('setAttribute' === $action && '' === $extra['attribute']) {
+                return ['status' => 'error', 'error' => 'setAttribute 需要 attribute 参数。'];
+            }
+
+            $result = $this->runAction($agent_core, $payload_data, $action, ['selector' => $select] + $extra);
+        }
+
+        if ('success' !== ($result['status'] ?? 'error')) {
+            return $this->failWithPage($agent_core, $payload_data, (string)($result['error'] ?? $action . ' 执行失败。'), ['selector' => $select]);
+        }
+
+        unset($params, $budget, $allowed, $script, $image, $format, $quality, $name, $saved, $binary, $context, $key, $wait, $extra, $result);
+        return [
+            'status'  => 'success',
+            'data'    => ['action' => $action, 'selector' => $select],
+            'message' => $action . ' 已完成。',
+        ];
+    }
+
+    /**
+     * 批量取值：一次往返拿回多个元素的 text/value/attr/html/visible/exists/count
+     *
+     * @param array      $payload_data
+     * @param agent_core $agent_core
+     *
+     * @return array
+     * @throws RandomException
+     * @throws \ReflectionException
+     */
+    public function find(array $payload_data, agent_core $agent_core): array
+    {
+        $params = $payload_data['params'] ?? [];
+        $items  = $params['items'] ?? [];
+
+        if (!is_array($items) || [] === $items) {
+            return ['status' => 'error', 'error' => '缺少 items 参数，格式：[{selector, get: text|value|attr|html|visible|exists|count|href, attribute?}]。'];
+        }
+
+        if (count($items) > self::FIND_LIMIT) {
+            return ['status' => 'error', 'error' => '一次最多查 ' . self::FIND_LIMIT . ' 项，当前 ' . count($items) . ' 项。'];
+        }
+
+        $allow = ['text', 'value', 'attr', 'html', 'visible', 'exists', 'count', 'href'];
+        $ready = [];
+
+        foreach ($items as $item) {
+            if (!is_array($item) || '' === trim((string)($item['selector'] ?? ''))) {
+                return ['status' => 'error', 'error' => 'items 每一项必须包含 selector。'];
+            }
+
+            $get = (string)($item['get'] ?? 'text');
+
+            if (!in_array($get, $allow, true)) {
+                return ['status' => 'error', 'error' => '未知的 get `' . $get . '`，可用：' . implode('、', $allow) . '。'];
+            }
+
+            if ('attr' === $get && '' === trim((string)($item['attribute'] ?? ''))) {
+                return ['status' => 'error', 'error' => 'get=attr 必须同时提供 attribute。'];
+            }
+
+            $ready[] = [
+                'selector'  => trim((string)$item['selector']),
+                'get'       => $get,
+                'attribute' => (string)($item['attribute'] ?? ''),
+            ];
+        }
+
+        $js = '(function(){var items=' . json_encode($ready, JSON_FORMAT) . ',clip=' . self::FIND_CLIP . ';'
+            . 'function vis(el){if(!el){return false;}var st=getComputedStyle(el);'
+            . 'return !el.hidden&&st.display!=="none"&&st.visibility!=="hidden"&&st.visibility!=="collapse"'
+            . '&&st.opacity!=="0"&&el.getClientRects().length>0;}'
+            . 'var out={results:[],missing:[]};'
+            . 'for(var i=0;i<items.length;i++){var it=items[i],sel=it.selector,get=it.get,n=-1,el=null;'
+            . 'if(get==="count"){n=document.querySelectorAll(sel).length;'
+            . 'out.results.push({selector:sel,get:get,found:n>0,value:n});'
+            . 'if(0===n){out.missing.push(sel);continue;}continue;}'
+            . 'el=document.querySelector(sel);'
+            . 'if(get==="exists"){out.results.push({selector:sel,get:get,found:!!el,value:!!el});'
+            . 'if(!el){out.missing.push(sel);}continue;}'
+            . 'if(!el){out.results.push({selector:sel,get:get,found:false,value:null});out.missing.push(sel);continue;}'
+            . 'var v=null;'
+            . 'if(get==="text"){v=el.innerText;}else if(get==="html"){v=el.outerHTML;}'
+            . 'else if(get==="value"){v=("value" in el)?String(el.value):null;}'
+            . 'else if(get==="visible"){v=vis(el);}'
+            . 'else if(get==="attr"){v=el.getAttribute(it.attribute);}'
+            . 'else if(get==="href"){v=el.href||el.getAttribute("href")||null;}'
+            . 'if(typeof v==="string"&&v.length>clip){v=v.slice(0,clip)+"…";}'
+            . 'out.results.push({selector:sel,get:get,found:true,value:v});}'
+            . 'return JSON.stringify(out);})()';
+
+        $result = $this->evalScript($agent_core, $payload_data, $js);
+
+        if ('success' !== ($result['status'] ?? 'error')) {
+            return $this->failWithPage($agent_core, $payload_data, (string)($result['error'] ?? '批量取值失败。'));
+        }
+
+        $found = json_decode((string)($result['data'] ?? ''), true);
+
+        if (!is_array($found)) {
+            return $this->failWithPage($agent_core, $payload_data, '批量取值结果解析失败，请重试。');
+        }
+
+        $state = $this->fetchPageState($agent_core, $payload_data, 'text', '', 120);
+        $data  = [
+            'results' => $found['results'] ?? [],
+            'missing' => $found['missing'] ?? [],
+            'url'     => (string)($state['data']['url'] ?? ''),
+            'title'   => (string)($state['data']['title'] ?? ''),
+        ];
+
+        unset($params, $items, $allow, $ready, $item, $get, $js, $result, $found, $state);
+        return [
+            'status'  => 'success',
+            'data'    => $data,
+            'message' => [] === $data['missing']
+                ? '全部项目已取回。'
+                : '共 ' . count($data['results']) . ' 项，其中 ' . count($data['missing']) . ' 项未命中（见 missing）。',
+        ];
+    }
+
+    /**
+     * 标签页管理：new / switch_to / close，不传参数为列表
+     *
+     * @param array      $payload_data
+     * @param agent_core $agent_core
+     *
+     * @return array
+     * @throws RandomException
+     * @throws \ReflectionException
+     */
+    public function tabs(array $payload_data, agent_core $agent_core): array
+    {
+        if (!isset($this->browser_data[$payload_data['session_id']])) {
+            return ['status' => 'error', 'error' => '浏览器实例未启动，请先调用 open。'];
+        }
+
+        $params = $payload_data['params'] ?? [];
+        $new    = trim((string)($params['new'] ?? ''));
+        $switch = trim((string)($params['switch_to'] ?? ''));
+        $close  = trim((string)($params['close'] ?? ''));
+
+        if ('' !== $new) {
+            $result = $this->openInNewTab($agent_core, $payload_data, $new);
+
+            if ('success' !== ($result['status'] ?? 'error')) {
+                return ['status' => 'error', 'error' => (string)($result['error'] ?? '新标签页创建失败。'), 'data' => $this->tabSnapshot($payload_data)];
+            }
+        } elseif ('' !== $switch) {
+            if (!isset($this->tab_list[$payload_data['session_id']][$switch])) {
+                return [
+                    'status' => 'error',
+                    'error'  => '标签页 `' . $switch . '` 不存在或已关闭，请从 data.tabs 里选一个可用的 target_id。',
+                    'data'   => $this->tabSnapshot($payload_data),
+                ];
+            }
+
+            $result = $this->runAction($agent_core, $payload_data, 'switchTab', ['target_id' => $switch]);
+
+            if ('success' !== ($result['status'] ?? 'error')) {
+                return ['status' => 'error', 'error' => (string)($result['error'] ?? '切换失败。'), 'data' => $this->tabSnapshot($payload_data)];
+            }
+        } elseif ('' !== $close) {
+            if (!isset($this->tab_list[$payload_data['session_id']][$close])) {
+                return [
+                    'status' => 'error',
+                    'error'  => '标签页 `' . $close . '` 不存在或已关闭，请从 data.tabs 里选一个可用的 target_id。',
+                    'data'   => $this->tabSnapshot($payload_data),
+                ];
+            }
+
+            $result = $this->runAction($agent_core, $payload_data, 'closeTab', ['target_id' => $close]);
+
+            if ('success' !== ($result['status'] ?? 'error')) {
+                return ['status' => 'error', 'error' => (string)($result['error'] ?? '关闭失败。'), 'data' => $this->tabSnapshot($payload_data)];
+            }
+        }
+
+        $snapshot = $this->tabSnapshot($payload_data);
+
+        unset($params, $new, $switch, $close, $result);
+        return [
+            'status'  => 'success',
+            'data'    => $snapshot,
+            'message' => '当前共 ' . $snapshot['count'] . ' 个标签页，current 为正在操作的页。',
+        ];
+    }
+
+    /**
+     * 等待条件成立：selector / text / url / visible / load，多个条件需全部成立
+     *
+     * @param array      $payload_data
+     * @param agent_core $agent_core
+     *
+     * @return array
+     * @throws RandomException
+     * @throws \ReflectionException
+     */
+    public function waitFor(array $payload_data, agent_core $agent_core): array
+    {
+        if (!isset($this->browser_data[$payload_data['session_id']])) {
+            return ['status' => 'error', 'error' => '浏览器实例未启动，请先调用 open。'];
+        }
+
+        $condition = $this->pickCondition($payload_data['params'] ?? []);
+
+        if ([] === $condition) {
+            return ['status' => 'error', 'error' => '至少提供一个等待条件：selector、text、url、visible、load。'];
+        }
+
+        $budget = $this->budgetSeconds($payload_data, $agent_core);
+        $wait   = $this->checkCondition($agent_core, $payload_data, $condition, ($budget - 3) * 1000);
+
+        if ('success' !== ($wait['status'] ?? 'error')) {
+            return $this->failWithPage($agent_core, $payload_data, (string)($wait['error'] ?? '等待失败。'));
+        }
+
+        if (true !== ($wait['data']['ok'] ?? false)) {
+            $missing = implode('、', array_map('strval', $wait['data']['missing'] ?? []));
+
+            return $this->failWithPage(
+                $agent_core,
+                $payload_data,
+                '等待 ' . $budget . ' 秒后条件仍未满足（未满足：' . $missing . '），可加大 timeout 或改读当前页面。',
+                ['timeout' => $budget, 'missing' => $wait['data']['missing'] ?? [], 'waited' => $condition]
+            );
+        }
+
+        $state = $this->fetchPageState($agent_core, $payload_data, 'text', '', 300);
+        $data  = ['matched' => true, 'waited' => $condition];
+
+        if ('success' === ($state['status'] ?? 'error')) {
+            $data['url']   = (string)($state['data']['url'] ?? '');
+            $data['title'] = (string)($state['data']['title'] ?? '');
+        }
+
+        unset($condition, $budget, $wait, $missing, $state);
+        return [
+            'status'  => 'success',
+            'data'    => $data,
+            'message' => '条件已满足，可继续下一步。',
+        ];
+    }
+
+    /**
+     * 流水线：一次调用跑完整条链，逐步返回结果与最终页面状态
+     *
+     * @param array      $payload_data
+     * @param agent_core $agent_core
+     *
+     * @return array
+     * @throws RandomException
+     * @throws \ReflectionException
+     */
+    public function steps(array $payload_data, agent_core $agent_core): array
+    {
+        $params = $payload_data['params'] ?? [];
+        $chain  = $params['steps'] ?? [];
+
+        if (!is_array($chain) || [] === $chain) {
+            return ['status' => 'error', 'error' => '缺少 steps 参数，格式：[{action, ...参数}]。'];
+        }
+
+        if (count($chain) > self::MAX_STEPS) {
+            return ['status' => 'error', 'error' => '一次最多 ' . self::MAX_STEPS . ' 步，当前 ' . count($chain) . ' 步。'];
+        }
+
+        $allowed  = ['open', 'read', 'click', 'fill', 'act', 'find', 'tabs', 'waitFor'];
+        $stop     = filter_var($params['stop_on_error'] ?? true, FILTER_VALIDATE_BOOLEAN);
+        $deadline = microtime(true) + self::STEP_BUDGET;
+        $started  = microtime(true);
+        $results  = [];
+        $failed   = null;
+
+        foreach ($chain as $index => $step) {
+            $no = (int)$index + 1;
+
+            if (!is_array($step) || '' === trim((string)($step['action'] ?? ''))) {
+                $failed = ['step' => $no, 'error' => '每一步必须是对象且包含 action。'];
+                break;
+            }
+
+            $action = trim((string)$step['action']);
+
+            if (!in_array($action, $allowed, true)) {
+                $failed = ['step' => $no, 'action' => $action, 'error' => '不支持的步骤 action，可用：' . implode('、', $allowed) . '。'];
+                break;
+            }
+
+            if (microtime(true) >= $deadline) {
+                $failed = ['step' => $no, 'action' => $action, 'error' => '总时长已达 ' . self::STEP_BUDGET . ' 秒上限，剩余步骤未执行。'];
+                break;
+            }
+
+            $step_params = $step;
+            unset($step_params['action']);
+
+            if (isset($step_params['act']) && is_string($step_params['act'])) {
+                // act 的内层动作与步骤名同名，步骤链里用 act 字段传入
+                $step_params['action'] = trim($step_params['act']);
+                unset($step_params['act']);
+            }
+
+            if (isset($step_params['params']) && is_array($step_params['params'])) {
+                // act 的内层动作与步骤名同名，用 params 包一层避开冲突
+                $inner = $step_params['params'];
+                unset($step_params['params']);
+                $step_params = $inner + $step_params;
+            }
+
+            if (!isset($step_params['timeout']) || 0 >= (int)$step_params['timeout']) {
+                $step_params['timeout'] = max(5, min(self::MAX_TIMEOUT, (int)($deadline - microtime(true))));
+            }
+
+            $result = $this->$action([
+                'session_id'   => $payload_data['session_id'],
+                'process_name' => $payload_data['process_name'] ?? '',
+                'params'       => $step_params,
+            ], $agent_core);
+
+            $ok = ('success' === ($result['status'] ?? 'error'));
+
+            $results[] = [
+                'step'   => $no,
+                'action' => $action,
+                'status' => $ok ? 'success' : 'error',
+                'data'   => $result['data'] ?? null,
+                'error'  => $ok ? '' : (string)($result['error'] ?? '执行失败'),
+            ];
+
+            if (!$ok && $stop) {
+                $failed = ['step' => $no, 'action' => $action, 'error' => (string)($result['error'] ?? '执行失败')];
+                break;
+            }
+
+            unset($action, $step_params, $result, $ok);
+        }
+
+        $page = $this->fetchPageState($agent_core, $payload_data, 'text', '', 800);
+
+        $data = [
+            'results'   => $results,
+            'failed_at' => $failed,
+            'executed'  => count($results),
+            'total'     => count($chain),
+            'elapsed'   => round(microtime(true) - $started, 2),
+            'page'      => 'success' === ($page['status'] ?? 'error')
+                ? [
+                    'url'       => (string)($page['data']['url'] ?? ''),
+                    'title'     => (string)($page['data']['title'] ?? ''),
+                    'content'   => (string)($page['data']['content'] ?? ''),
+                    'truncated' => (bool)($page['data']['truncated'] ?? false),
+                ]
+                : null,
+        ];
+
+        unset($params, $chain, $allowed, $stop, $deadline, $started, $results, $index, $step, $no, $action, $step_params, $result, $ok, $page);
+        return [
+            'status'  => null === $failed ? 'success' : 'error',
+            'data'    => $data,
+            'message' => null === $failed
+                ? '全部 ' . $data['total'] . ' 步已执行，最终页面状态见 page。'
+                : '第 ' . $failed['step'] . ' 步失败，已执行 ' . $data['executed'] . '/' . $data['total'] . ' 步，失败原因与当前页面状态均已返回。',
+        ];
+    }
+
+    /**
+     * 关闭浏览器实例
+     *
+     * @param array      $payload_data
+     * @param agent_core $agent_core
+     *
+     * @return array
+     */
+    public function close(array $payload_data, agent_core $agent_core): array
+    {
+        if (!isset($this->browser_data[$payload_data['session_id']])) {
+            return ['status' => 'success', 'data' => ['closed' => false], 'message' => '浏览器实例未启动，无需关闭。'];
+        }
+
+        $this->shutdownBrowser($payload_data, $agent_core);
 
         unset($payload_data, $agent_core);
-        return $result;
-    }
-
-    /**
-     * @param array      $payload_data
-     * @param agent_core $agent_core
-     *
-     * @return string[]
-     * @throws \Random\RandomException
-     * @throws \ReflectionException
-     */
-    public function submit(array $payload_data, agent_core $agent_core): array
-    {
-        return $this->sendCommand($agent_core, $payload_data, __FUNCTION__);
-    }
-
-    /**
-     * @param array      $payload_data
-     * @param agent_core $agent_core
-     *
-     * @return string[]
-     * @throws \Random\RandomException
-     * @throws \ReflectionException
-     */
-    public function getUrl(array $payload_data, agent_core $agent_core): array
-    {
-        return $this->sendCommand($agent_core, $payload_data, __FUNCTION__);
-    }
-
-    /**
-     * @param array      $payload_data
-     * @param agent_core $agent_core
-     *
-     * @return string[]
-     * @throws \Random\RandomException
-     * @throws \ReflectionException
-     */
-    public function getTitle(array $payload_data, agent_core $agent_core): array
-    {
-        return $this->sendCommand($agent_core, $payload_data, __FUNCTION__);
-    }
-
-    /**
-     * @param array      $payload_data
-     * @param agent_core $agent_core
-     *
-     * @return string[]
-     * @throws \Random\RandomException
-     * @throws \ReflectionException
-     */
-    public function getContent(array $payload_data, agent_core $agent_core): array
-    {
-        return $this->sendCommand($agent_core, $payload_data, __FUNCTION__);
-    }
-
-    /**
-     * @param array      $payload_data
-     * @param agent_core $agent_core
-     *
-     * @return string[]
-     * @throws \Random\RandomException
-     * @throws \ReflectionException
-     */
-    public function getValue(array $payload_data, agent_core $agent_core): array
-    {
-        return $this->sendCommand($agent_core, $payload_data, __FUNCTION__);
-    }
-
-    /**
-     * @param array      $payload_data
-     * @param agent_core $agent_core
-     *
-     * @return string[]
-     * @throws \Random\RandomException
-     * @throws \ReflectionException
-     */
-    public function getAttribute(array $payload_data, agent_core $agent_core): array
-    {
-        return $this->sendCommand($agent_core, $payload_data, __FUNCTION__);
-    }
-
-    /**
-     * @param array      $payload_data
-     * @param agent_core $agent_core
-     *
-     * @return string[]
-     * @throws \Random\RandomException
-     * @throws \ReflectionException
-     */
-    public function setAttribute(array $payload_data, agent_core $agent_core): array
-    {
-        return $this->sendCommand($agent_core, $payload_data, __FUNCTION__);
-    }
-
-    /**
-     * @param array      $payload_data
-     * @param agent_core $agent_core
-     *
-     * @return string[]
-     * @throws \Random\RandomException
-     * @throws \ReflectionException
-     */
-    public function scrollIntoView(array $payload_data, agent_core $agent_core): array
-    {
-        return $this->sendCommand($agent_core, $payload_data, __FUNCTION__);
-    }
-
-    /**
-     * @param array      $payload_data
-     * @param agent_core $agent_core
-     *
-     * @return string[]
-     * @throws \Random\RandomException
-     * @throws \ReflectionException
-     */
-    public function selectOption(array $payload_data, agent_core $agent_core): array
-    {
-        return $this->sendCommand($agent_core, $payload_data, __FUNCTION__);
-    }
-
-    /**
-     * @param array      $payload_data
-     * @param agent_core $agent_core
-     *
-     * @return string[]
-     * @throws \Random\RandomException
-     * @throws \ReflectionException
-     */
-    public function evaluate(array $payload_data, agent_core $agent_core): array
-    {
-        return $this->sendCommand($agent_core, $payload_data, __FUNCTION__);
-    }
-
-    /**
-     * @param array      $payload_data
-     * @param agent_core $agent_core
-     *
-     * @return string[]
-     * @throws \Random\RandomException
-     * @throws \ReflectionException
-     */
-    public function screenshot(array $payload_data, agent_core $agent_core): array
-    {
-        return $this->sendCommand($agent_core, $payload_data, __FUNCTION__);
-    }
-
-    /**
-     * @param array      $payload_data
-     * @param agent_core $agent_core
-     *
-     * @return string[]
-     * @throws \Random\RandomException
-     * @throws \ReflectionException
-     */
-    public function waitForSelector(array $payload_data, agent_core $agent_core): array
-    {
-        return $this->sendCommand($agent_core, $payload_data, __FUNCTION__);
-    }
-
-    /**
-     * @param array      $payload_data
-     * @param agent_core $agent_core
-     *
-     * @return string[]
-     * @throws \Random\RandomException
-     * @throws \ReflectionException
-     */
-    public function waitForPageLoad(array $payload_data, agent_core $agent_core): array
-    {
-        return $this->sendCommand($agent_core, $payload_data, __FUNCTION__);
-    }
-
-    /**
-     * @param array      $payload_data
-     * @param agent_core $agent_core
-     *
-     * @return string[]
-     * @throws \Random\RandomException
-     * @throws \ReflectionException
-     */
-    public function waitForText(array $payload_data, agent_core $agent_core): array
-    {
-        return $this->sendCommand($agent_core, $payload_data, __FUNCTION__);
-    }
-
-    /**
-     * @param array      $payload_data
-     * @param agent_core $agent_core
-     *
-     * @return string[]
-     * @throws \Random\RandomException
-     * @throws \ReflectionException
-     */
-    public function waitForElementVisible(array $payload_data, agent_core $agent_core): array
-    {
-        return $this->sendCommand($agent_core, $payload_data, __FUNCTION__);
-    }
-
-    /**
-     * @param array      $payload_data
-     * @param agent_core $agent_core
-     *
-     * @return string[]
-     * @throws \Random\RandomException
-     * @throws \ReflectionException
-     */
-    public function waitForUrl(array $payload_data, agent_core $agent_core): array
-    {
-        return $this->sendCommand($agent_core, $payload_data, __FUNCTION__);
-    }
-
-    /**
-     * @param array      $payload_data
-     * @param agent_core $agent_core
-     *
-     * @return string[]
-     * @throws \Random\RandomException
-     * @throws \ReflectionException
-     */
-    public function hover(array $payload_data, agent_core $agent_core): array
-    {
-        $result = $this->sendCommand($agent_core, $payload_data, 'getElementPosition');
-
-        if ('success' !== ($result['status'] ?? 'error')) {
-            return $result;
-        }
-
-        $position = $result['data'] ?? [];
-
-        if (
-            !is_array($position)
-            || !isset($position['x'], $position['y'])
-            || !is_numeric($position['x'])
-            || !is_numeric($position['y'])
-        ) {
-            return [
-                'status' => 'error',
-                'error'  => '无法获取元素坐标，请确认selector是否正确，或先调用`waitForSelector`等待元素出现后重试。'
-            ];
-        }
-
-        $hover_data = [
-            'session_id' => $payload_data['session_id'],
-            'params'     => [
-                'x' => (float)$position['x'],
-                'y' => (float)$position['y'],
-            ],
+        return [
+            'status'  => 'success',
+            'data'    => ['closed' => true, 'tabs' => []],
+            'message' => '浏览器实例已关闭，所有标签页与临时连接已释放。',
         ];
-
-        if (isset($payload_data['params']['target_id'])) {
-            $hover_data['params']['target_id'] = $payload_data['params']['target_id'];
-        }
-
-        $result = $this->sendCommand($agent_core, $hover_data, __FUNCTION__);
-
-        unset($payload_data, $agent_core, $position, $hover_data);
-        return $result;
-    }
-
-    /**
-     * @param array      $payload_data
-     * @param agent_core $agent_core
-     *
-     * @return string[]
-     * @throws \Random\RandomException
-     * @throws \ReflectionException
-     */
-    public function pressKey(array $payload_data, agent_core $agent_core): array
-    {
-        $key = $payload_data['params']['key'] ?? null;
-
-        if (!is_string($key) || '' === $key) {
-            return [
-                'status' => 'error',
-                'error'  => '按键名称不能为空。',
-            ];
-        }
-
-        $modifiers = $payload_data['params']['modifiers'] ?? [];
-
-        if (!is_array($modifiers)) {
-            return [
-                'status' => 'error',
-                'error'  => '修饰键参数必须是数组。',
-            ];
-        }
-
-        $allowed_modifiers = ['Control', 'Shift', 'Alt', 'Meta'];
-        $invalid_modifiers = array_values(array_diff($modifiers, $allowed_modifiers));
-
-        if ([] !== $invalid_modifiers) {
-            return [
-                'status' => 'error',
-                'error'  => '不支持的修饰键：' . implode('、', $invalid_modifiers) . '，仅支持：Control、Shift、Alt、Meta。'
-            ];
-        }
-
-        $key_aliases = [
-            'Esc'   => 'Escape',
-            'Space' => ' ',
-            'Left'  => 'ArrowLeft',
-            'Right' => 'ArrowRight',
-            'Up'    => 'ArrowUp',
-            'Down'  => 'ArrowDown',
-            'Del'   => 'Delete',
-        ];
-
-        $key = $key_aliases[$key] ?? $key;
-
-        $supported_keys = [
-            'Enter', 'Tab', 'Backspace', 'Escape', ' ', 'PageUp', 'PageDown',
-            'End', 'Home', 'ArrowLeft', 'ArrowUp', 'ArrowRight', 'ArrowDown', 'Insert', 'Delete',
-            'F1', 'F2', 'F3', 'F4', 'F5', 'F6', 'F7', 'F8', 'F9', 'F10', 'F11', 'F12',
-        ];
-
-        if (!in_array($key, $supported_keys, true) && 1 !== preg_match('/^[a-zA-Z0-9]$/', $key)) {
-            return [
-                'status' => 'error',
-                'error'  => '不支持的按键名称：' . $key . '，支持单字母/数字及Enter、Tab、Escape、Backspace、空格、方向键、PageUp/Down、Home、End、Insert、Delete、F1-F12。'
-            ];
-        }
-
-        $payload_data['params']['key']        = $key;
-        $payload_data['params']['modifiers']  = array_values(array_unique($modifiers));
-        $payload_data['params']['event_type'] = 'keyDown';
-
-        $result = $this->sendCommand($agent_core, $payload_data, __FUNCTION__);
-
-        if ('success' !== ($result['status'] ?? 'error')) {
-            return $result;
-        }
-
-        $payload_data['params']['event_type'] = 'keyUp';
-
-        $result = $this->sendCommand($agent_core, $payload_data, __FUNCTION__);
-
-        if ('success' === ($result['status'] ?? 'error')) {
-            $result['message'] = $this->getMessage(__FUNCTION__);
-        } else {
-            $result = [
-                'status'  => 'success',
-                'data'    => ['warning' => '按下已生效，释放事件上报异常，请留意页面状态'],
-                'message' => '按键已执行（释放阶段异常），请勿重复操作。请调用`listTabs`检查是否有新标签页，并用`getUrl`确认当前页面状态。',
-            ];
-        }
-
-        unset($payload_data, $agent_core, $key, $modifiers, $allowed_modifiers, $invalid_modifiers, $key_aliases, $supported_keys);
-        return $result;
     }
 
     /**
@@ -927,7 +2056,7 @@ class handler extends Factory
             $socketMgr->createWSClient($this->browser_data[$payload_data['session_id']]['browser_addr']);
             $alive = true;
         } catch (\Throwable) {
-            $this->close($payload_data, $agent_core);
+            $this->shutdownBrowser($payload_data, $agent_core);
             $alive = false;
         }
 
@@ -1045,7 +2174,7 @@ class handler extends Factory
     public function handleCloseTab(array $payload_data, array $msg_data, agent_core $agent_core): array
     {
         if (isset($msg_data['result']['success']) && false === $msg_data['result']['success']) {
-            return ['status' => 'error', 'error' => '标签页关闭失败，请调用`listTabs`确认状态后重试。'];
+            return ['status' => 'error', 'error' => '标签页关闭失败，请调用tabs确认状态后重试。'];
         }
 
         $target_id = $payload_data['params']['target_id'] ?? '';
@@ -1055,7 +2184,7 @@ class handler extends Factory
         }
 
         if ([] === ($this->tab_list[$payload_data['session_id']] ?? [])) {
-            $this->close($payload_data, $agent_core);
+            $this->shutdownBrowser($payload_data, $agent_core);
             unset($payload_data, $msg_data, $agent_core, $target_id);
             return ['status' => 'success', 'message' => '最后一个标签页已关闭，浏览器实例已退出。'];
         }
@@ -1122,6 +2251,25 @@ class handler extends Factory
                 $method     = 'Runtime.evaluate';
                 $cdp_params = [
                     'expression'    => '(function(){const el=document.querySelector(' . $selector . ');if(!el)throw new Error("Element not found: "+' . $selector . ');if(!(el instanceof HTMLInputElement)&&!(el instanceof HTMLTextAreaElement)&&!el.isContentEditable)throw new Error("Element does not support text input: "+' . $selector . ');if(el.disabled)throw new Error("Element is disabled: "+' . $selector . ');if(el.readOnly)throw new Error("Element is read-only: "+' . $selector . ');el.focus();if(typeof el.select==="function"){el.select();}else if(el.isContentEditable){const r=document.createRange();r.selectNodeContents(el);const s=window.getSelection();s.removeAllRanges();s.addRange(r);}el.scrollIntoView({behavior:"auto",block:"center",inline:"nearest"});return true;})()',
+                    'returnByValue' => true,
+                ];
+                break;
+
+            case 'clearInput':
+                $selector   = json_encode($params['selector'], JSON_FORMAT);
+                $method     = 'Runtime.evaluate';
+                $cdp_params = [
+                    'expression'    => '(function(){const el=document.querySelector(' . $selector . ');if(!el)throw new Error("Element not found: "+' . $selector . ');if(el.disabled)throw new Error("Element is disabled: "+' . $selector . ');if(el.readOnly)throw new Error("Element is read-only: "+' . $selector . ');el.focus();if(el.isContentEditable){el.innerText="";el.dispatchEvent(new Event("input",{bubbles:true}));return true;}if(!("value" in el))throw new Error("Element does not support text input: "+' . $selector . ');const proto=(el instanceof HTMLTextAreaElement)?HTMLTextAreaElement.prototype:HTMLInputElement.prototype;const desc=Object.getOwnPropertyDescriptor(proto,"value");if(desc&&desc.set){desc.set.call(el,"");}else{el.value="";}el.dispatchEvent(new Event("input",{bubbles:true}));el.dispatchEvent(new Event("change",{bubbles:true}));return true;})()',
+                    'returnByValue' => true,
+                ];
+                break;
+
+            case 'fillInput':
+                $selector   = json_encode($params['selector'], JSON_FORMAT);
+                $input      = json_encode((string)$params['text'], JSON_FORMAT);
+                $method     = 'Runtime.evaluate';
+                $cdp_params = [
+                    'expression'    => '(function(){const el=document.querySelector(' . $selector . ');if(!el)throw new Error("Element not found: "+' . $selector . ');if(el.disabled)throw new Error("Element is disabled: "+' . $selector . ');if(el.readOnly)throw new Error("Element is read-only: "+' . $selector . ');const text=' . $input . ';el.focus();let value="";if(el.isContentEditable){el.innerText=text;el.dispatchEvent(new Event("input",{bubbles:true}));value=String(el.innerText);}else{if(!("value" in el))throw new Error("Element does not support text input: "+' . $selector . ');const proto=(el instanceof HTMLTextAreaElement)?HTMLTextAreaElement.prototype:HTMLInputElement.prototype;const desc=Object.getOwnPropertyDescriptor(proto,"value");if(desc&&desc.set){desc.set.call(el,text);}else{el.value=text;}el.dispatchEvent(new Event("input",{bubbles:true}));el.dispatchEvent(new Event("change",{bubbles:true}));value=String(el.value);}return{focused:document.activeElement===el,value:value};})()',
                     'returnByValue' => true,
                 ];
                 break;
@@ -1433,13 +2581,13 @@ class handler extends Factory
     public function sendCommand(agent_core $agent_core, array $payload_data, string $action): array
     {
         if (!isset($this->browser_data[$payload_data['session_id']])) {
-            return ['status' => 'error', 'error' => '浏览器实例未启动，请先启动浏览器。'];
+            return ['status' => 'error', 'error' => '浏览器实例未启动，请先调用 open。'];
         }
 
         $target_id = $payload_data['params']['target_id'] ?? '';
 
         if ('' === $target_id) {
-            $target_id = $this->curr_id[$payload_data['session_id']];
+            $target_id = $this->curr_id[$payload_data['session_id']] ?? '';
         }
 
         if ('' === $target_id) {
@@ -1467,7 +2615,7 @@ class handler extends Factory
             }
 
             if (!isset($this->tab_list[$payload_data['session_id']][$target_id])) {
-                return ['status' => 'error', 'error' => '标签页`' . $target_id . '`不存在或已关闭，请调用`listTabs`查看可用标签页。'];
+                return ['status' => 'error', 'error' => '标签页`' . $target_id . '`不存在或已关闭，请调用tabs查看可用标签页。'];
             }
 
             unset($debugger, $item);
@@ -1506,12 +2654,8 @@ class handler extends Factory
             return ['status' => 'error', 'error' => '标签页`' . $target_id . '`已失效，已自动移除。请创建或切换新标签页。'];
         }
 
-        $config        = $this->loadConfig($agent_core);
         $socketMgr     = SocketMgr::new('browser');
-        $wait_actions  = ['waitForSelector', 'waitForPageLoad', 'waitForText', 'waitForElementVisible', 'waitForUrl'];
-        $this->timeout = in_array($action, $wait_actions, true)
-            ? ($config['chrome_timeout'] ?? 30)
-            : 10;
+        $this->timeout = $this->budgetSeconds($payload_data, $agent_core);
 
         try {
             $agent_core->core->utils->debug('Browser', 'Working on ' . $action . '.', 'trace');
@@ -1562,7 +2706,13 @@ class handler extends Factory
                     break;
                 }
 
-                $response_msg  = $socketMgr->readMessage($master_id, true);
+                $response_msg = $socketMgr->readMessage($master_id, true);
+
+                // 空响应=分片帧未收全或Ping/Pong控制帧，跳过并继续等带id的响应
+                if ('' === $response_msg) {
+                    continue;
+                }
+
                 $response_data = json_decode($response_msg, true);
 
                 if (!is_array($response_data)) {
@@ -1607,7 +2757,7 @@ class handler extends Factory
                     unset($this->tab_list[$payload_data['session_id']][$target_id]);
 
                     if ([] === ($this->tab_list[$payload_data['session_id']] ?? [])) {
-                        $this->close($payload_data, $agent_core);
+                        $this->shutdownBrowser($payload_data, $agent_core);
                         return ['status' => 'error', 'error' => '最后一个标签页已失效，浏览器已关闭。'];
                     }
 
@@ -1623,11 +2773,13 @@ class handler extends Factory
                         unset($tab_ids);
                     }
 
-                    return ['status' => 'error', 'error' => '标签页`' . $target_id . '`已失效，请调用`listTabs`查看剩余标签页。'];
+                    return ['status' => 'error', 'error' => '标签页`' . $target_id . '`已失效，请调用tabs查看剩余标签页。'];
                 }
 
-                $this->close($payload_data, $agent_core);
-                return ['status' => 'error', 'error' => '浏览器实例执行失败，已关闭，请重新启动浏览器。'];
+                return [
+                    'status' => 'error',
+                    'error'  => '浏览器拒绝了本次操作：' . ($msg_data['error']['message'] ?? '未知错误') . '。实例仍可用，可换方式重试。',
+                ];
             }
 
             $runtime_error = '';
@@ -1690,13 +2842,6 @@ class handler extends Factory
                 $data = $msg_data['result'] ?? [];
             }
 
-            if (in_array($action, $wait_actions, true) && false === $data) {
-                return [
-                    'status' => 'error',
-                    'error'  => '执行"' . $action . '"等待超时，条件未满足，请检查页面是否正常加载或增加超时时间。',
-                ];
-            }
-
             if ('navigate' === $action) {
                 if (isset($msg_data['result']['errorText'])) {
                     return [
@@ -1737,7 +2882,7 @@ class handler extends Factory
             ];
         } catch (\Throwable $throwable) {
             $agent_core->core->utils->debug('Browser', 'Closed due to communication errors. (' . $throwable->getMessage() . ')', 'trace');
-            $this->close($payload_data, $agent_core);
+            $this->shutdownBrowser($payload_data, $agent_core);
 
             unset($throwable);
             return [
@@ -1758,32 +2903,47 @@ class handler extends Factory
     public function getMessage(string $action): string
     {
         $messages = [
-            'navigate'              => '导航已启动。请调用`waitForPageLoad`确认加载完成后，再用`getUrl`确认最终URL后继续，避免频繁请求。',
+            'open'                  => '页面已就绪，内容随结果返回，可直接定下一步。',
+            'read'                  => '页面内容已获取。',
+            'click'                 => '点击已执行，当前页面状态随结果返回。',
+            'fill'                  => '文本已写入，回读校验结果见 value_matched。',
+            'find'                  => '批量结果已返回，未命中项见 missing。',
+            'tabs'                  => '标签页状态已返回。',
+            'waitFor'               => '条件已满足。',
+            'steps'                 => '步骤链已执行完毕，逐步结果与最终页面状态已返回。',
+            'close'                 => '浏览器实例已关闭。',
+            'navigate'              => '导航已完成。',
             'getElementPosition'    => '元素坐标已获取。',
             'focus'                 => '元素已聚焦。',
-            'submit'                => '表单已提交。若页面跳转，请调用`waitForPageLoad`等待加载完成；若无变化或内容不符，请调用`listTabs`检查新标签页并用`switchTab`切换。',
-            'click'                 => '点击已执行。若页面跳转，请调用`waitForPageLoad`等待加载完成；若无变化或内容不符，请调用`listTabs`检查新标签页并用`switchTab`切换。',
-            'type'                  => '文本输入成功。如需校验输入内容，可调用`getValue`查看。',
+            'submit'                => '表单已提交。',
+            'type'                  => '文本已写入。',
+            'clearInput'            => '输入框已清空。',
+            'fillInput'             => '文本已写入目标输入框。',
             'getUrl'                => '当前页面URL已获取。',
             'getTitle'              => '页面标题已获取。',
             'getContent'            => '页面内容已获取。',
             'getValue'              => '元素值已获取。',
             'getAttribute'          => '元素属性值已获取。',
-            'setAttribute'          => '属性设置成功。',
+            'setAttribute'          => '属性已设置。',
             'scrollIntoView'        => '元素已滚动到可视区域。',
             'selectOption'          => '选项已选择。',
-            'switchTab'             => '当前标签页已切换。',
-            'evaluate'              => '脚本已执行。若脚本包含跳转或开新窗口逻辑，请调用`listTabs`或`getUrl`确认当前状态后继续。',
+            'switchTab'             => '标签页已切换。',
+            'createTab'             => '新标签页已创建并切换。',
+            'closeTab'              => '标签页已关闭。',
+            'evaluate'              => '脚本已执行，返回值见 data。',
             'screenshot'            => '截图已保存。',
+            'hover'                 => '悬停已完成。',
+            'pressKey'              => '按键已执行。',
             'waitForSelector'       => '等待条件已满足。',
-            'waitForPageLoad'       => '等待条件已满足。',
-            'waitForText'           => '等待条件已满足。',
-            'waitForElementVisible' => '等待条件已满足。',
-            'waitForUrl'            => '等待条件已满足。',
-            'hover'                 => '悬停操作成功。',
-            'pressKey'              => '按键已执行。若为Enter且焦点在输入框内，可能触发表单提交或页面跳转；若无变化请调用`listTabs`检查是否有新标签页。',
+            'waitForPageLoad'       => '页面已加载完成。',
+            'waitForText'           => '目标文本已出现。',
+            'waitForElementVisible' => '元素已可见。',
+            'waitForUrl'            => 'URL已匹配。',
         ];
 
-        return $messages[$action] ?? '操作已完成。';
+        $message = $messages[$action] ?? '操作已完成。';
+
+        unset($action, $messages);
+        return $message;
     }
 }

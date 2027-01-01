@@ -1,8 +1,8 @@
 {
   "name": "Memory",
   "author": "AgentBee",
-  "version": "2.0.0",
-  "description": "基于SQLite的四层记忆管理，涵盖系统、重要、日常和带TTL的杂项记忆，并支持任务调度与全文搜索。",
+  "version": "3.0.0",
+  "description": "基于SQLite的四层记忆管理，涵盖系统、重要、日常和带TTL的杂项记忆；读取入口统一支持条件组合与关键词检索，并支持任务调度。",
   "entry": "go.php",
   "repo": "",
   "email": ""

@@ -3,9 +3,9 @@
 /**
  * Memory module for AgentBee - Tools Meta Definition
  *
- * This module provides memory management tools (save/read/search/update/delete),
- * session management (save/read/update session) and task scheduling
- * (add/remove/list tasks) for Agents.
+ * This module provides memory management tools (save/read/update/delete),
+ * session management (create/list/rename/delete/restore session) and
+ * task scheduling (add/remove/list tasks) for Agents.
  *
  * Copyright 2026 AgentBee self developed
  *
@@ -106,7 +106,7 @@ class skills
                 'type'     => 'function',
                 'function' => [
                     'name'        => 'save',
-                    'description' => '保存新记忆，包括新增进展或跨层提炼，仅保存有信息价值的内容；返回create_id或error。',
+                    'description' => '保存新记忆，含新增进展与跨层提炼；返回create_id或error。',
                     'parameters'  => [
                         'type'       => 'object',
                         'properties' => [
@@ -140,53 +140,22 @@ class skills
             [
                 'type'     => 'function',
                 'function' => [
-                    'name'        => 'get',
-                    'description' => '按ID数组获取记忆详情（降序），仅限已知ID时调用。无匹配返空数组。',
-                    'parameters'  => [
-                        'type'       => 'object',
-                        'properties' => [
-                            'create_ids' => ['type' => 'array', 'items' => ['type' => 'integer', 'minimum' => 1], 'description' => '记忆ID数组',],
-                        ],
-                        'required'   => ['create_ids'],
-                    ],
-                ],
-            ],
-            [
-                'type'     => 'function',
-                'function' => [
                     'name'        => 'read',
-                    'description' => '按层级数组、日期读取记忆，支持读取多个层级。返回data和匹配总数total或error。',
+                    'description' => '读取记忆。需要既往上下文、检索历史记录或按已知ID获取记忆时使用；传入的条件之间取交集，未传或空的条件不参与，须指定levels或create_ids。返回data（本页记录，按时间从旧到新）与total（符合条件的总条数），出错返回error。',
                     'parameters'  => [
                         'type'       => 'object',
                         'properties' => [
-                            'levels'     => ['type' => 'array', 'items' => ['type' => 'string', 'enum' => ['system', 'important', 'daily', 'misc', 'all']], 'description' => '要读取的层级数组，可组合多层级；all=全局层＋指定会话记录'],
-                            'date'       => ['type' => 'integer', 'minimum' => 0, 'default' => 0, 'description' => '归档日期YYYYMMDD；0=不限'],
-                            'offset'     => ['type' => 'integer', 'minimum' => 0, 'default' => 0, 'description' => '从最新记录起跳过的条数；页内按ID正序'],
-                            'length'     => ['type' => 'integer', 'minimum' => 0, 'default' => 10, 'description' => '读取条数；0=全部并忽略offset'],
-                            'session_id' => ['type' => 'string', 'default' => '', 'description' => 'levels含daily/misc/all时必传目标会话ID；仅system/important可不传'],
-                            'create_id'  => ['type' => 'integer', 'minimum' => 0, 'default' => 0, 'description' => '游标：仅取create_id小于此值的记录(0=不限)']
+                            'levels'     => ['type' => 'array', 'items' => ['type' => 'string', 'enum' => ['system', 'important', 'daily', 'misc', 'all']], 'description' => '读取的层级，可同时传多个；all为全局层与本会话记录'],
+                            'keywords'   => ['type' => 'array', 'items' => ['type' => 'string'], 'default' => [], 'description' => '关键词，为全命中；英文按整词、中文按子串；勿用表情或纯符号'],
+                            'create_ids' => ['type' => 'array', 'items' => ['type' => 'integer', 'minimum' => 1], 'default' => [], 'description' => '记忆ID，按ID直取，只与keywords参与筛选，其余条件忽略'],
+                            'date_start' => ['type' => 'integer', 'minimum' => 0, 'default' => 0, 'description' => '起始归档日期YYYYMMDD，含当天；0为不限'],
+                            'date_end'   => ['type' => 'integer', 'minimum' => 0, 'default' => 0, 'description' => '结束归档日期YYYYMMDD，含当天；0为不限'],
+                            'offset'     => ['type' => 'integer', 'minimum' => 0, 'default' => 0, 'description' => '跳过条数，用于翻页'],
+                            'length'     => ['type' => 'integer', 'minimum' => 0, 'default' => 20, 'description' => '返回条数；0为全部并忽略offset，建议10-30'],
+                            'session_id' => ['type' => 'string', 'default' => '', 'description' => 'levels含daily/misc/all时必传，指定目标会话；仅system与important可不传'],
+                            'create_id'  => ['type' => 'integer', 'minimum' => 0, 'default' => 0, 'description' => '分页游标，仅取早于此ID的记录；0为不限']
                         ],
-                        'required'   => ['levels']
-                    ],
-                ],
-            ],
-            [
-                'type'     => 'function',
-                'function' => [
-                    'name'        => 'search',
-                    'description' => '上下文不足且主题明确时，按关键词数组、层级数组、日期搜索记忆；支持搜索多个层级，灵活组合搜索条件。返回data和匹配总数total或error。',
-                    'parameters'  => [
-                        'type'       => 'object',
-                        'properties' => [
-                            'keywords'   => ['type' => 'array', 'items' => ['type' => 'string'], 'description' => '建议1–5个特征词，全部匹配；勿用表情或纯符号'],
-                            'levels'     => ['type' => 'array', 'items' => ['type' => 'string', 'enum' => ['system', 'important', 'daily', 'misc', 'all']], 'description' => '要搜索的层级数组，可组合多层级；all=全局层＋指定会话记录'],
-                            'date_start' => ['type' => 'integer', 'minimum' => 0, 'default' => 0, 'description' => '起始归档日期YYYYMMDD（含）；0=不限'],
-                            'date_end'   => ['type' => 'integer', 'minimum' => 0, 'default' => 0, 'description' => '结束归档日期YYYYMMDD（含）；0=不限'],
-                            'offset'     => ['type' => 'integer', 'minimum' => 0, 'default' => 0, 'description' => '从最新记录起跳过的条数；页内按ID倒序'],
-                            'length'     => ['type' => 'integer', 'minimum' => 0, 'default' => 20, 'description' => '读取条数；0=全部并忽略offset，建议10–30'],
-                            'session_id' => ['type' => 'string', 'default' => '', 'description' => 'daily/misc/all必传目标会话ID；system/important可不传']
-                        ],
-                        'required'   => ['keywords', 'levels']
+                        'required'   => []
                     ],
                 ],
             ],
@@ -194,11 +163,11 @@ class skills
                 'type'     => 'function',
                 'function' => [
                     'name'        => 'delete',
-                    'description' => '永久删除已确认的记忆。非空记忆ID数组优先且忽略其他条件；否则按指定范围删除。返回deleted或error。',
+                    'description' => '删除记忆：非空create_ids按ID删除并忽略范围条件，否则按层级与创建时间范围删除。返回deleted或error。',
                     'parameters'  => [
                         'type'       => 'object',
                         'properties' => [
-                            'create_ids' => ['type' => 'array', 'items' => ['type' => 'integer', 'minimum' => 1], 'default' => [], 'description' => '已核实的记忆ID数组；空=范围删除'],
+                            'create_ids' => ['type' => 'array', 'items' => ['type' => 'integer', 'minimum' => 1], 'default' => [], 'description' => '已核实的记忆ID数组；空为按范围删除'],
                             'level'      => ['type' => 'string', 'enum' => ['system', 'important', 'daily', 'misc'], 'description' => '范围删除必传的单个层级'],
                             'session_id' => ['type' => 'string', 'default' => '', 'description' => '范围删除daily/misc必传；system/important为全局层，不传'],
                             'start_time' => ['type' => 'string', 'default' => '', 'description' => '范围删除必传：创建时间起点YYYY-MM-DD HH:mm:ss，系统时区，含该秒'],

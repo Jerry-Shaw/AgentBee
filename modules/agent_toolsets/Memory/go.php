@@ -26,7 +26,6 @@ namespace modules\agent_toolsets\Memory;
 
 use modules\agent_core\lib\utils;
 use Nervsys\Core\Factory;
-use Nervsys\Core\Lib\App;
 use Nervsys\Ext\Algo\NGram;
 use Nervsys\Ext\libPDO;
 use Nervsys\Ext\libSQLite;
@@ -41,9 +40,14 @@ class go extends Factory
     private string $db_path;
     private bool   $fts_enabled = true;
 
-    private const ROLES      = ['system', 'user', 'assistant', 'tool'];
-    private const LEVELS     = ['system', 'important', 'daily', 'misc'];
-    private const ALL_LEVELS = ['system', 'important', 'daily', 'misc', 'all'];
+    private const ROLES  = ['system', 'user', 'assistant', 'tool'];
+    private const LEVELS = ['system', 'important', 'daily', 'misc'];
+
+    private const FTS_OPERATORS   = ['AND', 'OR', 'NOT'];
+    private const FTS_QUERY_CHARS = [
+        '@', '(', ')', '{', '}', '[', ']', '*', '^', '?', '+', '~', '&', '|', '!',
+        '<', '>', '=', '%', '#', '$', ',', '.', '/', ';', ':', '"', "'", '`', '\\'
+    ];
 
     private const DDL_SESSION = '
         CREATE TABLE IF NOT EXISTS agent_session (
@@ -600,46 +604,31 @@ class go extends Factory
     }
 
     /**
-     * @param array $create_ids
+     * 读取记忆
+     * create_ids 非空时走ID直取：levels、session_id、date_start、date_end、create_id 均不生效，只与 keywords 取交集
      *
-     * @return array
-     * @throws \ReflectionException
-     */
-    public function get(array $create_ids): array
-    {
-        $now_time = time();
-        $memories = $this->libSQLite
-            ->table('agent_memory')
-            ->select('level', 'role', 'content', 'date_key AS date', 'create_id', 'session_id')
-            ->where(['create_id', $create_ids])
-            ->order(['create_id' => 'DESC'])
-            ->fetchAll();
-
-        foreach ($memories as &$item) {
-            $item['create_time'] = $this->formatMicroTime($item['create_id'], $now_time);
-        }
-
-        unset($create_ids, $now_time, $item);
-        return $memories;
-    }
-
-    /**
-     * @param array  $levels
-     * @param int    $date
-     * @param int    $offset
-     * @param int    $length
-     * @param string $session_id
-     * @param int    $create_id
-     * @param bool   $keep_datetime
+     * @param array  $levels        层级；含 all 展开为全部层级；含 daily/misc 时须给 session_id
+     * @param array  $keywords      关键词；非空时全部命中才算命中
+     * @param array  $create_ids    记忆ID；非空时走ID直取，只与 keywords 取交集
+     * @param int    $date_start    归档日期起（含），YYYYMMDD
+     * @param int    $date_end      归档日期止（含），YYYYMMDD
+     * @param int    $offset        从最新记录起跳过的条数
+     * @param int    $length        读取条数；0=全部并忽略 offset
+     * @param string $session_id    目标会话ID
+     * @param int    $create_id     游标；仅取 create_id 小于该值的记录
+     * @param bool   $keep_datetime 内部参数：true 返回完整时间，false 返回相对时间
      *
      * @return array|string[]
      * @throws \ReflectionException
      */
     public function read(
-        array  $levels,
-        int    $date = 0,
+        array  $levels = [],
+        array  $keywords = [],
+        array  $create_ids = [],
+        int    $date_start = 0,
+        int    $date_end = 0,
         int    $offset = 0,
-        int    $length = 10,
+        int    $length = 20,
         string $session_id = '',
         int    $create_id = 0,
         bool   $keep_datetime = false
@@ -647,70 +636,136 @@ class go extends Factory
     {
         $session_id = trim($session_id);
 
-        if ([] === $levels) {
-            return ['status' => 'error', 'error' => 'levels不能为空，可用：system/important/daily/misc/all'];
-        }
+        $global_levels  = [];
+        $session_levels = [];
 
-        if (in_array('all', $levels, true)) {
-            $levels = self::LEVELS;
-        }
+        if ([] !== $create_ids) {
+            $create_ids = array_values(array_unique($create_ids));
+            $error      = $this->checkCreateIds($create_ids);
 
-        foreach ($levels as $level) {
-            if (!in_array($level, self::LEVELS, true)) {
-                return ['status' => 'error', 'error' => '无效层级：' . $level . '，可用：system/important/daily/misc/all'];
-            }
-        }
-
-        $global_levels  = array_values(array_intersect($levels, ['system', 'important']));
-        $session_levels = array_values(array_intersect($levels, ['daily', 'misc']));
-
-        if ([] !== $session_levels && '' === $session_id) {
-            return ['status' => 'error', 'error' => 'levels含daily/misc须指定会话ID'];
-        }
-
-        if (!$this->isValidDate($date)) {
-            return ['status' => 'error', 'error' => '日期须为有效的YYYYMMDD或0'];
-        }
-
-        if (0 > $offset || 0 > $length) {
-            return ['status' => 'error', 'error' => 'offset和length须为非负整数'];
-        }
-
-        $query = $this->libSQLite
-            ->table('agent_memory')
-            ->select('level', 'role', 'content', 'date_key AS date', 'create_id', 'session_id');
-
-        if ([] !== $global_levels && [] !== $session_levels) {
-            $where = [['level', $global_levels]];
-
-            foreach ($session_levels as $level) {
-                $where[] = ['or', ['level', $level], ['session_id', $session_id]];
+            if ([] !== $error) {
+                return $error;
             }
 
-            $query->where(...$where);
-        } elseif ([] !== $global_levels) {
-            $query->where(['level', $global_levels]);
+            $levels     = [];
+            $session_id = '';
+            $date_start = 0;
+            $date_end   = 0;
+            $create_id  = 0;
+            $offset     = 0;
+            $length     = 0;
         } else {
-            $query->where(['level', $session_levels], ['session_id', $session_id]);
+            if ([] === $levels) {
+                return ['status' => 'error', 'error' => 'levels不能为空（或改用create_ids直取），可用：system/important/daily/misc/all'];
+            }
+
+            if (in_array('all', $levels, true)) {
+                $levels = self::LEVELS;
+            }
+
+            foreach ($levels as $level) {
+                if (!in_array($level, self::LEVELS, true)) {
+                    return ['status' => 'error', 'error' => '无效层级：' . $level . '，可用：system/important/daily/misc/all'];
+                }
+            }
+
+            if (0 > $create_id) {
+                return ['status' => 'error', 'error' => '游标create_id须为非负整数'];
+            }
+
+            if (!$this->isValidDate($date_start) || !$this->isValidDate($date_end)) {
+                return ['status' => 'error', 'error' => '起止日期须为有效的YYYYMMDD或0'];
+            }
+
+            if (0 < $date_start && 0 < $date_end && $date_start > $date_end) {
+                return ['status' => 'error', 'error' => '起始日期不能晚于结束日期'];
+            }
+
+            $global_levels  = array_values(array_intersect($levels, ['system', 'important']));
+            $session_levels = array_values(array_intersect($levels, ['daily', 'misc']));
+
+            if ([] !== $session_levels && '' === $session_id) {
+                return ['status' => 'error', 'error' => 'levels含daily/misc须指定会话ID'];
+            }
+
+            if (0 > $offset || 0 > $length) {
+                return ['status' => 'error', 'error' => 'offset和length须为非负整数'];
+            }
+        }
+
+        foreach ($keywords as $word) {
+            if (!is_string($word) || '' === trim($word)) {
+                return ['status' => 'error', 'error' => 'keywords须为非空字符串数组'];
+            }
+        }
+
+        $fts_match = ([] !== $keywords && $this->fts_enabled && $this->isFtsSearchable($keywords))
+            ? $this->buildFtsMatch($keywords)
+            : '';
+
+        $query = $this->libSQLite->table('agent_memory');
+
+        if ('' !== $fts_match) {
+            $query->join('agent_memory_fts', 'INNER')->on(['agent_memory.create_id', '=', 'agent_memory_fts.rowid']);
+        }
+
+        $query->select(
+            'agent_memory.level',
+            'agent_memory.role',
+            'agent_memory.content',
+            'agent_memory.date_key AS date',
+            'agent_memory.create_id',
+            'agent_memory.session_id'
+        );
+
+        if ([] !== $create_ids) {
+            $query->where(['agent_memory.create_id', $create_ids]);
+        }
+
+        if ([] !== $global_levels || [] !== $session_levels) {
+            if ([] !== $global_levels && [] !== $session_levels) {
+                $where = [['agent_memory.level', $global_levels]];
+
+                foreach ($session_levels as $level) {
+                    $where[] = ['or', ['agent_memory.level', $level], ['agent_memory.session_id', $session_id]];
+                }
+
+                $query->where(...$where);
+            } elseif ([] !== $global_levels) {
+                $query->where(['agent_memory.level', $global_levels]);
+            } else {
+                $query->where(['agent_memory.level', $session_levels], ['agent_memory.session_id', $session_id]);
+            }
+        }
+
+        if (0 < $date_start && 0 < $date_end) {
+            $query->where(['agent_memory.date_key', 'BETWEEN', [$date_start, $date_end]]);
+        } elseif (0 < $date_start) {
+            $query->where(['agent_memory.date_key', '>=', $date_start]);
+        } elseif (0 < $date_end) {
+            $query->where(['agent_memory.date_key', '<=', $date_end]);
         }
 
         if (0 < $create_id) {
-            $query->where(['create_id', '<', $create_id]);
+            $query->where(['agent_memory.create_id', '<', $create_id]);
         }
 
-        if (0 < $date) {
-            $query->where(['date_key', $date]);
+        if ([] !== $keywords) {
+            if ('' !== $fts_match) {
+                $query->match(['agent_memory_fts', $fts_match]);
+            } else {
+                $this->applyLike($query, $keywords);
+            }
         }
 
-        $query->order(['create_id' => 'DESC']);
+        $query->order(['agent_memory.create_id' => 'DESC']);
 
         if (0 < $length) {
             $query->limit($offset, $length);
         }
 
         $now  = time();
-        $data = $query->fetchAll();
-        $data = array_reverse($data);
+        $data = array_reverse($query->fetchAll());
 
         foreach ($data as &$item) {
             $item['create_time'] = $keep_datetime
@@ -720,113 +775,14 @@ class go extends Factory
 
         $result = ['status' => 'success', 'data' => $data, 'total' => $query->getLastFoundRows()];
 
-        unset($levels, $date, $offset, $length, $session_id, $create_id, $keep_datetime, $level, $global_levels, $session_levels, $query, $where, $now, $data, $item);
+        unset($levels, $keywords, $create_ids, $date_start, $date_end, $offset, $length, $session_id, $create_id, $keep_datetime, $error, $level, $word, $fts_match, $global_levels, $session_levels, $query, $where, $now, $data, $item);
         return $result;
     }
 
     /**
-     * @param array  $keywords
-     * @param array  $levels
-     * @param int    $date_start
-     * @param int    $date_end
-     * @param int    $offset
-     * @param int    $length
-     * @param string $session_id
+     * 删除记忆
+     * create_ids 非空时按ID删除并忽略范围参数，否则按层级与创建时间范围永久删除
      *
-     * @return array|string[]
-     * @throws \ReflectionException
-     */
-    public function search(
-        array  $keywords,
-        array  $levels,
-        int    $date_start = 0,
-        int    $date_end = 0,
-        int    $offset = 0,
-        int    $length = 20,
-        string $session_id = ''
-    ): array
-    {
-        $session_id = trim($session_id);
-
-        if ([] === $levels) {
-            return ['status' => 'error', 'error' => 'levels不能为空，可用：system/important/daily/misc/all'];
-        }
-
-        if ([] === $keywords) {
-            return ['status' => 'error', 'error' => 'keywords不能为空'];
-        }
-
-        if (0 > $offset || 0 > $length) {
-            return ['status' => 'error', 'error' => 'offset和length须为非负整数'];
-        }
-
-        if (in_array('all', $levels, true)) {
-            $levels = self::LEVELS;
-        }
-
-        foreach ($levels as $level) {
-            if (!in_array($level, self::LEVELS, true)) {
-                return ['status' => 'error', 'error' => '无效层级：' . $level . '，可用：system/important/daily/misc/all'];
-            }
-        }
-
-        if ([] !== array_intersect($levels, ['daily', 'misc']) && '' === $session_id) {
-            return ['status' => 'error', 'error' => 'levels含daily/misc须指定会话ID'];
-        }
-
-        foreach ($keywords as $word) {
-            if (!is_string($word) || '' === trim($word)) {
-                return ['status' => 'error', 'error' => 'keywords须为非空字符串数组'];
-            }
-        }
-
-        if (!$this->isValidDate($date_start) || !$this->isValidDate($date_end)) {
-            return ['status' => 'error', 'error' => '起止日期须为有效的YYYYMMDD或0'];
-        }
-
-        if (0 < $date_start && 0 < $date_end && $date_start > $date_end) {
-            return ['status' => 'error', 'error' => '起始日期不能晚于结束日期'];
-        }
-
-        $use_fts = true;
-
-        foreach ($keywords as $word) {
-            if (1 === mb_strlen($word, 'UTF-8') && 1 < strlen($word)) {
-                $use_fts = false;
-                break;
-            }
-
-            foreach (['@', '(', ')', '{', '}', '[', ']', '*', '^', '?', '+', '~', '&', '|', '!', '<', '>', '=', '%', '#', '$', ',', '.', '/', ';', ':', '"', "'", "`", '\\'] as $char) {
-                if (str_contains($word, $char)) {
-                    $use_fts = false;
-                    break 2;
-                }
-            }
-        }
-
-        $result = $this->fts_enabled && $use_fts
-            ? $this->searchViaFts($keywords, $levels, $date_start, $date_end, $offset, $length, $session_id)
-            : $this->searchViaLike($keywords, $levels, $date_start, $date_end, $offset, $length, $session_id);
-
-        if (isset($result['data'])) {
-            $now = time();
-
-            foreach ($result['data'] as &$msg) {
-                if (isset($msg['create_id'])) {
-                    $msg['create_time'] = $this->formatMicroTime($msg['create_id'], $now);
-                }
-            }
-
-            unset($now, $msg);
-        }
-
-        $result['status'] = 'success';
-
-        unset($keywords, $levels, $date_start, $date_end, $offset, $length, $session_id, $level, $use_fts, $word, $char);
-        return $result;
-    }
-
-    /**
      * @param array  $create_ids 非空时优先按ID删除，忽略范围参数
      * @param string $level      范围删除的指定层级
      * @param string $session_id daily/misc范围删除必填
@@ -839,27 +795,32 @@ class go extends Factory
     public function delete(array $create_ids = [], string $level = '', string $session_id = '', string $start_time = '', string $end_time = ''): array
     {
         if ([] !== $create_ids) {
-            $create_ids = array_values(array_unique(array_filter($create_ids, 'is_int')));
+            $create_ids = array_values(array_unique($create_ids));
+            $error      = $this->checkCreateIds($create_ids);
 
-            if ([] === $create_ids) {
-                return ['status' => 'error', 'error' => '请提供待删除记忆的ID数组'];
+            if ([] !== $error) {
+                return $error;
             }
 
             $this->libSQLite->table('agent_memory')
-                ->where(['create_id', 'IN', array_values(array_unique($create_ids))])
+                ->where(['create_id', 'IN', $create_ids])
                 ->delete()
                 ->execute();
 
-            return ['status' => 'success', 'deleted' => $this->libSQLite->getAffectedRows()];
+            $result = ['status' => 'success', 'deleted' => $this->libSQLite->getAffectedRows()];
+
+            unset($create_ids, $error);
+            return $result;
         }
 
         if (!in_array($level, self::LEVELS, true)) {
             return ['status' => 'error', 'error' => '范围删除须指定层级：system/important/daily/misc'];
         }
 
-        $session_id = trim($session_id);
+        $session_id     = trim($session_id);
+        $session_scoped = in_array($level, ['daily', 'misc'], true);
 
-        if (in_array($level, ['daily', 'misc'], true) && '' === $session_id) {
+        if ($session_scoped && '' === $session_id) {
             return ['status' => 'error', 'error' => 'daily/misc范围删除须指定会话ID'];
         }
 
@@ -887,13 +848,13 @@ class go extends Factory
             ->table('agent_memory')
             ->where(['create_id', '>=', $start_ts * 1000000], ['create_id', '<', ($end_ts + 1) * 1000000], ['level', $level]);
 
-        if (in_array($level, ['daily', 'misc'], true)) {
+        if ($session_scoped) {
             $query->where(['session_id', $session_id]);
         }
 
         $query->delete()->execute();
 
-        unset($create_ids, $level, $session_id, $start_time, $end_time, $start, $end, $start_ts, $end_ts, $query);
+        unset($create_ids, $level, $session_id, $session_scoped, $start_time, $end_time, $start, $end, $start_ts, $end_ts, $error, $query);
         return ['status' => 'success', 'deleted' => $this->libSQLite->getAffectedRows()];
     }
 
@@ -1252,6 +1213,66 @@ class go extends Factory
     }
 
     /**
+     * @param int $timestamp
+     * @param int $now_time
+     *
+     * @return string
+     */
+    private function formatMicroTime(int $timestamp, int $now_time): string
+    {
+        $seconds = 100000000000 < $timestamp
+            ? (int)($timestamp / 1000000)
+            : $timestamp;
+
+        $char = $seconds < $now_time ? '前' : '后';
+        $diff = abs($now_time - $seconds);
+
+        if (10 > $diff) {
+            $result = $seconds < $now_time ? '刚刚' : '马上';
+        } elseif (60 > $diff) {
+            $result = $diff . '秒' . $char;
+        } elseif (3600 > $diff) {
+            $minute = floor($diff / 60);
+            $second = $diff % 60;
+
+            $result = 0 < $second
+                ? $minute . '分' . $second . '秒' . $char
+                : $minute . '分钟' . $char;
+        } elseif (86400 > $diff) {
+            $hour   = floor($diff / 3600);
+            $minute = floor(($diff % 3600) / 60);
+
+            $result = 0 < $minute
+                ? $hour . '小时' . $minute . '分钟' . $char
+                : $hour . '小时' . $char;
+        } elseif (2592000 > $diff) {
+            $day  = floor($diff / 86400);
+            $hour = floor(($diff % 86400) / 3600);
+
+            $result = 0 < $hour
+                ? $day . '天' . $hour . '小时' . $char
+                : $day . '天' . $char;
+        } elseif (31536000 > $diff) {
+            $month = floor($diff / 2592000);
+            $day   = floor(($diff % 2592000) / 86400);
+
+            $result = 0 < $day
+                ? $month . '个月' . $day . '天' . $char
+                : $month . '个月' . $char;
+        } else {
+            $year  = floor($diff / 31536000);
+            $month = floor(($diff % 31536000) / 2592000);
+
+            $result = 0 < $month
+                ? $year . '年' . $month . '个月' . $char
+                : $year . '年' . $char;
+        }
+
+        unset($timestamp, $now_time, $seconds, $char, $diff, $minute, $second, $hour, $day, $month, $year);
+        return $result;
+    }
+
+    /**
      * @param string $table
      *
      * @return int
@@ -1274,74 +1295,26 @@ class go extends Factory
                 ->fetch();
         }
 
+        unset($table, $exists);
         return $ts;
     }
 
     /**
-     * @param int $timestamp
-     * @param int $now_time
+     * 关键词逐个LIKE模糊匹配，转义 ! % _
      *
-     * @return string
+     * @param libSQLite $query
+     * @param array     $keywords
+     *
+     * @return void
      */
-    private function formatMicroTime(int $timestamp, int $now_time): string
+    private function applyLike(libSQLite $query, array $keywords): void
     {
-        $seconds = $timestamp > 100000000000
-            ? (int)($timestamp / 1000000)
-            : $timestamp;
-
-        $char = $seconds < $now_time ? '前' : '后';
-        $diff = abs($now_time - $seconds);
-
-        if ($diff < 10) {
-            return $seconds < $now_time ? '刚刚' : '马上';
+        foreach ($keywords as $word) {
+            $pattern = '%' . strtr($word, ['!' => '!!', '%' => '!%', '_' => '!_']) . '%';
+            $query->where(['agent_memory.content', 'LIKE', $pattern], [$query->useSql("ESCAPE '!' ")]);
         }
 
-        if ($diff < 60) {
-            return $diff . '秒' . $char;
-        }
-
-        if ($diff < 3600) {
-            $minute = floor($diff / 60);
-            $second = $diff % 60;
-
-            return 0 < $second
-                ? $minute . '分' . $second . '秒' . $char
-                : $minute . '分钟' . $char;
-        }
-
-        if ($diff < 86400) {
-            $hour   = floor($diff / 3600);
-            $minute = floor(($diff % 3600) / 60);
-
-            return 0 < $minute
-                ? $hour . '小时' . $minute . '分钟' . $char
-                : $hour . '小时' . $char;
-        }
-
-        if ($diff < 2592000) {
-            $day  = floor($diff / 86400);
-            $hour = floor(($diff % 86400) / 3600);
-
-            return 0 < $hour
-                ? $day . '天' . $hour . '小时' . $char
-                : $day . '天' . $char;
-        }
-
-        if ($diff < 31536000) {
-            $month = floor($diff / 2592000);
-            $day   = floor(($diff % 2592000) / 86400);
-
-            return 0 < $day
-                ? $month . '个月' . $day . '天' . $char
-                : $month . '个月' . $char;
-        }
-
-        $year  = floor($diff / 31536000);
-        $month = floor(($diff % 31536000) / 2592000);
-
-        return 0 < $month
-            ? $year . '年' . $month . '个月' . $char
-            : $year . '年' . $char;
+        unset($keywords, $word, $pattern);
     }
 
     /**
@@ -1399,146 +1372,93 @@ class go extends Factory
     }
 
     /**
-     * @param array  $keywords
-     * @param array  $levels
-     * @param int    $date_start
-     * @param int    $date_end
-     * @param int    $offset
-     * @param int    $length
-     * @param string $session_id
+     * 关键词转FTS5查询串：词元之间、关键词之间均为AND
      *
-     * @return array
-     * @throws \ReflectionException
+     * @param array $keywords
+     *
+     * @return string
      */
-    private function searchViaFts(array $keywords, array $levels, int $date_start, int $date_end, int $offset, int $length, string $session_id = ''): array
+    private function buildFtsMatch(array $keywords): string
     {
-        $keywords = array_map([$this, 'buildTokens'], $keywords);
-        $keywords = array_filter($keywords, 'strlen');
+        $groups = [];
 
-        if ([] === $keywords) {
-            return ['data' => [], 'total' => 0];
-        }
-
-        $keywords = array_map(
-            function ($text)
-            {
-                $tokens = explode(' ', $text);
-                $tokens = array_filter($tokens, 'strlen');
-
-                $escaped = array_map(function ($token)
+        foreach ($keywords as $word) {
+            $tokens  = explode(' ', $this->buildTokens($word));
+            $tokens  = array_filter($tokens, 'strlen');
+            $escaped = array_map(
+                function (string $token): string
                 {
-                    return in_array(strtoupper($token), ['AND', 'OR', 'NOT'], true)
+                    return in_array(strtoupper($token), self::FTS_OPERATORS, true)
                         ? '"' . str_replace('"', '""', $token) . '"'
                         : $token;
-                }, $tokens);
+                },
+                $tokens
+            );
 
-                unset($text, $tokens);
-                return implode(' AND ', $escaped);
-            }, $keywords
-        );
-
-        $kw_string = implode(' AND ', $keywords);
-
-        $query = $this->libSQLite
-            ->table('agent_memory')
-            ->join('agent_memory_fts', 'INNER')
-            ->on(['agent_memory.create_id', '=', 'agent_memory_fts.rowid'])
-            ->select('agent_memory.level', 'agent_memory.role', 'agent_memory.content', 'agent_memory.date_key AS date', 'agent_memory.create_id', 'agent_memory.session_id');
-
-        $global_levels  = array_values(array_intersect($levels, ['system', 'important']));
-        $session_levels = array_values(array_intersect($levels, ['daily', 'misc']));
-
-        if ([] !== $global_levels && [] !== $session_levels) {
-            $where = [['agent_memory.level', $global_levels]];
-
-            foreach ($session_levels as $level) {
-                $where[] = ['or', ['agent_memory.level', $level], ['agent_memory.session_id', $session_id]];
+            if ([] !== $escaped) {
+                $groups[] = implode(' AND ', $escaped);
             }
-
-            $query->where(...$where);
-        } elseif ([] !== $global_levels) {
-            $query->where(['agent_memory.level', $global_levels]);
-        } else {
-            $query->where(['agent_memory.level', $session_levels], ['agent_memory.session_id', $session_id]);
         }
 
-        if (0 < $date_start && 0 < $date_end) {
-            $query->where(['agent_memory.date_key', 'BETWEEN', [$date_start, $date_end]]);
-        } elseif (0 < $date_start) {
-            $query->where(['agent_memory.date_key', '>=', $date_start]);
-        } elseif (0 < $date_end) {
-            $query->where(['agent_memory.date_key', '<=', $date_end]);
+        $match = implode(' AND ', $groups);
+
+        unset($keywords, $groups, $word, $tokens, $escaped);
+        return $match;
+    }
+
+    /**
+     * @param array $create_ids
+     *
+     * @return array
+     */
+    private function checkCreateIds(array $create_ids): array
+    {
+        $invalid = [];
+
+        foreach ($create_ids as $id) {
+            if (!is_int($id) || 0 >= $id) {
+                $invalid[] = $id;
+            }
         }
 
-        $query->match(['agent_memory_fts', $kw_string])->order(['agent_memory.create_id' => 'DESC']);
+        $result = [];
 
-        if (0 < $length) {
-            $query->limit($offset, $length);
+        if ([] !== $invalid) {
+            $result = [
+                'status'  => 'error',
+                'error'   => 'create_ids须为正整数数组',
+                'invalid' => $invalid
+            ];
         }
 
-        $result = ['data' => $query->fetchAll(), 'total' => $query->getLastFoundRows()];
-
-        unset($keywords, $levels, $date_start, $date_end, $offset, $length, $session_id, $kw_string, $query, $global_levels, $session_levels, $level, $where);
+        unset($create_ids, $invalid, $id);
         return $result;
     }
 
     /**
-     * @param array  $keywords
-     * @param array  $levels
-     * @param int    $date_start
-     * @param int    $date_end
-     * @param int    $offset
-     * @param int    $length
-     * @param string $session_id
+     * 关键词能否交给FTS索引：单个多字节字符、或含FTS查询语法字符的走LIKE
      *
-     * @return array
-     * @throws \ReflectionException
+     * @param array $keywords
+     *
+     * @return bool
      */
-    private function searchViaLike(array $keywords, array $levels, int $date_start, int $date_end, int $offset, int $length, string $session_id = ''): array
+    private function isFtsSearchable(array $keywords): bool
     {
-        $query = $this->libSQLite
-            ->table('agent_memory')
-            ->select('level', 'role', 'content', 'date_key AS date', 'create_id', 'session_id');
-
-        $global_levels  = array_values(array_intersect($levels, ['system', 'important']));
-        $session_levels = array_values(array_intersect($levels, ['daily', 'misc']));
-
-        if ([] !== $global_levels && [] !== $session_levels) {
-            $where = [['level', $global_levels]];
-
-            foreach ($session_levels as $level) {
-                $where[] = ['or', ['level', $level], ['session_id', $session_id]];
+        foreach ($keywords as $word) {
+            if (1 === mb_strlen($word, 'UTF-8') && 1 < strlen($word)) {
+                unset($keywords, $word);
+                return false;
             }
 
-            $query->where(...$where);
-        } elseif ([] !== $global_levels) {
-            $query->where(['level', $global_levels]);
-        } else {
-            $query->where(['level', $session_levels], ['session_id', $session_id]);
+            foreach (self::FTS_QUERY_CHARS as $char) {
+                if (str_contains($word, $char)) {
+                    unset($keywords, $word, $char);
+                    return false;
+                }
+            }
         }
 
-        if (0 < $date_start && 0 < $date_end) {
-            $query->where(['date_key', 'BETWEEN', [$date_start, $date_end]]);
-        } elseif (0 < $date_start) {
-            $query->where(['date_key', '>=', $date_start]);
-        } elseif (0 < $date_end) {
-            $query->where(['date_key', '<=', $date_end]);
-        }
-
-        foreach ($keywords as $kw) {
-            $pattern = '%' . strtr($kw, ['!' => '!!', '%' => '!%', '_' => '!_']) . '%';
-            $query->where(['content', 'LIKE', $pattern], [$query->useSql("ESCAPE '!' ")]);
-        }
-
-        $query->order(['create_id' => 'DESC']);
-
-        if (0 < $length) {
-            $query->limit($offset, $length);
-        }
-
-        $result = ['data' => $query->fetchAll(), 'total' => $query->getLastFoundRows()];
-
-        unset($keywords, $levels, $date_start, $date_end, $offset, $length, $session_id, $global_levels, $session_levels, $level, $where, $query, $kw, $pattern);
-        return $result;
+        unset($keywords, $word, $char);
+        return true;
     }
 }

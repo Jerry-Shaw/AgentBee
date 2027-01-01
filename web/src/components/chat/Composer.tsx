@@ -1,4 +1,4 @@
-import { memo, useEffect, useLayoutEffect, useRef, useState, type DragEvent, type KeyboardEvent } from 'react';
+import { memo, useLayoutEffect, useRef, useState, type DragEvent, type KeyboardEvent, type Ref } from 'react';
 import { ArrowUp, LoaderCircle, Paperclip, RotateCcw, Square, X } from 'lucide-react';
 import { useStore } from 'zustand';
 import { createStore } from 'zustand/vanilla';
@@ -37,7 +37,7 @@ const draftStore = createStore(() => ({
 }));
 let attachmentQueue = Promise.resolve();
 
-export const Composer = memo(function Composer() {
+export const Composer = memo(function Composer({ footerRef }: { footerRef?: Ref<HTMLElement> }) {
   const t = useLabels();
   const { agent, controller } = getAppStores();
 
@@ -58,40 +58,11 @@ export const Composer = memo(function Composer() {
   const [dragging, setDragging] = useState(false);
   const [preview, setPreview] = useState<ClientAttachment | null>(null);
 
-  const footerRef = useRef<HTMLElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const ignoreEnterUntilRef = useRef(0);
   const dragDepthRef = useRef(0);
   const mobile = useMobileLayout();
-
-  /**
-   * 把输入条实际高度写给全局：移动端 toast 要靠 `--composer-height` 抬到输入区上方，
-   * 否则删除/改名提示正好压在发送按钮上。输入框长高、附件换行都会触发重测。
-   */
-  useEffect(() => {
-    const element = footerRef.current;
-    if (!element) return;
-    const root = document.documentElement;
-    let last = -1;
-    const update = () => {
-      const height = element.offsetHeight;
-      if (height === last) return;
-      last = height;
-      root.style.setProperty('--composer-height', `${height}px`);
-    };
-    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(update);
-    if (observer) observer.observe(element, { box: 'border-box' });
-    else {
-      update();
-      window.addEventListener('resize', update);
-    }
-    return () => {
-      observer?.disconnect();
-      window.removeEventListener('resize', update);
-      root.style.removeProperty('--composer-height');
-    };
-  }, []);
 
   useLayoutEffect(() => {
     const element = textareaRef.current;
@@ -100,14 +71,30 @@ export const Composer = memo(function Composer() {
     const mirror = window.CSS?.supports?.('field-sizing', 'content')
       ? null : element.cloneNode(false) as HTMLTextAreaElement;
     let frame = 0;
+    let measuredText: string | undefined;
+    let measuredWidth = -1;
     const resize = () => {
       if (!mirror || frame) return;
       frame = window.requestAnimationFrame(() => {
         frame = 0;
-        mirror.value = element.value;
+        const text = element.value;
+        // 当前行高下，前 8 个硬换行已足以撑满 150px；不复制后续粘贴的大段正文。
+        let end = -1;
+        for (let i = 0; i < 8; i++) {
+          end = text.indexOf('\n', end + 1);
+          if (end < 0) break;
+        }
+        const sample = end < 0 ? text : text.slice(0, end + 1);
+        if (sample === measuredText) return;
+        measuredText = sample;
+        if (mirror.value !== sample) mirror.value = sample;
         const height = `${Math.min(MAX_TEXTAREA_HEIGHT, mirror.scrollHeight)}px`;
         if (element.style.height !== height) element.style.height = height;
       });
+    };
+    const invalidateWidth = () => {
+      measuredText = undefined;
+      resize();
     };
     if (mirror) {
       mirror.tabIndex = -1;
@@ -116,11 +103,17 @@ export const Composer = memo(function Composer() {
       mirror.setAttribute('aria-hidden', 'true');
       mirror.style.cssText = 'position:absolute;top:0;left:0;height:0;min-height:0;visibility:hidden;overflow:hidden;pointer-events:none';
       element.before(mirror);
-      resize();
     }
-    const observer = mirror && typeof ResizeObserver !== 'undefined' ? new ResizeObserver(resize) : null;
+    const observer = mirror && typeof ResizeObserver !== 'undefined' ? new ResizeObserver(([entry]) => {
+      if (!entry || entry.contentRect.width === measuredWidth) return;
+      measuredWidth = entry.contentRect.width;
+      invalidateWidth();
+    }) : null;
     if (mirror && observer) observer.observe(mirror);
-    else if (mirror) window.addEventListener('resize', resize);
+    else if (mirror) {
+      resize();
+      window.addEventListener('resize', invalidateWidth);
+    }
     const unsubscribe = draftStore.subscribe((draft, previous) => {
       if (draft.text === previous.text) return;
       // 仅程序化换行、带文件粘贴、发送成功清空等情况才需要写回 DOM。
@@ -130,7 +123,7 @@ export const Composer = memo(function Composer() {
     return () => {
       unsubscribe();
       observer?.disconnect();
-      window.removeEventListener('resize', resize);
+      if (mirror && !observer) window.removeEventListener('resize', invalidateWidth);
       if (frame) window.cancelAnimationFrame(frame);
       mirror?.remove();
     };
@@ -277,7 +270,7 @@ export const Composer = memo(function Composer() {
   };
 
   return (
-    <footer ref={footerRef} className="chat-composer shrink-0 px-2 pb-[max(8px,env(safe-area-inset-bottom))] pt-1 focus-within:pb-[calc(max(8px,env(safe-area-inset-bottom))+var(--composer-focus-lift,0px))] max-[820px]:px-2">
+    <footer ref={footerRef} className="chat-composer shrink-0 px-2 pb-[max(8px,env(safe-area-inset-bottom))] pt-1 focus-within:pb-[calc(max(8px,env(safe-area-inset-bottom))+var(--composer-focus-lift,0px))]">
       <div
         onDragEnter={onDragEnter}
         onDragOver={onDragOver}

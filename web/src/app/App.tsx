@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useStore } from 'zustand';
 import { getAppStores, startAppConnection } from './appStores';
 import { installViewportSync } from '../core/viewport';
@@ -35,6 +35,7 @@ function readSidebarCollapsed(): boolean {
 
 export function App() {
   const mobile = useMobileLayout();
+  const composerRef = useRef<HTMLElement | null>(null);
   const t = useLabels();
   const { sessions, agent, controller, plugins } = getAppStores();
 
@@ -263,7 +264,7 @@ export function App() {
         ) : (
           <div className="flex min-h-0 min-w-0 flex-1 flex-col">
             <ChatPane />
-            <Composer />
+            <Composer footerRef={composerRef} />
           </div>
         )}
       </AppShell>
@@ -318,7 +319,7 @@ export function App() {
         onConfirm={() => controller.confirmSessionDelete()}
       />
 
-      <ToastViewport />
+      <ToastViewport composerRef={mobile && view === 'chat' ? composerRef : null} />
     </>
   );
 }

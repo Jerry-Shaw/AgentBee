@@ -286,9 +286,12 @@ export function ChatPane() {
     const element = containerRef.current;
     if (!element) return;
     const previous = lastScrollTopRef.current;
+    const current = element.scrollTop;
+    // 贴底与锚点恢复已记录目标位置。只跳过位置完全相同的回调，不吞掉紧接着的用户滚动。
+    if (current === previous) return;
     // Safari 回弹会产生负值和超过最大值的 scrollTop，不能把回弹当作用户上滑。
     const bottom = Math.max(0, element.scrollHeight - element.clientHeight);
-    const top = Math.max(0, Math.min(bottom, element.scrollTop));
+    const top = Math.max(0, Math.min(bottom, current));
     lastScrollTopRef.current = top;
     if (top < previous && bottom - top > 1) {
       pauseFollowing();

@@ -140,7 +140,21 @@ body {
   }
 
   .mobile-shell .chat-attachments {
-    --chip-size: clamp(36px, calc(var(--app-height, 100dvh) * 0.13), 68px);
+    --chip-target: calc(var(--app-height, 100dvh) * 0.13);
+    --chip-size: clamp(36px, var(--chip-target), 68px);
+  }
+
+  /* 按可用高度分为 36 / 52 / 68px 三档。旧浏览器沿用连续缩放。 */
+  @supports (width: round(nearest, 20px, 16px)) {
+    .mobile-shell .chat-attachments {
+      --chip-size: clamp(36px, round(nearest, var(--chip-target) - 4px, 16px) + 4px, 68px);
+    }
+  }
+
+  /* fixed 的 bottom 以布局视口为基准，先对齐聊天壳底边，再避开输入栏或安全区。 */
+  .toast-viewport {
+    bottom: calc(100% - var(--app-offset-top, 0px) - var(--app-height, 100%)
+      + var(--toast-clearance, env(safe-area-inset-bottom, 0px)) + 8px);
   }
 
   /* iOS 的失焦可能早于键盘收起。用工具栏展开时的稳定高度作参照，

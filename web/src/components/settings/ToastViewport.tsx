@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef, type RefObject } from 'react';
 import { useStore } from 'zustand';
 import { CircleCheck, CircleX, Info, X } from 'lucide-react';
 import { dismissToast, toastStore, type ToastTone } from '../../core/toastStore';
@@ -20,20 +21,49 @@ const TONE_COLOR: Record<ToastTone, string> = {
  * 结果提示（删除 / 重命名的成功与失败）。
  *
  * 自动消失的计时器在 `core/toastStore` 里，这里只负责渲染。
- * 移动端抬到输入条**上方**：`--composer-height` 由 Composer 用 ResizeObserver 维护，
- * 设置页没有 Composer（变量被清掉）时自然落回底部安全区。
+ * 仅移动聊天页有提示时监听输入栏。高度已含底部安全区，不再向根节点写样式。
  */
-export function ToastViewport() {
+export function ToastViewport({ composerRef }: { composerRef?: RefObject<HTMLElement | null> | null }) {
   const t = useLabels();
   const toasts = useStore(toastStore, (state) => state.toasts);
 
-  if (!toasts.length) return null;
+  const stackRef = useRef<HTMLDivElement>(null);
+  const visible = toasts.length > 0;
+  useLayoutEffect(() => {
+    const stack = stackRef.current;
+    const composer = composerRef?.current;
+    if (!visible || !stack || !composer) return;
+
+    const update = (height: number) => {
+      const value = `${Math.round(height)}px`;
+      if (stack.style.getPropertyValue('--toast-clearance') !== value) {
+        stack.style.setProperty('--toast-clearance', value);
+      }
+    };
+    const measure = () => update(composer.offsetHeight);
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(([entry]) => {
+      if (entry) update(entry.borderBoxSize?.[0]?.blockSize ?? composer.offsetHeight);
+    });
+    if (observer) observer.observe(composer, { box: 'border-box' });
+    else {
+      measure();
+      window.addEventListener('resize', measure);
+    }
+    return () => {
+      observer?.disconnect();
+      if (!observer) window.removeEventListener('resize', measure);
+      stack.style.removeProperty('--toast-clearance');
+    };
+  }, [composerRef, visible]);
+
+  if (!visible) return null;
 
   return (
     <div
+      ref={stackRef}
       role="status"
       aria-live="polite"
-      className="pointer-events-none fixed bottom-3 right-3 z-[130] flex w-[min(360px,calc(100vw-24px))] flex-col gap-2 max-[820px]:bottom-[calc(env(safe-area-inset-bottom)+var(--composer-height,0px)+8px)] max-[820px]:left-3 max-[820px]:right-3 max-[820px]:w-auto"
+      className="toast-viewport pointer-events-none fixed bottom-3 right-3 z-[130] flex w-[min(360px,calc(100vw-24px))] flex-col gap-2 max-[820px]:left-3 max-[820px]:right-3 max-[820px]:w-auto"
     >
       {toasts.map((toast) => {
         const Icon = TONE_ICON[toast.tone];

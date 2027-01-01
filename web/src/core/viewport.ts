@@ -32,7 +32,34 @@ export function installViewportSync(options: ViewportSyncOptions = {}): () => vo
   let closedWidth = 0;
   let closedHeight = 0;
   let closedOffset = 0;
-  let keyboard: { width: number; closed: number; bottom: number } | undefined;
+  // 地址栏收展会改变绝对高度。缓存键盘实际占用的距离，不缓存输入栏的屏幕坐标。
+  const storageKey = 'agentbee.iosKeyboardInset.v1';
+  const minInset = 100;
+  let keyboard: { width: number; inset: number } | undefined;
+  let measureTimer: number | undefined;
+  let previewBottom = 0;
+  let allowEstimate = true;
+  if (isIOS) {
+    try {
+      const saved = JSON.parse(window.sessionStorage.getItem(storageKey) || 'null');
+      if (Number.isFinite(saved?.width) && Number.isFinite(saved?.inset) && saved.inset > minInset) {
+        keyboard = { width: saved.width, inset: saved.inset };
+      }
+    } catch { /* Safari 隐私设置可能禁止存储，退回当前页面的测量。 */ }
+  }
+
+  function rememberInset() {
+    if (!closedWidth || !document.activeElement?.matches('textarea.chat-input')) return;
+    const inset = closedHeight + closedOffset - lastHeight - lastOffset;
+    if (inset <= minInset || lastHeight < 120 || closedHeight - lastHeight <= minInset) return;
+    allowEstimate = true;
+    if (keyboard?.width === closedWidth && keyboard.inset === inset) return;
+    keyboard = { width: closedWidth, inset };
+    try {
+      window.sessionStorage.setItem(storageKey, JSON.stringify(keyboard));
+    } catch { /* 内存值仍可复用。 */ }
+  }
+
   let stopPreview: (() => void) | undefined;
 
   function stopMotion() {
@@ -51,13 +78,17 @@ export function installViewportSync(options: ViewportSyncOptions = {}): () => vo
     if (!Number.isFinite(height) || height <= 0 || !Number.isFinite(offsetTop)) return;
     if (isIOS && viewport && closedWidth) {
       const width = Math.round(viewport.width);
-      // 只在 WebKit 还没有给出任何新几何时预演；一旦有实测值，立刻以它为准。
-      if (width !== closedWidth || height !== lastHeight || offsetTop !== lastOffset) stopMotion();
-      if (width !== closedWidth) {
+      const changed = height !== lastHeight || offsetTop !== lastOffset;
+      if (Math.abs(width - closedWidth) > 2) {
+        stopMotion();
+        window.clearTimeout(measureTimer);
         closedWidth = 0;
-        keyboard = undefined;
-      } else if (closedHeight - height > 100 && document.activeElement?.matches('textarea.chat-input')) {
-        keyboard = { width, closed: closedHeight, bottom: height + offsetTop };
+      } else if (changed) {
+        // 键盘动画前常有几像素的地址栏抖动；相对起点判断，避免逐帧小变化一直被忽略。
+        if (Math.abs(height + offsetTop - previewBottom) > 8) stopMotion();
+        // 不把系统动画中的过渡高度写入下一次打开的缓存。
+        window.clearTimeout(measureTimer);
+        if (closedHeight - height > minInset) measureTimer = window.setTimeout(rememberInset, 140);
       }
     }
     // Safari 在回弹、地址栏滚动时可能连续报告亚像素变化，避免反复使整棵树失效。
@@ -75,7 +106,12 @@ export function installViewportSync(options: ViewportSyncOptions = {}): () => vo
     frame = null;
     updateViewport();
     if (performance.now() < trackUntil) scheduleUpdate();
-    else stopMotion();
+    else {
+      // 外接键盘等场景没有视口收缩；撤销预移动，本页后续不再猜测，直到实测到软键盘。
+      if (stopPreview && document.activeElement?.matches('textarea.chat-input')
+        && closedHeight - lastHeight < minInset) allowEstimate = false;
+      stopMotion();
+    }
   }
 
   function scheduleUpdate() {
@@ -96,30 +132,42 @@ export function installViewportSync(options: ViewportSyncOptions = {}): () => vo
     const width = Math.round(viewport.width);
     stopMotion();
     window.clearTimeout(settleTimer);
+    window.clearTimeout(measureTimer);
     if (opening) {
-      closedWidth = width;
-      closedHeight = lastHeight;
-      closedOffset = lastOffset;
+      // 刚收起又马上聚焦时，上一帧可能还是键盘展开高度，不能拿它覆盖基准。
+      const reopening = Math.abs(width - closedWidth) <= 2 && closedHeight - lastHeight > minInset
+        && performance.now() < trackUntil;
+      if (!reopening) {
+        closedWidth = width;
+        closedHeight = lastHeight;
+        closedOffset = lastOffset;
+      }
     }
+    previewBottom = lastHeight + lastOffset;
     trackUntil = performance.now() + 600;
     scheduleUpdate();
     // 个别 WebKit 版本最终尺寸更新较晚且没有对应的 resize，补读不阻塞前面的帧。
     settleTimer = window.setTimeout(scheduleUpdate, 950);
-    if (viewport.scale !== 1 || width !== closedWidth || closedHeight <= 0
+    if (viewport.scale !== 1 || Math.abs(width - closedWidth) > 2 || closedHeight <= 0
       || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     if (!opening && event.relatedTarget instanceof Element
       && event.relatedTarget.matches('textarea, input, [contenteditable]')) return;
 
-    // 首次打开没有实测值时不猜键盘高度。再次打开只复用同一宽高下的测量。
     const footer = shell.querySelector<HTMLElement>('.chat-composer');
-    if (!footer?.animate) return;
-    let raisedBottom = lastHeight + lastOffset;
+    if (!footer?.animate || Math.abs(Math.round(viewport.height) - lastHeight) > 8) return;
+    let inset = closedHeight + closedOffset - previewBottom;
     if (opening) {
-      if (!keyboard || keyboard.width !== width || keyboard.closed !== closedHeight) return;
-      raisedBottom = keyboard.bottom;
+      if (!allowEstimate || closedHeight - lastHeight > minInset) return;
+      if (keyboard && Math.abs(keyboard.width - width) <= 2) {
+        inset = keyboard.inset;
+      } else {
+        // 全新标签页没有实测值。仅 iPhone 竖屏触摸键盘做保守预移，不修改视口或缓存。
+        if (!/iPhone/i.test(ua) || width >= closedHeight || !window.matchMedia('(pointer: coarse)').matches) return;
+        inset = Math.round(Math.min(width * 0.85, closedHeight * 0.5));
+      }
     }
-    const delta = raisedBottom - (closedHeight + closedOffset);
-    if (delta > -100 || Math.round(viewport.height) !== lastHeight) return;
+    if (inset <= minInset || closedHeight - inset < 120) return;
+    const delta = -inset;
 
     // 仅平移输入栏，不让长消息列表随动画逐帧重排。收起时先一次性恢复外壳空间，
     // 否则 overflow:hidden 会把正在下移的输入栏裁掉。
@@ -166,6 +214,7 @@ export function installViewportSync(options: ViewportSyncOptions = {}): () => vo
 
   return () => {
     releaseComposerGuard?.();
+    window.clearTimeout(measureTimer);
     stopMotion();
     if (frame !== null) window.cancelAnimationFrame(frame);
     window.clearTimeout(settleTimer);

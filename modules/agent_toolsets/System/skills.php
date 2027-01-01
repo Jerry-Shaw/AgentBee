@@ -4,7 +4,7 @@
  * Agent System toolset for AgentBee core
  *
  * Copyright 2026 秋水之冰 <27206617@qq.com>
- *  Copyright 蜂小秘
+ * Copyright 蜂小秘
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -155,37 +155,36 @@ class skills
                 'type'     => 'function',
                 'function' => [
                     'name'        => 'editFile',
-                    'description' => '创建、覆写或编辑文件。write与write_base64覆写或清空时建议先备份。文本按原编码与原行尾读写。返回file_path、bytes_written及逐项edits结果；全为write_base64时附total_bytes，掺文本编辑则附total_lines与encoding。',
+                    'description' => '创建、覆写、编辑文本或二进制文件。edits按数组顺序执行，任一项失败则整批不提交，覆写或清空文件时注意备份。整份写入或追加用write，二进制用write_base64，局部修改用replace、insert_lines、replace_lines。返回file_path、bytes_written、每项edits的执行结果；全部为write_base64时附total_bytes，含文本操作时附total_lines与encoding。',
                     'parameters'  => [
                         'type'       => 'object',
                         'properties' => [
-                            'file_path' => ['type' => 'string', 'description' => '目标路径。自动创建父目录，文件不存在时首项须为write或write_base64。'],
+                            'file_path' => ['type' => 'string', 'description' => '目标文件路径，父目录自动创建。文件不存在时首项须为write或write_base64。已有文件编码未知时只用write_base64，或首项显式按UTF-8覆写。'],
                             'edits'     => [
                                 'type'        => 'array',
                                 'minItems'    => 1,
-                                'description' => '按顺序执行（任一项失败整体不提交）；每项仅认括号内字段：write/write_base64（new、append）；replace（old、new、count、regex、ignore_case、start、end）；insert_lines（new、line、before、after、anchor）；replace_lines（new、start、end、before、after、anchor）；行号从1起、负数从末尾倒数；后项以前项结果为基准。',
+                                'description' => '修改列表，按数组顺序执行，后一项的行号基于前一项的结果。每项必传op与new。write_base64不与文本操作混用。每项只用该op的字段。行号从1起，负数从文件末尾倒数。',
                                 'items'       => [
-                                    'type'                 => 'object',
-                                    'additionalProperties' => false,
-                                    'properties'           => [
-                                        'op'          => ['type' => 'string', 'enum' => ['write', 'write_base64', 'replace', 'insert_lines', 'replace_lines'], 'description' => 'write覆写或追加；write_base64二进制覆写或追加；replace替换文本；insert_lines插入行；replace_lines替换行段。'],
-                                        'new'         => ['type' => 'string', 'description' => '写入内容；行编辑按换行分隔多行，空串=清空或删除。write_base64须为标准Base64。regex下可引用捕获组：$0、$n、${name}，字面$写为$$或\$，字面\改写为\\\\。'],
-                                        'old'         => ['type' => 'string', 'description' => '仅replace必填：要替换的原文，区分大小写，可跨行；子串匹配。'],
-                                        'append'      => ['type' => 'boolean', 'default' => false, 'description' => '仅write与write_base64：true追加，缺省覆写。'],
-                                        'count'       => ['type' => 'integer', 'minimum' => 1, 'description' => '仅replace：期望命中处数，实际不符则报错；只换首处传1。'],
-                                        'regex'       => ['type' => 'boolean', 'default' => false, 'description' => '仅replace：old按正则解析，分隔符/，跨行的^与$写(?m)。'],
-                                        'ignore_case' => ['type' => 'boolean', 'default' => false, 'description' => '仅replace：忽略大小写。'],
-                                        'line'        => ['type' => 'integer', 'description' => '仅insert_lines：插到该行之前，与before、after互斥。'],
-                                        'start'       => ['type' => 'integer', 'description' => '起始行。replace_lines为待替换首行；replace为限定范围起始行。'],
-                                        'end'         => ['type' => 'integer', 'description' => '结束行（含），缺省同start。'],
-                                        'before'      => ['type' => 'string', 'description' => '按单行内容定位，不分大小写。insert_lines插在命中行前；replace_lines单独用换命中行本身。'],
-                                        'after'       => ['type' => 'string', 'description' => '同上，插在命中行后；与before同用则换两锚点之间、不含锚点行。'],
-                                        'anchor'      => ['type' => 'string', 'enum' => ['first', 'last'], 'description' => '配合before或after：多行命中时取首处或末处，缺省要求唯一。']
+                                    'type'       => 'object',
+                                    'properties' => [
+                                        'op'          => ['type' => 'string', 'enum' => ['write', 'write_base64', 'replace', 'insert_lines', 'replace_lines'], 'description' => '操作类型。各op可用字段：write（new、append）；write_base64（new、append）；replace（old、new、count、regex、ignore_case、start、end）；insert_lines（new、line、before、after、anchor）；replace_lines（new、start、end、before、after、anchor）。'],
+                                        'new'         => ['type' => 'string', 'description' => '写入内容。空串含义：write覆写为清空文件，write追加为不写入，replace为删除命中内容；insert_lines不接受空串。write_base64须为标准Base64。regex为true时可引用捕获组$0、$n、${name}；字面$写为$$或\\$，字面\\写为\\\\。'],
+                                        'old'         => ['type' => 'string', 'description' => '仅replace必填，非空。普通模式按子串匹配，可跨行；未命中即报错。'],
+                                        'append'      => ['type' => 'boolean', 'description' => '仅write与write_base64：true追加，false覆写；必须显式传。write_base64按字节追加。'],
+                                        'count'       => ['type' => 'integer', 'minimum' => 1, 'description' => '仅replace：要求的命中次数，不是上限；实际命中数不等于它则整批失败。省略则替换范围内全部命中。'],
+                                        'regex'       => ['type' => 'boolean', 'description' => '仅replace，默认false；true时old按正则解析，只写本体不带分隔符，其中的/需转义。'],
+                                        'ignore_case' => ['type' => 'boolean', 'description' => '仅replace，默认false；true时忽略大小写。普通匹配只忽略ASCII大小写；正则按Unicode匹配。'],
+                                        'line'        => ['type' => 'integer', 'description' => '仅insert_lines：插到该行之前；插到文件末尾传总行数+1。与before、after三选一。'],
+                                        'start'       => ['type' => 'integer', 'description' => '起始行。与end同用即行范围，区间不含末行的行尾符；只给start即只改该行；都不给时replace按全文匹配，replace_lines须给start；只给end时须同时补start。'],
+                                        'end'         => ['type' => 'integer', 'description' => '结束行（含），须与start同用；省略同start；越界或小于start报错。'],
+                                        'before'      => ['type' => 'string', 'description' => '按单行子串定位，不分大小写。insert_lines：插到命中行之前。replace_lines：单独使用即替换命中行本身，不可与start、end同用。命中多行时须用anchor指定。'],
+                                        'after'       => ['type' => 'string', 'description' => '按单行子串定位，不分大小写。insert_lines：插到命中行之后。replace_lines与before同用：只替换两命中行之间的行，before在前、after在后，中间须至少有一行。'],
+                                        'anchor'      => ['type' => 'string', 'enum' => ['first', 'last'], 'description' => '锚点命中多行时取首处或末处；不传则要求命中唯一。双锚点时after只在before命中行之后查找。'],
                                     ],
-                                    'required'             => ['op', 'new']
+                                    'required'   => ['op', 'new']
                                 ]
                             ],
-                            'verify'    => ['type' => 'boolean', 'default' => true, 'description' => 'true提交前回读校验UTF-8与行尾；write_base64不校验。']
+                            'verify'    => ['type' => 'boolean', 'default' => true, 'description' => '默认true：提交前逐行回读校验编码为UTF-8、行尾为LF或CRLF；write_base64不校验。'],
                         ],
                         'required'   => ['file_path', 'edits']
                     ]

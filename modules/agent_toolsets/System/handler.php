@@ -32,8 +32,6 @@ class handler extends Factory
 
     const UTF16_BOMS = ['UTF-16LE' => "\xFF\xFE", 'UTF-16BE' => "\xFE\xFF"]; // 带BOM的UTF-16按文本读写
 
-    const EDIT_OPS = ['write', 'write_base64', 'replace', 'insert_lines', 'replace_lines'];
-
     const EDIT_FIELDS = [
         'write'         => ['op', 'new', 'append'],
         'write_base64'  => ['op', 'new', 'append'],
@@ -55,7 +53,7 @@ class handler extends Factory
         if ('' !== $payload_data['startup_tasks']) {
             $agent_core->memory->addTask(
                 $payload_data['session_id'],
-                $payload_data['startup_tasks'],
+                '[单次启动任务] ' . $payload_data['startup_tasks'],
                 date('Y-m-d H:i:s', time() + 10)
             );
         }
@@ -239,7 +237,7 @@ class handler extends Factory
         $result += ['file_path' => $file_path];
         $result += ('text' === ($result['file_type'] ?? '')) ? $this->textMetaFromProfile($encoding, $line_ending, $bom) : [];
 
-        unset($payload_data, $agent_core, $file_path, $handle, $sample, $head, $type, $utf16, $range, $opt, $error, $encoding, $eol, $line_ending, $bom, $stream);
+        unset($payload_data, $agent_core, $file_path, $handle, $sample, $head, $utf16, $type, $range, $opt, $error, $encoding, $eol, $line_ending, $bom, $stream);
         return $result;
     }
 
@@ -263,6 +261,10 @@ class handler extends Factory
                 return ['status' => 'error', 'error' => $error];
             }
 
+            if (array_key_exists('verify', $payload_data) && null === $payload_data['verify']) {
+                return ['status' => 'error', 'error' => 'verify须为布尔值'];
+            }
+
             [$verify, $error] = $this->boolField($payload_data['verify'] ?? true, 'verify');
 
             if ('' !== $error) {
@@ -282,6 +284,18 @@ class handler extends Factory
 
             if (!$exists && !in_array($edits[0]['op'], ['write', 'write_base64'], true)) {
                 return ['status' => 'error', 'error' => '文件不存在，首项须为write或write_base64：' . $file_path];
+            }
+
+            foreach ($edits as $index => $edit) {
+                if (!in_array($edit['op'], ['write', 'write_base64'], true) || isset($edit['append'])) {
+                    continue;
+                }
+
+                if ($exists || $index > 0) {
+                    return ['status' => 'error', 'error' => '第' . ($index + 1) . '项' . $edit['op'] . '须明确给出append：true追加，false覆写'];
+                }
+
+                $edits[$index]['append'] = false;
             }
 
             $file_dir = dirname($file_path);
@@ -305,31 +319,22 @@ class handler extends Factory
                 $caveats[] = '文件只读，已替换，权限位保留';
             }
 
-            $encoding = $exists ? $this->detectEncoding($file_path) : 'UTF-8';
-            $bom      = '';
-            $results  = [];
-            $inferred = [];
-            $total    = 0;
+            $binary_only = 'write_base64' === $edits[0]['op'];
+            $encoding    = $exists && !$binary_only ? $this->detectEncoding($file_path) : 'UTF-8';
+            $bom         = '';
+            $results     = [];
+            $total       = 0;
 
-            if ('UNKNOWN' !== $encoding && [] !== array_filter($edits, static fn(array $e): bool => 'write_base64' === ($e['op'] ?? ''))) {
-                $encoding = 'UTF-8';
-            }
-
-            $byte_edit = 'UNKNOWN' === $encoding;
-
-            if ($byte_edit) {
-                $blocker = $this->byteEditBlocker($edits);
-
-                if ('' !== $blocker) {
-                    return ['status' => 'error', 'error' => '无法判定文件编码，' . $blocker . '，目标文件未改：' . $file_path];
+            if ('UNKNOWN' === $encoding) {
+                if ('write' !== $edits[0]['op'] || $edits[0]['append']) {
+                    return ['status' => 'error', 'error' => '源文件编码未知，无法安全追加或局部编辑，请先确认编码'];
                 }
 
-                $caveats[] = 'encoding=UNKNOWN，本次按字节编辑';
-
-                unset($blocker);
+                $encoding  = 'UTF-8';
+                $caveats[] = '原编码未知，已按明确的覆写指令写入UTF-8';
             }
 
-            if (!$byte_edit && 'UTF-8' !== $encoding && '' !== $source) {
+            if ('UTF-8' !== $encoding && '' !== $source) {
                 [$utf8, $bom, $error] = $this->utf8Snapshot($source, $encoding);
 
                 if ('' !== $error) {
@@ -353,8 +358,6 @@ class handler extends Factory
                 unset($utf8, $temp_path);
             }
 
-            $binary_only = [] !== $edits;
-
             foreach ($edits as $index => $edit) {
                 $temp_path = $this->addTemp($file_dir, $temps, $temp_error);
 
@@ -362,29 +365,21 @@ class handler extends Factory
                     return ['status' => 'error', 'error' => '无法创建临时文件：' . $file_dir . ('' !== $temp_error ? '（' . $temp_error . '）' : '')];
                 }
 
-                [$result, $total, $error] = $this->applyEdit($source, $edit, $temp_path, $verify, $byte_edit);
+                [$result, $total, $error] = $this->applyEdit($source, $edit, $temp_path, $verify);
 
                 if ('' !== $error) {
                     return ['status' => 'error', 'error' => '第' . ($index + 1) . '项' . $edit['op'] . '：' . $error . '，目标文件未改'];
-                }
-
-                if (!empty($edit['op_inferred'])) {
-                    $inferred[] = '第' . ($index + 1) . '项未传op，按字段推断为' . $edit['op'];
                 }
 
                 if (0 < $index && in_array($edit['op'], ['insert_lines', 'replace_lines'], true)) {
                     $result['line_basis'] = 'after edit ' . $index;
                 }
 
-                if ('write_base64' !== $edit['op']) {
-                    $binary_only = false;
-                }
-
                 $results[] = $result;
                 $source    = $temp_path;
             }
 
-            if (!$byte_edit && 'UTF-8' !== $encoding && '' !== $source) {
+            if ('UTF-8' !== $encoding && '' !== $source) {
                 try {
                     $utf8_body = file_get_contents($source);
                 } catch (\Throwable) {
@@ -393,7 +388,7 @@ class handler extends Factory
 
                 $packed = false === $utf8_body ? false : mb_convert_encoding($utf8_body, $encoding, 'UTF-8');
 
-                if (false === $packed || '' === $packed && '' !== (string)$utf8_body) {
+                if (false === $packed || mb_convert_encoding($packed, 'UTF-8', $encoding) !== $utf8_body) {
                     return ['status' => 'error', 'error' => '编辑结果转回 ' . $encoding . ' 失败，目标文件未改：' . $file_path];
                 }
 
@@ -419,6 +414,12 @@ class handler extends Factory
 
             $bytes_written = $this->fileSize($source);
             $this->applyFilePerms($source, $file_perms);
+
+            clearstatcache(true, $file_path);
+
+            if (!$exists && (file_exists($file_path) || is_link($file_path))) {
+                return ['status' => 'error', 'error' => '编辑期间目标已出现，未提交，请重新读取后再编辑'];
+            }
 
             if (false === $bytes_written || !$this->renameFile($source, $file_path, $rename_error)) {
                 return ['status' => 'error', 'error' => '无法提交编辑，目标文件未改：' . $file_path . ('' !== $rename_error ? '（' . $rename_error . '）' : '')];
@@ -447,13 +448,11 @@ class handler extends Factory
                 ];
             }
 
-            $notes = array_merge($inferred, $caveats);
-
-            if ([] !== $notes) {
-                $result['message'] = implode('；', $notes);
+            if ([] !== $caveats) {
+                $result['message'] = implode('；', $caveats);
             }
 
-            unset($payload_data, $agent_core, $caveats, $temp_error, $rename_error, $edits, $error, $verify, $file_path, $exists, $file_dir, $file_perms, $unreadable, $readonly, $source, $encoding, $bom, $results, $inferred, $total, $byte_edit, $write_error, $binary_only, $index, $edit, $bytes_written, $notes);
+            unset($payload_data, $agent_core, $caveats, $temp_error, $rename_error, $edits, $error, $verify, $file_path, $exists, $index, $edit, $file_dir, $file_perms, $unreadable, $readonly, $source, $binary_only, $encoding, $bom, $results, $total, $write_error, $bytes_written);
             return $result;
         } catch (\Throwable $throwable) {
             return ['status' => 'error', 'error' => '文件编辑失败：' . $throwable->getMessage()];
@@ -467,7 +466,7 @@ class handler extends Factory
                 }
             }
 
-            unset($temps, $temp_path, $throwable);
+            unset($temps, $temp_path);
         }
     }
 
@@ -499,7 +498,7 @@ class handler extends Factory
             fclose($handle);
         }
 
-        unset($path, $handle, $bytes);
+        unset($path, $bytes, $handle);
         return false === $sample ? '' : $sample;
     }
 
@@ -561,7 +560,7 @@ class handler extends Factory
             $line = $body . "\n";
         }
 
-        unset($handle, $tolerant, $raw, $bytes, $line_length, $ending_length, $detected, $converted, $encoding, $body);
+        unset($handle, $tolerant, $raw, $encoding, $bytes, $line_length, $ending_length, $converted, $detected, $body);
         return ['line' => $line, 'error' => ''];
     }
 
@@ -913,7 +912,7 @@ class handler extends Factory
             ''
         ];
 
-        unset($payload_data, $type, $patterns, $regexes, $max_matches, $line_numbers, $context, $range, $error);
+        unset($payload_data, $type, $patterns, $regexes, $error, $max_matches, $line_numbers, $range, $context);
         return $result;
     }
 
@@ -980,7 +979,7 @@ class handler extends Factory
 
         $result = [array_keys($patterns), $regexes, ''];
 
-        unset($pattern_in, $regex, $term, $patterns, $expr, $compiled, $reason, $regexes);
+        unset($pattern_in, $regex, $patterns, $regexes, $reason, $term, $expr, $compiled, $error);
         return $result;
     }
 
@@ -1063,6 +1062,10 @@ class handler extends Factory
                 return [[], '第' . ($index + 1) . '项：' . $error];
             }
 
+            if ($index > 0 && ('write_base64' === $item['op']) !== ('write_base64' === $normalized[0]['op'])) {
+                return [[], '第' . ($index + 1) . '项：write_base64不能与文本编辑混用，请分开提交'];
+            }
+
             $normalized[] = $item;
         }
 
@@ -1084,37 +1087,39 @@ class handler extends Factory
         $op = $edit['op'] ?? null;
 
         if (null === $op) {
-            [$op, $error] = $this->inferOp($edit);
-
-            if ('' !== $error) {
-                return [[], $error];
-            }
-
-            $edit['op']          = $op;
-            $edit['op_inferred'] = true;
+            return [[], '缺少op，请明确指定编辑操作'];
         }
 
-        if (!is_string($op) || !in_array($op, self::EDIT_OPS, true)) {
+        if (!is_string($op) || !isset(self::EDIT_FIELDS[$op])) {
             return [[], (is_string($op)
                     ? 'op参数错误：' . json_encode($op, JSON_FORMAT)
-                    : 'op须为字符串' . $this->showValue($op)) . '，仅支持：' . implode('/', self::EDIT_OPS)];
+                    : 'op须为字符串' . $this->showValue($op)) . '，仅支持：' . implode('/', array_keys(self::EDIT_FIELDS))];
         }
 
-        $unknown = array_values(array_diff(array_keys($edit), [...self::EDIT_FIELDS[$op], 'op_inferred']));
+        $allowed = array_flip(self::EDIT_FIELDS[$op]);
+        foreach (array_diff_key($edit, $allowed) as $field => $value) {
+            if (null === $value || '' === $value || 'meta' === $field) {
+                continue;
+            }
 
-        if ([] !== $unknown) {
-            return [[], '未知参数' . implode('/', $unknown) . '，' . $op . '仅支持：' . implode('/', self::EDIT_FIELDS[$op])];
+            return [[], $op . '不接受字段 ' . $field . '，请仅使用：' . implode('、', self::EDIT_FIELDS[$op])];
         }
 
-        $result = match ($op) {
+        $edit = array_intersect_key($edit, $allowed);
+
+        foreach ($edit as $field => $value) {
+            if (null === $value) {
+                return [[], $field . '不能为null；可选字段不用时请省略'];
+            }
+        }
+
+        unset($allowed, $field, $value);
+        return match ($op) {
             'write', 'write_base64' => $this->normalizeWriteEdit($edit),
             'replace' => $this->normalizeReplaceEdit($edit),
             'insert_lines' => $this->normalizeInsertEdit($edit),
             'replace_lines' => $this->normalizeReplaceLinesEdit($edit),
         };
-
-        unset($edit, $op, $error, $unknown);
-        return $result;
     }
 
     /**
@@ -1138,12 +1143,15 @@ class handler extends Factory
             $edit['new'] = $new;
         }
 
-        [$append, $error] = $this->boolField($edit['append'] ?? null, 'append');
-        $edit['append'] = $append;
+        if (!isset($edit['append'])) {
+            return [$edit, ''];
+        }
+
+        [$edit['append'], $error] = $this->boolField($edit['append'], 'append');
 
         $result = [$edit, $error];
 
-        unset($edit, $new, $append, $error);
+        unset($edit, $new);
         return $result;
     }
 
@@ -1172,24 +1180,27 @@ class handler extends Factory
 
         [$count, $error] = $this->intField($edit['count'] ?? null, 'count');
 
-        if ('' === $error && null !== $count && 1 > $count) {
-            $error = 'count须大于0；不限处数请省略count';
-        }
-
-        [$regex, $error2] = $this->boolField($edit['regex'] ?? null, 'regex');
-        $error = '' !== $error ? $error : $error2;
-
         if ('' !== $error) {
             return [$edit, $error];
         }
 
-        [$ignore_case, $error2] = $this->boolField($edit['ignore_case'] ?? null, 'ignore_case');
-        $error = '' !== $error2 ? $error2 : $error;
-        [$start, $error2] = $this->lineField($edit['start'] ?? null, 'start');
-        $error = '' !== $error2 ? $error2 : $error;
-        [$end, $error2] = $this->lineField($edit['end'] ?? null, 'end');
-        $error = '' !== $error2 ? $error2 : $error;
+        if (null !== $count && $count < 1) {
+            return [$edit, 'count须大于0；不限处数请省略count'];
+        }
 
+        foreach (['regex', 'ignore_case'] as $field) {
+            [$edit[$field], $error] = $this->boolField($edit[$field] ?? null, $field);
+            if ('' !== $error) {
+                return [$edit, $error];
+            }
+        }
+
+        [$start, $error] = $this->lineField($edit['start'] ?? null, 'start');
+        if ('' !== $error) {
+            return [$edit, $error];
+        }
+
+        [$end, $error] = $this->lineField($edit['end'] ?? null, 'end');
         if ('' !== $error) {
             return [$edit, $error];
         }
@@ -1202,15 +1213,13 @@ class handler extends Factory
             return [$edit, 'end=' . $end . '不能小于start=' . $start];
         }
 
-        $edit['old']         = $old;
-        $edit['new']         = $new;
-        $edit['count']       = $count ?? 0;
-        $edit['regex']       = $regex;
-        $edit['ignore_case'] = $ignore_case;
-        $edit['start']       = $start;
-        $edit['end']         = $end;
+        $edit['old']   = $old;
+        $edit['new']   = $new;
+        $edit['count'] = $count ?? 0;
+        $edit['start'] = $start;
+        $edit['end']   = $end ?? $start;
 
-        unset($old, $error, $new, $count, $regex, $error2, $ignore_case, $start, $end);
+        unset($old, $error, $new, $count, $field, $start, $end);
         return [$edit, ''];
     }
 
@@ -1225,6 +1234,10 @@ class handler extends Factory
 
         if ('' !== $error) {
             return [$edit, $error];
+        }
+
+        if ('' === $new) {
+            return [$edit, 'insert_lines的new不能为空；插入空行请传换行符'];
         }
 
         [$line, $error] = $this->lineField($edit['line'] ?? null, 'line');
@@ -1310,20 +1323,12 @@ class handler extends Factory
             return [$edit, $error];
         }
 
-        if (null !== $start && null !== $before) {
-            return [$edit, 'start与before冲突：before已确定起始行'];
-        }
-
-        if (null !== $end && null !== $after) {
-            return [$edit, 'end与after冲突：after已确定结束行'];
-        }
-
-        if (null === $start && null === $before && null === $after) {
-            return [$edit, 'replace_lines需要start或before或after'];
-        }
-
-        if (null === $start && null !== $end && null === $before && null === $after) {
-            return [$edit, '只给end时须同时给start'];
+        if (null !== $before || null !== $after) {
+            if (null !== $start || null !== $end) {
+                return [$edit, 'replace_lines不能混用行号（start/end）与锚点（before/after）'];
+            }
+        } elseif (null === $start) {
+            return [$edit, null === $end ? 'replace_lines需要start或before或after' : '只给end时须同时给start'];
         }
 
         if (null !== $start && null !== $end && 0 < $start && 0 < $end && $end < $start) {
@@ -1432,6 +1437,13 @@ class handler extends Factory
             return [[], $error];
         }
 
+        if (null !== $edit['start'] && $to > $from && "\n" === $body[$to - 1]) {
+            --$to;
+            if ($to > $from && "\r" === $body[$to - 1]) {
+                --$to;
+            }
+        }
+
         $template = $this->matchEol($edit['new'], $this->resolveEol($edit['new'], $eol));
         $refs     = $edit['regex'] && (str_contains($template, '$') || str_contains($template, '\\'));
 
@@ -1474,10 +1486,6 @@ class handler extends Factory
         if (0 < $edit['count'] && $edit['count'] !== $found) {
             return [[], '替换命中' . $found . '处（行' . $this->listLines($lines) . '），与count='
                 . $edit['count'] . '不符；请缩小start/end或按实际处数改count'];
-        }
-
-        if (0 < $edit['count']) {
-            $matches = array_slice($matches, 0, $edit['count']);
         }
 
         $cursor  = $from;
@@ -1574,9 +1582,8 @@ class handler extends Factory
 
             $written = $this->writeSpliced($handle, substr($content, 0, $cut), $block, substr($content, $cut));
         } else {
-            $separator = '' !== $block && '' !== $content && !str_ends_with($content, "\n") ? $eol : '';
-
-            $written = $this->writeSpliced($handle, $content, $separator . $block, '');
+            $separator = '' !== $block && $total > 0 && !str_ends_with($content, "\n") ? $block_eol : '';
+            $written   = $this->writeSpliced($handle, $content, $separator . $block, '');
         }
 
         $result = $written
@@ -2232,15 +2239,51 @@ class handler extends Factory
     }
 
     /**
+     * @param string $temp_path
+     * @param string $data
+     *
+     * @return string
+     */
+    private function writeTemp(string $temp_path, string $data): string
+    {
+        try {
+            $handle = fopen($temp_path, 'wb');
+        } catch (\Throwable) {
+            $handle = false;
+        }
+
+        if (false === $handle) {
+            return '无法写入临时文件：' . $temp_path;
+        }
+
+        $error = '';
+
+        try {
+            $written = $this->writeAll($handle, $data);
+
+            if (false === $written) {
+                throw new \RuntimeException('文件写入时发生错误');
+            }
+        } catch (\Throwable $throwable) {
+            $error = '临时文件"' . $temp_path . '"写入失败：' . $throwable->getMessage();
+            unset($throwable);
+        }
+
+        fclose($handle);
+
+        unset($temp_path, $data, $handle, $written);
+        return $error;
+    }
+
+    /**
      * @param string $source
      * @param array  $edit
      * @param string $temp_path
      * @param bool   $verify
-     * @param bool   $byte_edit
      *
      * @return array
      */
-    private function applyEdit(string $source, array $edit, string $temp_path, bool $verify, bool $byte_edit = false): array
+    private function applyEdit(string $source, array $edit, string $temp_path, bool $verify): array
     {
         try {
             $handle = fopen($temp_path, 'wb');
@@ -2268,7 +2311,7 @@ class handler extends Factory
             return [[], 0, $error];
         }
 
-        [$total, $error] = ('write_base64' !== $edit['op'] && $verify && !$byte_edit)
+        [$total, $error] = ('write_base64' !== $edit['op'] && $verify)
             ? $this->checkFileLines($temp_path)
             : $this->countFileLines($temp_path);
 
@@ -2278,7 +2321,7 @@ class handler extends Factory
 
         $result = [$result, $total, ''];
 
-        unset($source, $edit, $temp_path, $verify, $byte_edit, $handle, $error, $total);
+        unset($source, $edit, $temp_path, $verify, $handle, $error, $total);
         return $result;
     }
 
@@ -2294,6 +2337,8 @@ class handler extends Factory
             chmod($temp_path, false === $file_perms ? 0600 : $file_perms & 07777);
         } catch (\Throwable) {
         }
+
+        unset($temp_path, $file_perms);
     }
 
     /**
@@ -2337,42 +2382,6 @@ class handler extends Factory
 
         unset($handle, $prefix, $block, $suffix);
         return $result;
-    }
-
-    /**
-     * @param string $temp_path
-     * @param string $data
-     *
-     * @return string
-     */
-    private function writeTemp(string $temp_path, string $data): string
-    {
-        try {
-            $handle = fopen($temp_path, 'wb');
-        } catch (\Throwable) {
-            $handle = false;
-        }
-
-        if (false === $handle) {
-            return '无法写入临时文件：' . $temp_path;
-        }
-
-        $error = '';
-
-        try {
-            $written = $this->writeAll($handle, $data);
-
-            if (false === $written) {
-                throw new \RuntimeException('文件写入时发生错误');
-            }
-        } catch (\Throwable $throwable) {
-            $error = '临时文件"' . $temp_path . '"写入失败：' . $throwable->getMessage();
-        }
-
-        fclose($handle);
-
-        unset($temp_path, $data, $handle, $written);
-        return $error;
     }
 
     /**
@@ -2474,7 +2483,7 @@ class handler extends Factory
                 $content,
                 $index,
                 $edit['after'],
-                '' !== $edit['anchor'] ? $edit['anchor'] : 'first',
+                $edit['anchor'],
                 null === $marker ? 1 : $marker + 1
             );
 
@@ -2513,7 +2522,7 @@ class handler extends Factory
         }
 
         if ($end > $total) {
-            $end = $total;
+            return [0, 0, 'end=' . $end . '超出总行数' . $total];
         }
 
         unset($content, $index, $edit, $total, $marker, $error, $hit);
@@ -2717,6 +2726,11 @@ class handler extends Factory
                 return [$line, ''];
             }
 
+            if ('last' === $pick) {
+                $hits[0] = $line;
+                continue;
+            }
+
             $hits[] = $line;
 
             if (20 <= count($hits)) {
@@ -2782,41 +2796,6 @@ class handler extends Factory
         $result = mb_strwidth($text, 'UTF-8') <= $limit ? $text : mb_substr($text, 0, $limit, 'UTF-8') . '…';
 
         unset($text, $limit);
-        return $result;
-    }
-
-    /**
-     * @param array $edit
-     *
-     * @return string[]
-     */
-    private function inferOp(array $edit): array
-    {
-        $filled = fn(mixed $value): bool => null !== $value && '' !== $value;
-
-        if ($filled($edit['old'] ?? null)) {
-            return ['replace', ''];
-        }
-
-        if ($filled($edit['line'] ?? null)) {
-            return ['insert_lines', ''];
-        }
-
-        if ($filled($edit['start'] ?? null) || $filled($edit['end'] ?? null)) {
-            return ['replace_lines', ''];
-        }
-
-        if (true === ($edit['append'] ?? null)) {
-            return ['write', ''];
-        }
-
-        $result = ['', '缺少op参数：' . (
-            $filled($edit['before'] ?? null) || $filled($edit['after'] ?? null)
-                ? '仅给before或after无法区分insert_lines与replace_lines'
-                : '仅给new无法确认是否要覆写全文'
-            ) . '，请补op（' . implode('/', self::EDIT_OPS) . '）'];
-
-        unset($edit, $filled);
         return $result;
     }
 
@@ -2906,7 +2885,7 @@ class handler extends Factory
             return [[], '正则命中均为空串，无法替换；请检查表达式'];
         }
 
-        unset($region, $edit, $want_groups, $needle, $offset, $position, $pattern, $flags, $found, $sets, $throwable, $taken_to, $hits, $hit, $pair, $text);
+        unset($region, $edit, $want_groups, $needle, $offset, $position, $pattern, $flags, $found, $sets, $taken_to, $hits, $hit, $pair, $text);
         return [$matches, ''];
     }
 
@@ -3104,6 +3083,7 @@ class handler extends Factory
      */
     private function regionOffsets(array $index, int $length, ?int $start, ?int $end): array
     {
+        $bom   = $index[0] ?? 0;
         $total = count($index);
         $from  = 0;
         $to    = $length;
@@ -3119,7 +3099,7 @@ class handler extends Factory
                 return [0, 0, 'start=' . $start . '超出总行数' . $total];
             }
 
-            $from = $index[$line - 1];
+            $from = $index[$line - 1] - $bom;
         }
 
         if (null !== $end) {
@@ -3133,42 +3113,15 @@ class handler extends Factory
                 return [0, 0, 'end=' . $end . '超出总行数' . $total];
             }
 
-            $to = $line < $total ? $index[$line] : $length;
+            $to = $line < $total ? $index[$line] - $bom : $length;
         }
 
-        if ($to < $from) {
+        if (null !== $start && $to <= $from) {
             return [0, 0, 'end行在start行之前，区间内无行'];
         }
 
-        unset($index, $length, $start, $end, $total, $line, $error);
+        unset($index, $length, $start, $end, $bom, $total, $line, $error);
         return [$from, $to, ''];
-    }
-
-    /**
-     * @param array $edits
-     *
-     * @return string
-     */
-    private function byteEditBlocker(array $edits): string
-    {
-        foreach ($edits as $index => $edit) {
-            if (in_array($edit['op'], ['write', 'write_base64'], true)) {
-                continue;
-            }
-
-            foreach (['new', 'old'] as $field) {
-                if (!isset($edit[$field]) || !is_string($edit[$field]) || '' === $edit[$field]) {
-                    continue;
-                }
-
-                if (!mb_check_encoding($edit[$field], 'ASCII')) {
-                    return '第' . ($index + 1) . '项' . $edit['op'] . '的' . $field . '含非ASCII字符，按字节编辑无法转码；请先转为UTF-8，或改用write覆写';
-                }
-            }
-        }
-
-        unset($edits, $index, $edit, $field);
-        return '';
     }
 
     /**

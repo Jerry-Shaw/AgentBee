@@ -2,22 +2,26 @@
 name: SkillCreator
 author: 秋水之冰
 version: 5.0.0
-description: 以"一次调用交付可决策结果"为原则，将业务目标整理为可执行、可验证的技能或内部工具，支持创建、检查、修正和优化，也可将外部技能适配并安装到蜂小秘。
+description: 技能开发规范 - 以"一次调用交付可决策结果"为原则，将业务目标整理为可执行、可验证的技能或内部工具，支持创建、检查、修正和优化，也可将外部技能适配并安装到蜂小秘。
 triggers:
+  - 技能开发
   - 创建技能
   - 安装技能
   - 检查技能
   - 修正技能
   - 优化技能
   - 开发者模式
+  - 技能开发规范
   - 编写 SKILL.md
   - 创建工具模块
   - 检查工具模块
   - 优化工具模块
+  - skill development
   - create skill
   - install skill
   - developer mode
   - create tool module
+  - skill development guidelines
   - optimize SKILL.md
 ---
 

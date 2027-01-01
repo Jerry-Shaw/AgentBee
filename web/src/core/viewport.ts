@@ -27,13 +27,39 @@ export function installViewportSync(options: ViewportSyncOptions = {}): () => vo
   let lastHeight = -1;
   let lastOffset = -1;
 
+  // WebKit 有时只在键盘动画结束时发送 resize。只在聊天框开合的一小段时间内逐帧取样。
+  let trackUntil = 0;
+  let closedWidth = 0;
+  let closedHeight = 0;
+  let closedOffset = 0;
+  let keyboard: { width: number; closed: number; bottom: number } | undefined;
+  let stopPreview: (() => void) | undefined;
+
+  function stopMotion() {
+    stopPreview?.();
+    stopPreview = undefined;
+  }
+
   function updateViewport() {
-    frame = null;
     const viewport = window.visualViewport;
-    if (viewport && viewport.scale !== 1) return;
+    if (viewport && viewport.scale !== 1) {
+      stopMotion();
+      return;
+    }
     const height = Math.round(viewport?.height ?? window.innerHeight);
     const offsetTop = Math.max(0, Math.round(viewport?.offsetTop ?? 0));
     if (!Number.isFinite(height) || height <= 0 || !Number.isFinite(offsetTop)) return;
+    if (isIOS && viewport && closedWidth) {
+      const width = Math.round(viewport.width);
+      // 只在 WebKit 还没有给出任何新几何时预演；一旦有实测值，立刻以它为准。
+      if (width !== closedWidth || height !== lastHeight || offsetTop !== lastOffset) stopMotion();
+      if (width !== closedWidth) {
+        closedWidth = 0;
+        keyboard = undefined;
+      } else if (closedHeight - height > 100 && document.activeElement?.matches('textarea.chat-input')) {
+        keyboard = { width, closed: closedHeight, bottom: height + offsetTop };
+      }
+    }
     // Safari 在回弹、地址栏滚动时可能连续报告亚像素变化，避免反复使整棵树失效。
     if (height !== lastHeight) {
       lastHeight = height;
@@ -45,8 +71,73 @@ export function installViewportSync(options: ViewportSyncOptions = {}): () => vo
     }
   }
 
+  function tick() {
+    frame = null;
+    updateViewport();
+    if (performance.now() < trackUntil) scheduleUpdate();
+    else stopMotion();
+  }
+
   function scheduleUpdate() {
-    if (frame === null) frame = window.requestAnimationFrame(updateViewport);
+    if (frame === null) frame = window.requestAnimationFrame(tick);
+  }
+
+  function onFocusChange(event: FocusEvent) {
+    const input = event.target;
+    const shell = isIOS && input instanceof HTMLTextAreaElement && input.matches('.chat-input')
+      ? input.closest<HTMLElement>('.mobile-shell') : null;
+    const viewport = window.visualViewport;
+    if (!shell || !viewport) {
+      resync();
+      return;
+    }
+
+    const opening = event.type === 'focusin';
+    const width = Math.round(viewport.width);
+    stopMotion();
+    window.clearTimeout(settleTimer);
+    if (opening) {
+      closedWidth = width;
+      closedHeight = lastHeight;
+      closedOffset = lastOffset;
+    }
+    trackUntil = performance.now() + 600;
+    scheduleUpdate();
+    // 个别 WebKit 版本最终尺寸更新较晚且没有对应的 resize，补读不阻塞前面的帧。
+    settleTimer = window.setTimeout(scheduleUpdate, 950);
+    if (viewport.scale !== 1 || width !== closedWidth || closedHeight <= 0
+      || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    if (!opening && event.relatedTarget instanceof Element
+      && event.relatedTarget.matches('textarea, input, [contenteditable]')) return;
+
+    // 首次打开没有实测值时不猜键盘高度。再次打开只复用同一宽高下的测量。
+    const footer = shell.querySelector<HTMLElement>('.chat-composer');
+    if (!footer?.animate) return;
+    let raisedBottom = lastHeight + lastOffset;
+    if (opening) {
+      if (!keyboard || keyboard.width !== width || keyboard.closed !== closedHeight) return;
+      raisedBottom = keyboard.bottom;
+    }
+    const delta = raisedBottom - (closedHeight + closedOffset);
+    if (delta > -100 || Math.round(viewport.height) !== lastHeight) return;
+
+    // 仅平移输入栏，不让长消息列表随动画逐帧重排。收起时先一次性恢复外壳空间，
+    // 否则 overflow:hidden 会把正在下移的输入栏裁掉。
+    if (!opening) {
+      shell.style.setProperty('--app-height', `${closedHeight}px`);
+      shell.style.setProperty('--app-offset-top', `${closedOffset}px`);
+    }
+    const raised = `translate3d(0, ${delta}px, 0)`;
+    const animation = footer.animate({ transform: opening ? ['none', raised] : [raised, 'none'] }, {
+      duration: 220, easing: 'ease-out', fill: 'forwards',
+    });
+    stopPreview = () => {
+      animation.cancel();
+      if (!opening) {
+        shell.style.removeProperty('--app-height');
+        shell.style.removeProperty('--app-offset-top');
+      }
+    };
   }
 
   // 键盘动画结束、从相机切回时 WebKit 不总会派发最后一次 resize。
@@ -62,27 +153,28 @@ export function installViewportSync(options: ViewportSyncOptions = {}): () => vo
     scheduleUpdate();
   }
 
-  const releaseComposerGuard = isIOS ? guardComposerScroll(resync) : undefined;
+  const releaseComposerGuard = isIOS ? guardComposerScroll(scheduleUpdate) : undefined;
   updateViewport();
   window.addEventListener('resize', scheduleUpdate);
   window.addEventListener('pageshow', resync);
   window.addEventListener('focus', resync);
   document.addEventListener('visibilitychange', resync);
-  document.addEventListener('focusin', resync);
-  document.addEventListener('focusout', resync);
+  document.addEventListener('focusin', onFocusChange);
+  document.addEventListener('focusout', onFocusChange);
   window.visualViewport?.addEventListener('resize', scheduleUpdate);
   window.visualViewport?.addEventListener('scroll', onViewportScroll, { passive: true });
 
   return () => {
     releaseComposerGuard?.();
+    stopMotion();
     if (frame !== null) window.cancelAnimationFrame(frame);
     window.clearTimeout(settleTimer);
     window.removeEventListener('resize', scheduleUpdate);
     window.removeEventListener('pageshow', resync);
     window.removeEventListener('focus', resync);
     document.removeEventListener('visibilitychange', resync);
-    document.removeEventListener('focusin', resync);
-    document.removeEventListener('focusout', resync);
+    document.removeEventListener('focusin', onFocusChange);
+    document.removeEventListener('focusout', onFocusChange);
     window.visualViewport?.removeEventListener('resize', scheduleUpdate);
     window.visualViewport?.removeEventListener('scroll', onViewportScroll);
     style.removeProperty('--composer-focus-lift');
@@ -95,24 +187,27 @@ export function installViewportSync(options: ViewportSyncOptions = {}): () => vo
  * iOS 软键盘弹出时，即使根节点 overflow:hidden，WebKit 仍可把没有滚动目标的
  * 上滑手势交给页面，把整个聊天壳推到键盘上方。只在聊天框聚焦时拦截这种手势。
  */
-function guardComposerScroll(resync: () => void): () => void {
+function guardComposerScroll(scheduleUpdate: () => void): () => void {
   let shell: HTMLElement | null = null;
-  let gesture: { x: number; y: number; scrollers: HTMLElement[] } | null = null;
+  let gesture: { x: number; y: number; target: Element; scrollers?: HTMLElement[] } | null = null;
 
   function start(event: TouchEvent) {
     gesture = null;
     if (event.touches.length !== 1 || window.visualViewport?.scale !== 1) return;
     const target = event.target;
-    if (!(target instanceof HTMLElement)) return;
+    if (!(target instanceof Element)) return;
     const touch = event.touches[0];
-    // 只在手势开始时查找滚动容器；包括长草稿、附件栏、聊天记录和展开的日志。
+    gesture = { x: touch.clientX, y: touch.clientY, target };
+  }
+
+  // 点击输入框、键盘收起和横向滑动不必同步读取祖先布局。
+  function scrollParents(target: Element) {
     const scrollers: HTMLElement[] = [];
-    for (let node: HTMLElement | null = target; node && node !== shell; node = node.parentElement) {
-      if (node.scrollHeight > node.clientHeight && /^(auto|scroll)$/.test(getComputedStyle(node).overflowY)) {
-        scrollers.push(node);
-      }
+    for (let node: Element | null = target; node && node !== shell; node = node.parentElement) {
+      if (node instanceof HTMLElement && node.scrollHeight > node.clientHeight
+        && /^(auto|scroll)$/.test(getComputedStyle(node).overflowY)) scrollers.push(node);
     }
-    gesture = { x: touch.clientX, y: touch.clientY, scrollers };
+    return scrollers;
   }
 
   function move(event: TouchEvent) {
@@ -127,6 +222,7 @@ function guardComposerScroll(resync: () => void): () => void {
     const input = document.activeElement;
     if (input instanceof HTMLTextAreaElement && input.selectionStart !== input.selectionEnd) return;
     if (window.getSelection()?.isCollapsed === false) return;
+    gesture.scrollers ??= scrollParents(gesture.target);
     for (const node of gesture.scrollers) {
       if (node.scrollTop + node.clientHeight < node.scrollHeight - 1) return;
     }
@@ -134,7 +230,7 @@ function guardComposerScroll(resync: () => void): () => void {
   }
 
   function end() {
-    if (gesture) resync();
+    if (gesture?.scrollers) scheduleUpdate();
     gesture = null;
   }
 

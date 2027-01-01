@@ -21,7 +21,7 @@ export function AttachmentLightbox({
 
   useEffect(() => {
     if (!attachment) return;
-    closeRef.current?.focus();
+    closeRef.current?.focus({ preventScroll: true });
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.preventDefault();
@@ -41,7 +41,8 @@ export function AttachmentLightbox({
       role="dialog"
       aria-modal="true"
       aria-label={t.preview}
-      className="fixed inset-0 z-[150] grid place-items-center bg-black/80 p-4"
+      className="fixed inset-x-0 top-[var(--app-offset-top,0px)] z-[150] grid grid-cols-1 place-items-center bg-black/80 p-4"
+      style={{ height: 'var(--app-height, 100dvh)' }}
       onClick={onClose}
     >
       <button
@@ -49,20 +50,22 @@ export function AttachmentLightbox({
         type="button"
         onClick={onClose}
         aria-label={t.close}
-        className="absolute right-3 top-3 inline-flex size-11 items-center justify-center rounded-full bg-card/90 text-fg hover:bg-card"
+        className="absolute right-3 top-[max(12px,env(safe-area-inset-top))] z-10 inline-flex size-11 items-center justify-center rounded-full bg-card/90 text-fg hover:bg-card"
       >
         <X size={18} />
       </button>
       <figure
-        className="m-0 grid max-h-full max-w-full gap-2"
+        className="m-0 grid max-h-full min-w-0 max-w-full grid-cols-1 justify-items-center gap-2"
         onClick={(event) => event.stopPropagation()}
       >
         <img
           src={src}
           alt={attachment.name}
-          className="max-h-[80vh] max-w-[90vw] rounded-card object-contain"
+          decoding="async"
+          className="max-w-[90vw] rounded-card object-contain"
+          style={{ maxHeight: 'calc(var(--app-height, 100dvh) * 0.8)' }}
         />
-        <figcaption className="truncate text-center font-mono text-2xs text-fg-muted">
+        <figcaption className="max-w-full truncate text-center font-mono text-2xs text-fg-muted">
           {attachment.name}
         </figcaption>
       </figure>

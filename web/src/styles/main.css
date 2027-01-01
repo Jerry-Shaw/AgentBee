@@ -122,6 +122,47 @@ body {
   box-sizing: border-box;
 }
 
+/* 固定壳内只允许内容区滚动，避免 iOS 把边界手势传给根页面。 */
+@media (max-width: 820px) {
+  html, body, #app {
+    overflow: hidden;
+    overscroll-behavior: none;
+  }
+
+  .mobile-shell input:not([type='checkbox']):not([type='radio']),
+  .mobile-shell textarea {
+    font-size: max(16px, 1rem);
+  }
+
+  /* 键盘弹起后给消息区留出空间；长草稿改为输入框内滚动。 */
+  .mobile-shell .chat-input {
+    max-height: clamp(46px, calc(var(--app-height, 100dvh) * 0.25), 150px);
+  }
+
+  .mobile-shell .chat-attachments {
+    --chip-size: clamp(36px, calc(var(--app-height, 100dvh) * 0.13), 68px);
+  }
+
+  /* 仅视口确实被键盘占用时收紧底边；外接键盘仍保留 Home 指示条安全区。 */
+  .mobile-shell .chat-composer:focus-within {
+    --safe-bottom: max(8px, env(safe-area-inset-bottom));
+    --visible-inset: clamp(8px, var(--app-height, 100dvh) - 100dvh + var(--safe-bottom), var(--safe-bottom));
+    padding-bottom: calc(var(--visible-inset) + var(--composer-focus-lift, 0px));
+  }
+
+  .mobile-shell .chat-composer {
+    max-height: max(100px, calc(var(--app-height, 100dvh) - 120px));
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+  }
+}
+
+.chat-input {
+  field-sizing: content;
+  min-height: calc(1lh + 1.25rem);
+  overscroll-behavior-y: contain;
+}
+
 ::selection {
   background: color-mix(in srgb, var(--text) 22%, transparent);
 }

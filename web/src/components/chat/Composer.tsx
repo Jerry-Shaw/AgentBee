@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type KeyboardEvent } from 'react';
+import { memo, useEffect, useLayoutEffect, useRef, useState, type DragEvent, type KeyboardEvent } from 'react';
 import { ArrowUp, LoaderCircle, Paperclip, RotateCcw, Square, X } from 'lucide-react';
 import { useStore } from 'zustand';
 import { createStore } from 'zustand/vanilla';
@@ -11,6 +11,7 @@ import { useMobileLayout } from '../../lib/useMobileLayout';
 import { useLabels } from '../../lib/useLabels';
 import { AttachmentLightbox } from './AttachmentLightbox';
 import { ModelPicker } from './ModelPicker';
+import { makeThumbnail, readDataUrl } from './PhotoThumbnail';
 
 /**
  * 输入条。
@@ -21,8 +22,7 @@ import { ModelPicker } from './ModelPicker';
  * - 附件三种入口（选择 / 粘贴 / 拖拽）共用一条**串行**读取队列，保证顺序。
  * - 移动端安全区 + Android Chrome 的 `--composer-focus-lift`（由 core/viewport 维护）。
  *
- * 停止与发送是**两个按钮**：后台会话在生成时，「当前会话」仍然可以正常发送。
- * 判断依据是 `streamingSessionIds` 是否包含当前会话，而不是全局 `hasPendingTurns`。
+ * 停止与发送独立，后台会话生成时当前会话仍能正常输入、发送。
  */
 const COMPOSITION_ENTER_GUARD_MS = 100;
 const MAX_TEXTAREA_HEIGHT = 150;
@@ -37,19 +37,23 @@ const draftStore = createStore(() => ({
 }));
 let attachmentQueue = Promise.resolve();
 
-export function Composer() {
+export const Composer = memo(function Composer() {
   const t = useLabels();
-  const { agent, controller, sessions } = getAppStores();
+  const { agent, controller } = getAppStores();
 
   const canSend = useStore(agent.store, (state) => state.canSend);
   const reconnectPending = useStore(agent.store, (state) => state.reconnectPending);
-  const streamingSessionIds = useStore(agent.store, (state) => state.streamingSessionIds);
-  const activeSessionId = useStore(sessions.store, (state) => state.activeSessionId);
   const availableModels = useStore(controller.store, (state) => state.availableModels);
   const configSaving = useStore(controller.store, (state) => state.configSaving);
   const selectedModel = useModelName();
 
-  const { text, attachments, warnings, pending, pendingBatches } = useStore(draftStore);
+  // 浏览器持有编辑态和中文候选区。普通按键只更新草稿，按钮可用性改变才重渲染。
+  const initialText = useRef(draftStore.getState().text);
+  const hasText = useStore(draftStore, (draft) => Boolean(draft.text.trim()));
+  const attachments = useStore(draftStore, (draft) => draft.attachments);
+  const warnings = useStore(draftStore, (draft) => draft.warnings);
+  const pending = useStore(draftStore, (draft) => draft.pending);
+  const pendingBatches = useStore(draftStore, (draft) => draft.pendingBatches);
   const [composing, setComposing] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [preview, setPreview] = useState<ClientAttachment | null>(null);
@@ -69,11 +73,19 @@ export function Composer() {
     const element = footerRef.current;
     if (!element) return;
     const root = document.documentElement;
-    const update = () => root.style.setProperty('--composer-height', `${element.offsetHeight}px`);
-    update();
+    let last = -1;
+    const update = () => {
+      const height = element.offsetHeight;
+      if (height === last) return;
+      last = height;
+      root.style.setProperty('--composer-height', `${height}px`);
+    };
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(update);
-    observer?.observe(element);
-    window.addEventListener('resize', update);
+    if (observer) observer.observe(element, { box: 'border-box' });
+    else {
+      update();
+      window.addEventListener('resize', update);
+    }
     return () => {
       observer?.disconnect();
       window.removeEventListener('resize', update);
@@ -81,23 +93,56 @@ export function Composer() {
     };
   }, []);
 
-  /** 只有当前会话在生成时才需要停止按钮；后台会话在跑不影响这里发送。 */
-  const currentStreaming = Boolean(activeSessionId) && streamingSessionIds.includes(activeSessionId);
-
-  // 输入框高度：先归零再按 scrollHeight 撑开，最多 150px 后自己滚。
   useLayoutEffect(() => {
     const element = textareaRef.current;
     if (!element) return;
-    element.style.height = 'auto';
-    element.style.height = `${Math.min(MAX_TEXTAREA_HEIGHT, element.scrollHeight)}px`;
-  }, [text]);
+    // 不支持 field-sizing 的 WebKit 用离屏副本测量，不收缩正在输入的 textarea。
+    const mirror = window.CSS?.supports?.('field-sizing', 'content')
+      ? null : element.cloneNode(false) as HTMLTextAreaElement;
+    let frame = 0;
+    const resize = () => {
+      if (!mirror || frame) return;
+      frame = window.requestAnimationFrame(() => {
+        frame = 0;
+        mirror.value = element.value;
+        const height = `${Math.min(MAX_TEXTAREA_HEIGHT, mirror.scrollHeight)}px`;
+        if (element.style.height !== height) element.style.height = height;
+      });
+    };
+    if (mirror) {
+      mirror.tabIndex = -1;
+      mirror.readOnly = true;
+      mirror.placeholder = '';
+      mirror.setAttribute('aria-hidden', 'true');
+      mirror.style.cssText = 'position:absolute;top:0;left:0;height:0;min-height:0;visibility:hidden;overflow:hidden;pointer-events:none';
+      element.before(mirror);
+      resize();
+    }
+    const observer = mirror && typeof ResizeObserver !== 'undefined' ? new ResizeObserver(resize) : null;
+    if (mirror && observer) observer.observe(mirror);
+    else if (mirror) window.addEventListener('resize', resize);
+    const unsubscribe = draftStore.subscribe((draft, previous) => {
+      if (draft.text === previous.text) return;
+      // 仅程序化换行、带文件粘贴、发送成功清空等情况才需要写回 DOM。
+      if (element.value !== draft.text) element.value = draft.text;
+      resize();
+    });
+    return () => {
+      unsubscribe();
+      observer?.disconnect();
+      window.removeEventListener('resize', resize);
+      if (frame) window.cancelAnimationFrame(frame);
+      mirror?.remove();
+    };
+  }, []);
 
-  const canSubmit = !pending && pendingBatches === 0 && !composing
-    && (Boolean(text.trim()) || attachments.length > 0);
+  const canSubmit = !pending && pendingBatches === 0 && !composing && (hasText || attachments.length > 0);
 
   const submit = () => {
-    if (!canSubmit || draftStore.getState().pending) return;
-    const submittedText = text;
+    const draft = draftStore.getState();
+    if (composing || draft.pending || draft.pendingBatches) return;
+    const submittedText = draft.text;
+    const attachments = draft.attachments;
     const value = submittedText.trim();
     if (!value && !attachments.length) return;
     const submittedIds = new Set(attachments.map((attachment) => attachment.id));
@@ -130,12 +175,10 @@ export function Composer() {
       const element = event.currentTarget;
       const start = element.selectionStart;
       const end = element.selectionEnd;
+      const text = element.value;
       const next = `${text.slice(0, start)}\n${text.slice(end)}`;
       draftStore.setState({ text: next });
-      window.requestAnimationFrame(() => {
-        element.selectionStart = start + 1;
-        element.selectionEnd = start + 1;
-      });
+      element.setSelectionRange(start + 1, start + 1);
       return;
     }
     submit();
@@ -146,14 +189,16 @@ export function Composer() {
     draftStore.setState((draft) => ({ pendingBatches: draft.pendingBatches + 1 }));
     attachmentQueue = attachmentQueue.then(async () => {
       draftStore.setState({ warnings: [] });
-      const results = await Promise.allSettled(files.map(readAttachment));
-      const loaded: ClientAttachment[] = [];
       const failed: string[] = [];
-      results.forEach((result, index) => {
-        if (result.status === 'fulfilled') loaded.push(result.value);
-        else failed.push(formatLabel(t.fileReadFailed, { name: files[index].name }));
-      });
-      draftStore.setState((draft) => ({ attachments: [...draft.attachments, ...loaded], warnings: failed }));
+      for (const file of files) {
+        try {
+          const attachment = await readAttachment(file);
+          draftStore.setState((draft) => ({ attachments: [...draft.attachments, attachment] }));
+        } catch {
+          failed.push(formatLabel(t.fileReadFailed, { name: file.name }));
+        }
+      }
+      if (failed.length) draftStore.setState({ warnings: failed });
     }).catch(() => {
       draftStore.setState({ warnings: [t.fileReadFailed.replace('{name}', files.map((file) => file.name).join(', '))] });
     }).finally(() => {
@@ -179,9 +224,7 @@ export function Composer() {
       const start = element.selectionStart;
       const end = element.selectionEnd;
       draftStore.setState((draft) => ({ text: draft.text.slice(0, start) + pastedText + draft.text.slice(end) }));
-      window.requestAnimationFrame(() => {
-        element.setSelectionRange(start + pastedText.length, start + pastedText.length);
-      });
+      element.setSelectionRange(start + pastedText.length, start + pastedText.length);
     }
 
     const stamp = Date.now();
@@ -234,7 +277,7 @@ export function Composer() {
   };
 
   return (
-    <footer ref={footerRef} className="shrink-0 px-2 pb-[max(8px,env(safe-area-inset-bottom))] pt-1 focus-within:pb-[calc(max(8px,env(safe-area-inset-bottom))+var(--composer-focus-lift,0px))] max-[820px]:px-2">
+    <footer ref={footerRef} className="chat-composer shrink-0 px-2 pb-[max(8px,env(safe-area-inset-bottom))] pt-1 focus-within:pb-[calc(max(8px,env(safe-area-inset-bottom))+var(--composer-focus-lift,0px))] max-[820px]:px-2">
       <div
         onDragEnter={onDragEnter}
         onDragOver={onDragOver}
@@ -253,13 +296,13 @@ export function Composer() {
         ) : null}
 
         {warnings.length ? (
-          <ul className="grid gap-0.5 px-3 pt-2 text-3xs text-[var(--state-error)]" role="alert">
-            {warnings.map((warning) => <li key={warning}>{warning}</li>)}
+          <ul className="grid max-h-16 gap-0.5 overflow-y-auto break-all px-3 pt-2 text-3xs text-[var(--state-error)]" role="alert">
+            {warnings.map((warning, index) => <li key={index}>{warning}</li>)}
           </ul>
         ) : null}
 
         {attachments.length ? (
-          <div className="flex gap-2 overflow-x-auto px-3 pt-2 max-[820px]:flex-nowrap">
+          <div className="chat-attachments flex gap-2 overflow-x-auto overscroll-x-contain px-3 pt-2 max-[820px]:flex-nowrap">
             {attachments.map((attachment) => (
               <AttachmentChip
                 key={attachment.id}
@@ -278,7 +321,7 @@ export function Composer() {
 
         <textarea
           ref={textareaRef}
-          value={text}
+          defaultValue={initialText.current}
           onChange={(event) => draftStore.setState({ text: event.target.value })}
           onKeyDown={onKeyDown}
           onPaste={onPaste}
@@ -286,14 +329,16 @@ export function Composer() {
             setComposing(true);
             ignoreEnterUntilRef.current = 0;
           }}
-          onCompositionEnd={() => {
+          onCompositionEnd={(event) => {
+            draftStore.setState({ text: event.currentTarget.value });
             setComposing(false);
             ignoreEnterUntilRef.current = performance.now() + COMPOSITION_ENTER_GUARD_MS;
           }}
+          onBlur={() => setComposing(false)}
           rows={1}
           placeholder={t.composerPlaceholder}
           aria-label={t.composerPlaceholder}
-          className="block max-h-[150px] w-full resize-none overflow-y-auto bg-transparent px-3 py-2.5 text-md leading-relaxed text-fg outline-none focus-visible:[outline:none]! placeholder:text-fg-faint max-[820px]:text-lg"
+          className="chat-input block max-h-[150px] w-full resize-none overflow-y-auto bg-transparent px-3 py-2.5 text-md leading-relaxed text-fg outline-none focus-visible:[outline:none]! placeholder:text-fg-faint max-[820px]:text-lg"
         />
 
         <div className="flex items-center gap-1 px-2 pb-2">
@@ -375,7 +420,7 @@ export function Composer() {
       <AttachmentLightbox attachment={preview} onClose={() => setPreview(null)} />
     </footer>
   );
-}
+});
 
 /** 当前模型名从配置里取（`agent_llm.model_id`），与设置页共用同一份配置。 */
 function useModelName(): string {
@@ -403,19 +448,19 @@ function AttachmentChip({
 }) {
   const isImage = Boolean(attachment.base64) && attachment.type.startsWith('image/');
   const src = isImage
-    ? `data:${attachment.type || 'image/png'};base64,${attachment.base64}`
+    ? attachment.thumbnail || `data:${attachment.type};base64,${attachment.base64}`
     : '';
 
   if (isImage) {
     return (
-      <figure className="relative m-0 grid w-[68px] shrink-0 gap-1">
+      <figure className="relative m-0 grid w-[var(--chip-size,68px)] shrink-0 grid-cols-1 gap-1">
         <button
           type="button"
           onClick={onPreview}
-          className="size-[68px] overflow-hidden rounded-[10px] border border-line bg-card-muted"
+          className="size-[var(--chip-size,68px)] overflow-hidden rounded-[10px] border border-line bg-card-muted"
           title={attachment.name}
         >
-          <img src={src} alt={attachment.name} className="size-full object-cover" />
+          <img src={src} decoding="async" alt={attachment.name} className="size-full object-cover" />
         </button>
         <figcaption className="truncate text-3xs text-fg-faint" title={attachment.name}>
           {attachment.name}
@@ -451,25 +496,25 @@ function AttachmentChip({
 }
 
 async function readAttachment(file: File): Promise<ClientAttachment> {
+  // iOS 相机和部分 Android 文件提供器有时不给 MIME，用扩展名补齐常见照片类型。
+  const extension = file.name.match(/\.([a-z0-9]+)$/i)?.[1].toLowerCase() || '';
+  const photoTypes: Record<string, string> = {
+    jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp',
+    heic: 'image/heic', heif: 'image/heif', avif: 'image/avif',
+  };
+  const type = file.type && file.type !== 'application/octet-stream'
+    ? file.type : photoTypes[extension] || 'application/octet-stream';
+  const thumbnail = /^image\/(jpe?g|png|webp|heic|heif|avif)$/i.test(type)
+    ? await makeThumbnail(file) : '';
+  const dataUrl = await readDataUrl(file);
   return {
     id: makeAttachmentId(),
     name: file.name,
     size: file.size,
-    type: file.type || 'application/octet-stream',
-    base64: await readFileBase64(file),
+    type,
+    base64: dataUrl.slice(dataUrl.indexOf(',') + 1),
+    ...(thumbnail ? { thumbnail } : {}),
   };
-}
-
-function readFileBase64(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const result = String(reader.result || '');
-      resolve(result.includes(',') ? result.split(',')[1] : result);
-    };
-    reader.onerror = () => reject(reader.error);
-    reader.readAsDataURL(file);
-  });
 }
 
 function makeAttachmentId(): string {

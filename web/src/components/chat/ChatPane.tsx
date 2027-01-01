@@ -33,14 +33,25 @@ interface ChatItem {
   messages?: ChatMessageType[];
 }
 
+// 后端主动推送和换 ID 的工具续段不属于本地等待。历史合并也可能把已落库的
+// 思考、工具、图片扣光，留下仅带状态的 live-tail；必须在分组前去掉它。
+function visibleMessage(message: ChatMessageType): boolean {
+  if (message.role !== 'assistant' || message.isRemoteHistory || message.localRequest
+    || message.status === 'stopped' || message.status === 'error') return true;
+  return Boolean(message.content?.trim() || message.think?.trim() || message.toolEvents?.length
+    || message.images?.length || message.files?.length || message.attachments?.length
+    || message.statusMessage?.trim());
+}
+
 export function ChatPane() {
   const t = useLabels();
   const { sessions, controller, agent } = getAppStores();
 
-  const list = useStore(sessions.store, (state) => state.sessions);
   const activeSessionId = useStore(sessions.store, (state) => state.activeSessionId);
   /** 列表为空时也必须有东西可渲染：连接/错误日志落在 fallbackSession 里。 */
-  const fallbackSession = useStore(sessions.store, (state) => state.fallbackSession);
+  const activeSession = useStore(sessions.store, (state) => (
+    state.sessions.find((session) => session.id === state.activeSessionId) || state.fallbackSession
+  ));
   /** 固定在会话区顶部的本地系统事件（跨 fallbackSession 与真实会话保留）。 */
   const systemEvents = useStore(sessions.store, (state) => state.systemEvents);
   const memoryRecords = useStore(controller.store, (state) => state.memoryRecords);
@@ -64,31 +75,23 @@ export function ChatPane() {
   } | null>(null);
   const restorePendingRef = useRef(false);
   const lastScrollTopRef = useRef(0);
+  const contentRef = useRef<HTMLDivElement | null>(null);
   const touchStartYRef = useRef<number | null>(null);
   /** 同一会话的同一批历史只补拉一次。 */
   const lastFillKeyRef = useRef('');
   /** ResizeObserver 里读到的最新跟随状态（不想因为它重建 observer）。 */
   const autoScrollRef = useRef(shouldAutoScroll);
-  autoScrollRef.current = shouldAutoScroll;
-
-  const activeSession = list.find((session) => session.id === activeSessionId) || fallbackSession;
-
-  const localMain = useMemo(
-    () => (activeSession?.messages || []).filter((message) => message.isSubTalk !== 1),
-    [activeSession?.messages],
-  );
-
-  // 本地系统事件从对话流拆出，固定展示在会话区顶部，不参与分页、历史合并与「有新内容」提示。
   const conversationLocal = useMemo(
-    () => localMain.filter((message) => !(message.role === 'system' && !message.isRemoteHistory)),
-    [localMain],
+    () => (activeSession?.messages || []).filter((message) => message.isSubTalk !== 1
+      && !(message.role === 'system' && !message.isRemoteHistory) && visibleMessage(message)),
+    [activeSession?.messages],
   );
 
   const hasOlderLocal = conversationLocal.length > visibleCount;
 
   const items = useMemo<ChatItem[]>(() => {
     const slice = conversationLocal.slice(Math.max(0, conversationLocal.length - visibleCount));
-    const merged = mergeToolOnlyMessages(mergeLocalAndMemoryMessages(slice, memoryRecords));
+    const merged = mergeToolOnlyMessages(mergeLocalAndMemoryMessages(slice, memoryRecords).filter(visibleMessage));
     // 取代 Jerry (9dabf76) 的 tool-group key：该 key 仅在有工具时才生效，think 先到、工具后到时
     // key 会突变导致整条 ChatMessage 卸载重建并闪烁。改用合并层锚定的首条消息 id（renderKey）。
     const usedKeys = new Set<string>();
@@ -127,25 +130,34 @@ export function ChatPane() {
     ].join(':');
   }, [items]);
 
-  const scrollToBottom = useCallback(() => {
+  const pinToBottom = useCallback(() => {
     const element = containerRef.current;
-    if (!element) return;
-    element.scrollTop = element.scrollHeight;
-    lastScrollTopRef.current = element.scrollTop;
+    if (!element || !autoScrollRef.current || restorePendingRef.current) return;
+    const bottom = Math.max(0, element.scrollHeight - element.clientHeight);
+    if (Math.abs(bottom - element.scrollTop) > 1) element.scrollTop = bottom;
+    lastScrollTopRef.current = bottom;
+  }, []);
+
+  const scrollToBottom = useCallback(() => {
+    autoScrollRef.current = true;
     setShouldAutoScroll(true);
     setHasNewContent(false);
     anchorRef.current = null;
     restorePendingRef.current = false;
-  }, []);
+    pinToBottom();
+  }, [pinToBottom]);
 
   const captureAnchor = useCallback(() => {
     const element = containerRef.current;
     if (!element) return;
     const top = element.getBoundingClientRect().top;
-    const candidates = Array.from(element.querySelectorAll<HTMLElement>('[data-chat-anchor]'))
-      .filter((item) => item.getBoundingClientRect().bottom > top)
-      .slice(0, MAX_ANCHOR_CANDIDATES)
-      .map((item) => ({ element: item, offset: item.getBoundingClientRect().top - top }));
+    const candidates: Array<{ element: HTMLElement; offset: number }> = [];
+    for (const item of element.querySelectorAll<HTMLElement>('[data-chat-anchor]')) {
+      const rect = item.getBoundingClientRect();
+      if (rect.bottom <= top) continue;
+      candidates.push({ element: item, offset: rect.top - top });
+      if (candidates.length >= MAX_ANCHOR_CANDIDATES) break;
+    }
     anchorRef.current = {
       candidates,
       scrollHeight: element.scrollHeight,
@@ -153,29 +165,27 @@ export function ChatPane() {
     };
   }, []);
 
-  // 容器高度变了（移动端软键盘弹出、窗口缩放）但内容没变：仍然贴底的要重新贴底，
-  // 否则键盘弹起后最后一条消息会被顶出可视区。
-  useEffect(() => {
+  // 只在容器或内容尺寸真的改变时跟随；同一行的流式 token 不再强制布局。
+  useLayoutEffect(() => {
     const element = containerRef.current;
     if (!element || typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(() => {
-      if (!autoScrollRef.current) return;
-      element.scrollTop = element.scrollHeight;
-      lastScrollTopRef.current = element.scrollTop;
-    });
+    const observer = new ResizeObserver(pinToBottom);
     observer.observe(element);
+    if (contentRef.current) observer.observe(contentRef.current);
     return () => observer.disconnect();
-  }, []);
+  }, [pinToBottom]);
 
   // 切会话：重置分页与跟随状态。
-  useEffect(() => {
+  useLayoutEffect(() => {
+    autoScrollRef.current = true;
     setVisibleCount(INITIAL_VISIBLE_COUNT);
     setShouldAutoScroll(true);
     setHasNewContent(false);
     anchorRef.current = null;
     restorePendingRef.current = false;
     lastFillKeyRef.current = '';
-  }, [activeSessionId]);
+    pinToBottom();
+  }, [activeSessionId, pinToBottom]);
 
   const previousTail = useRef({ activeSessionId, streamSignature });
   // 离开底部本身不是新内容，只比较同一会话的末条变化。
@@ -186,11 +196,8 @@ export function ChatPane() {
       if (previous.activeSessionId === activeSessionId && previous.streamSignature !== streamSignature && streamSignature !== 'empty') setHasNewContent(true);
       return;
     }
-    const element = containerRef.current;
-    if (!element) return;
-    element.scrollTop = element.scrollHeight;
-    lastScrollTopRef.current = element.scrollTop;
-  }, [activeSessionId, streamSignature, shouldAutoScroll]);
+    if (typeof ResizeObserver === 'undefined') pinToBottom();
+  }, [activeSessionId, streamSignature, shouldAutoScroll, pinToBottom]);
 
   // 用户在网络等待期间仍可滚动。Zustand 同步通知时旧 DOM 还在，提交整批历史时再取锚点。
   useLayoutEffect(() => controller.store.subscribe((state, previous) => {
@@ -216,18 +223,26 @@ export function ChatPane() {
     lastScrollTopRef.current = element.scrollTop;
   }, [visibleCount, memoryRecords]);
 
-  const pauseFollowing = useCallback(() => setShouldAutoScroll(false), []);
+  const pauseFollowing = useCallback(() => {
+    if (!autoScrollRef.current) return;
+    autoScrollRef.current = false;
+    setShouldAutoScroll(false);
+  }, []);
 
   const maybeLoadOlder = useCallback((): boolean => {
+    if (restorePendingRef.current || memoryLoading || memoryReadMode) return false;
     if (hasOlderLocal) {
       captureAnchor();
       restorePendingRef.current = true;
       setVisibleCount((count) => count + HISTORY_PAGE_SIZE);
       return true;
     }
-    if (memoryHasMore && !memoryLoading && !memoryReadMode && !memoryError
+    if (memoryHasMore && !memoryError
       && canSend && activeSessionId && historyLoadedSessionId === activeSessionId) {
-      return controller.requestMemoryHistory();
+      const key = `${activeSessionId}:${visibleCount}:${memoryRecords.length}:${memoryRecords[0]?.create_id ?? 0}`;
+      if (lastFillKeyRef.current === key || !controller.requestMemoryHistory()) return false;
+      lastFillKeyRef.current = key;
+      return true;
     }
     return false;
   }, [
@@ -241,6 +256,8 @@ export function ChatPane() {
     memoryHasMore,
     memoryLoading,
     memoryReadMode,
+    memoryRecords,
+    visibleCount,
   ]);
 
   // 历史加载成功后，内容不足一屏或仍停在顶部预加载区时自动继续补拉，避免快速滚顶后卡死。
@@ -261,55 +278,30 @@ export function ChatPane() {
     }
     if (memoryLoading || memoryReadMode || memoryError || !canSend || !activeSessionId) return;
 
-    if (hasOlderLocal) {
-      captureAnchor();
-      restorePendingRef.current = true;
-      setVisibleCount((count) => count + HISTORY_PAGE_SIZE);
-      return;
-    }
-
-    if (!memoryHasMore || !memoryRecords.length) return;
-    const key = `${activeSessionId}:${visibleCount}:${memoryRecords.length}:${memoryRecords[0]?.create_id ?? 0}`;
-    if (lastFillKeyRef.current === key) return;
-    if (controller.requestMemoryHistory()) lastFillKeyRef.current = key;
-  }, [
-    activeSessionId,
-    canSend,
-    captureAnchor,
-    controller,
-    hasOlderLocal,
-    historyLoadedSessionId,
-    items,
-    memoryError,
-    memoryHasMore,
-    memoryLoading,
-    memoryReadMode,
-    memoryRecords,
-    shouldAutoScroll,
-    visibleCount,
-  ]);
+    if (hasOlderLocal || memoryRecords.length) maybeLoadOlder();
+  }, [activeSessionId, canSend, hasOlderLocal, historyLoadedSessionId, items.length,
+    maybeLoadOlder, memoryError, memoryLoading, memoryReadMode, memoryRecords, shouldAutoScroll]);
 
   const onScroll = useCallback(() => {
     const element = containerRef.current;
     if (!element) return;
     const previous = lastScrollTopRef.current;
-    lastScrollTopRef.current = element.scrollTop;
-
-    if (element.scrollTop < previous) {
+    // Safari 回弹会产生负值和超过最大值的 scrollTop，不能把回弹当作用户上滑。
+    const bottom = Math.max(0, element.scrollHeight - element.clientHeight);
+    const top = Math.max(0, Math.min(bottom, element.scrollTop));
+    lastScrollTopRef.current = top;
+    if (top < previous && bottom - top > 1) {
       pauseFollowing();
-    } else if (
-      element.scrollTop > previous
-      && element.scrollHeight - element.scrollTop - element.clientHeight < 8
-    ) {
+      if (top < LOAD_OLDER_THRESHOLD_PX) maybeLoadOlder();
+    } else if (top > previous && bottom - top < 8 && !autoScrollRef.current) {
+      autoScrollRef.current = true;
       setShouldAutoScroll(true);
       setHasNewContent(false);
     }
-
-    if (element.scrollTop >= LOAD_OLDER_THRESHOLD_PX) return;
-    maybeLoadOlder();
   }, [maybeLoadOlder, pauseFollowing]);
 
   const retryHistory = () => {
+    lastFillKeyRef.current = '';
     controller.retryMemoryHistory();
   };
 
@@ -363,7 +355,7 @@ export function ChatPane() {
         aria-label={t.conversation}
         onScroll={onScroll}
         onPointerDown={(event) => {
-          if (event.clientX >= event.currentTarget.getBoundingClientRect().right - 20) {
+          if (event.pointerType === 'mouse' && event.clientX >= event.currentTarget.getBoundingClientRect().right - 20) {
             pauseFollowing();
           }
         }}
@@ -377,12 +369,12 @@ export function ChatPane() {
           touchStartYRef.current = event.touches[0]?.clientY ?? null;
         }}
         onTouchMove={(event) => {
-          pauseFollowing();
           const startY = touchStartYRef.current;
           const currentY = event.touches[0]?.clientY;
-          if (startY !== null && currentY !== undefined && currentY - startY > 8
-            && event.currentTarget.scrollTop < LOAD_OLDER_THRESHOLD_PX) {
-            maybeLoadOlder();
+          // 只在明确往历史方向滑时打断跟随。分页交给 scroll，避免每个 touchmove 读布局。
+          if (startY !== null && currentY !== undefined && currentY - startY > 8) {
+            touchStartYRef.current = null;
+            pauseFollowing();
           }
         }}
         onKeyDown={(event) => {
@@ -391,9 +383,9 @@ export function ChatPane() {
             if (event.currentTarget.scrollTop < LOAD_OLDER_THRESHOLD_PX) maybeLoadOlder();
           }
         }}
-        className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain px-3 py-3 [scrollbar-gutter:stable] max-[820px]:px-2.5"
+        className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-y-none [overflow-anchor:none] px-3 py-3 [scrollbar-gutter:stable] max-[820px]:px-2.5"
       >
-        <div className="mx-auto w-full min-w-0 max-w-[46rem]">
+        <div ref={contentRef} className="mx-auto w-full min-w-0 max-w-[46rem]">
           {memoryLoading && !items.length ? (
             <div className="flex items-center justify-center gap-2 py-6 text-fg-muted" role="status">
               <LoaderCircle size={14} className="animate-spin" />
@@ -433,6 +425,7 @@ export function ChatPane() {
                   type="button"
                   onClick={() => {
                     pauseFollowing();
+                    lastFillKeyRef.current = '';
                     maybeLoadOlder();
                   }}
                   className="rounded-full border border-line px-2.5 py-1 text-2xs text-fg-muted hover:bg-card-muted hover:text-fg"

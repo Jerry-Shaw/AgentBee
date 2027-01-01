@@ -24,7 +24,7 @@ export function AppShell({ mobile, sidebar, header, children, pane }: AppShellPr
   if (mobile) {
     return (
       <div
-        className="fixed inset-x-0 top-[var(--app-offset-top,0px)] flex flex-col overflow-hidden bg-card"
+        className="mobile-shell fixed inset-x-0 top-[var(--app-offset-top,0px)] flex min-h-0 min-w-0 flex-col overflow-hidden overscroll-none bg-card"
         style={{ height: 'var(--app-height, 100dvh)' }}
       >
         {header}

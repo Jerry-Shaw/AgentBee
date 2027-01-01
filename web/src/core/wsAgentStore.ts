@@ -194,6 +194,15 @@ export function createWsAgent(options: WsAgentOptions) {
   const pendingTurns = new Map<string, PendingTurn>();
   // 保留已结束轮次的归属，迟到事件也不能回退到当前会话。
   const turnSessionIds = new Map<string, string>();
+  // 定时任务的 ID 可能每包都变。只保留近期的迟到包路由，活跃轮次另由 pendingTurns 持有。
+  function rememberTurn(messageId: string, sessionId: string) {
+    if (turnSessionIds.has(messageId)) return;
+    if (turnSessionIds.size >= 4096) {
+      const oldest = turnSessionIds.keys().next();
+      if (!oldest.done) turnSessionIds.delete(oldest.value);
+    }
+    turnSessionIds.set(messageId, sessionId);
+  }
   // 用户点击停止后，服务端 abort 回执可能晚于 end 到达；按会话记住要收尾的那一轮。
   const stopRequests = new Map<string, StopRequest>();
   let noResponseTimer: number | null = null;
@@ -247,10 +256,11 @@ export function createWsAgent(options: WsAgentOptions) {
     pendingTurns.forEach((turn) => {
       if (turn?.sessionId) ids.add(turn.sessionId);
     });
-    store.setState({
-      hasPendingTurns: pendingTurns.size > 0,
-      streamingSessionIds: Array.from(ids),
-    });
+    const current = st().streamingSessionIds;
+    if (st().hasPendingTurns !== (pendingTurns.size > 0)
+      || current.length !== ids.size || current.some((id) => !ids.has(id))) {
+      store.setState({ hasPendingTurns: pendingTurns.size > 0, streamingSessionIds: Array.from(ids) });
+    }
     if (!pendingTurns.size) clearNoResponseTimer();
     reconnectWhenIdle();
   }
@@ -586,6 +596,8 @@ export function createWsAgent(options: WsAgentOptions) {
       return false;
     }
 
+    // 在新用户消息之前提交工具续段，避免缓冲中的上一轮被排到下一轮后面。
+    flushPendingStreamUpdates();
     const messageId = makeId();
     // `/reset` 是指令不是聊天内容：照常发出去、照常等后端那句确认，
     // 但不给它在聊天区留一条「/reset」的用户气泡（顺带也不会拿它给会话起标题）。
@@ -706,6 +718,7 @@ export function createWsAgent(options: WsAgentOptions) {
     const attachments = toClientAttachments(userMessage.attachments || []);
     if (!trimmed && !attachments.length) return;
 
+    flushPendingStreamUpdates();
     const previousMessageId = userMessage.messageId || null;
     const messageId = makeId();
     if (previousMessageId) {
@@ -918,6 +931,7 @@ export function createWsAgent(options: WsAgentOptions) {
     const turns = Array.from(pendingTurns.values());
     pendingTurns.clear();
     turnSessionIds.clear();
+    liveMain.clear();
     stopRequests.clear();
     syncTurns();
     turns.forEach((turn) => turn.onDispatched?.(false));
@@ -960,6 +974,7 @@ export function createWsAgent(options: WsAgentOptions) {
     const content = normalizePayload(msg);
     if (!content.trim()) return;
 
+    flushPendingStreamUpdates();
     const appended = options.sink.appendMessage(session.id, {
       id: makeId(),
       role: 'user',
@@ -988,7 +1003,8 @@ export function createWsAgent(options: WsAgentOptions) {
 
     const msg = parsed as ServerMessage;
     const type = getServerType(msg);
-    let messageId = getMessageId(msg);
+    const rawId = getMessageId(msg);
+    let messageId = typeof rawId === 'string' ? rawId.trim() || null : null;
 
     if (type === 'setting') {
       const { act, content } = unwrapActContent(msg);
@@ -1075,7 +1091,7 @@ export function createWsAgent(options: WsAgentOptions) {
       const knownSessionId = pendingTurns.get(messageId)?.sessionId
         || turnSessionIds.get(messageId);
       if (knownSessionId && knownSessionId !== sessionId) return;
-      turnSessionIds.set(messageId, sessionId);
+      rememberTurn(messageId, sessionId);
     } else {
       if (!messageId) {
         if (pendingTurns.size !== 1) return;
@@ -1087,6 +1103,7 @@ export function createWsAgent(options: WsAgentOptions) {
     streamReceivedTimes.set(msg, nowTime());
     // 主进程发给专家的内容是子窗口的输入，不属于 assistant 回复流。
     if (msg.isSubTalk === 1 && msg.sender === 'AgentBee' && ['content', 'assistant', 'message'].includes(type)) {
+      flushPendingStreamUpdates(messageId);
       const text = normalizePayload(msg);
       const turn = resolveTurnSession(messageId);
       if (!turn.session || !turn.messageId || !text) return;
@@ -1125,9 +1142,9 @@ export function createWsAgent(options: WsAgentOptions) {
       }
       return;
     }
-    if (['think', 'thinking', 'status'].includes(type)) return queueAssistantThink(messageId, normalizePayload(msg), msg);
-    // Preserve ordering when a tool/image/terminal event follows buffered text.
-    flushPendingStreamUpdates(messageId);
+    if (['think', 'thinking', 'status'].includes(type)) return queueAssistantContent(messageId, normalizePayload(msg), msg, 'think');
+    // 工具、图片和结束事件可能换 ID，必须先按到达顺序提交前面的文字。
+    flushPendingStreamUpdates();
     if (['tool_calls', 'tool_call', 'tool'].includes(type)) return appendAssistantToolEvent(messageId, 'tool_calls', msg);
     if (type === 'tool_result') return appendAssistantToolEvent(messageId, 'tool_result', msg);
     if (type === 'image') return appendAssistantImage(messageId, msg);
@@ -1149,35 +1166,28 @@ export function createWsAgent(options: WsAgentOptions) {
     queueAssistantContent(messageId, JSON.stringify(msg, null, 2), msg);
   }
 
-  function queueAssistantContent(messageId: string | null, text: string, msg?: ServerMessage) {
+  function queueAssistantContent(
+    messageId: string | null,
+    text: string,
+    msg?: ServerMessage,
+    field: 'content' | 'think' = 'content',
+  ) {
     if (!text) return;
-    const pending = getPendingStreamUpdate(messageId);
-    pending.content += text;
-    if (msg) {
-      ensureAssistantMessage(messageId, msg);
-      pending.message = msg;
-    }
-    scheduleStreamFlush();
-  }
-
-  function queueAssistantThink(messageId: string | null, text: string, msg?: ServerMessage) {
-    if (!text) return;
-    const pending = getPendingStreamUpdate(messageId);
-    pending.think += text;
-    if (msg) {
-      ensureAssistantMessage(messageId, msg);
-      pending.message = msg;
-    }
-    scheduleStreamFlush();
-  }
-
-  function getPendingStreamUpdate(messageId: string | null): PendingStreamUpdate {
     const key = messageId || '__latest__';
-    const existing = pendingStreamUpdates.get(key);
-    if (existing) return existing;
-    const pending: PendingStreamUpdate = { content: '', think: '' };
-    pendingStreamUpdates.set(key, pending);
-    return pending;
+    const previous = pendingStreamUpdates.get(key);
+    // 同一 ID 的主窗口与专家消息不能共用最后一包的身份。
+    if (previous?.message && msg && (previous.message.isSubTalk === 1) !== (msg.isSubTalk === 1)) {
+      flushPendingStreamUpdates(key);
+    }
+    let pending = pendingStreamUpdates.get(key);
+    if (!pending) {
+      pending = { content: '', think: '' };
+      pendingStreamUpdates.set(key, pending);
+    }
+    pending[field] += text;
+    if (msg) pending.message = msg;
+    // 收包时只缓冲，不先造空的 assistant。发送新问题、工具和结束事件都会先冲刷缓冲。
+    scheduleStreamFlush();
   }
 
   function scheduleStreamFlush() {
@@ -1198,8 +1208,24 @@ export function createWsAgent(options: WsAgentOptions) {
       if (!pending) return;
       pendingStreamUpdates.delete(key);
       const resolvedMessageId = key === '__latest__' ? null : key;
-      if (pending.content) appendAssistantContentNow(resolvedMessageId, pending.content, pending.message);
-      if (pending.think) appendAssistantThinkNow(resolvedMessageId, pending.think, pending.message);
+      // 保留正文中的空格/换行，但未知 ID 的纯空白不能单独生成一条消息。
+      if (!pending.content.trim() && !pending.think.trim() && resolvedMessageId
+        && !pendingTurns.has(resolvedMessageId)
+        && !resolveTurnSession(resolvedMessageId).session?.messages.some((item) => (
+          item.role === 'assistant' && item.messageId === resolvedMessageId && hasAssistantOutput(item)
+        ))) return;
+      const turn = ensureAssistantMessage(resolvedMessageId, pending.message, pending);
+      if (!turn) return;
+      if (!turn.created) {
+        options.sink.patchMessage(turn.session.id, turn.assistant.id, {
+          ...senderMetaPatch(pending.message),
+          ...(pending.content ? { content: turn.assistant.content + pending.content } : {}),
+          ...(pending.think ? { think: (turn.assistant.think || '') + pending.think } : {}),
+          status: turn.status,
+        });
+      }
+      options.sink.touchSession(turn.session.id);
+      options.scheduleCreateSession();
     });
 
     if (!pendingStreamUpdates.size && streamFlushTimer !== null) {
@@ -1216,7 +1242,7 @@ export function createWsAgent(options: WsAgentOptions) {
     }
   }
 
-  function ensureAssistantMessage(messageId: string | null, msg?: ServerMessage) {
+  function ensureAssistantMessage(messageId: string | null, msg?: ServerMessage, initial?: PendingStreamUpdate) {
     const resolvedMessageId = messageId || (pendingTurns.size === 1 ? getLatestPendingMessageId() : null);
     // 既没有 messageId 也没有在等待的轮次：这段内容没有归属。
     // 早先用 makeId() 兜底会凭空造一个空 assistant 气泡，并把它永久留在 pendingTurns 里。
@@ -1232,15 +1258,27 @@ export function createWsAgent(options: WsAgentOptions) {
       (message.isSubTalk === 1) === isSubTalk
     ));
 
+    // 定时任务可能每个片段换一个 ID，不能因此登记一串永远等不到 end 的本机请求。
+    // 同 ID 的用户回复、思考或工具调用后的换 ID 续段继续跟踪。仅有并发请求不算关联。
+    const tracked = pendingTurns.has(resolvedMessageId) || (assistant ? assistant.status === 'loading' : (
+      session.messages.some((item) => item.role === 'user' && item.messageId === resolvedMessageId)
+      || (pendingTurns.size > 0 && session.messages.some((item) => item.role === 'assistant' && item.isSubTalk !== 1
+        && item.status === 'loading' && item.messageId && pendingTurns.has(item.messageId)
+        && (item.toolEvents?.length || item.think?.trim())))
+    ));
+    const status: 'loading' | 'done' = tracked ? 'loading' : 'done';
+    const isNew = !assistant;
     if (!assistant) {
       const created: ChatMessage = {
         id: makeId(),
         role: 'assistant',
         messageId: resolvedMessageId,
-        content: '',
-        think: '',
+        ...senderMetaPatch(msg),
+        content: initial?.content || '',
+        think: initial?.think || '',
         toolEvents: [],
-        status: 'loading',
+        status,
+        ...(!msg && tracked ? { localRequest: true } : {}),
         time: msg ? (streamReceivedTimes.get(msg) || nowTime()) : '',
         isSubTalk: isSubTalk ? 1 : 0,
       };
@@ -1249,21 +1287,20 @@ export function createWsAgent(options: WsAgentOptions) {
       assistant = created;
     }
 
-    if (msg && !isSubTalk) {
+    if (tracked && msg && !isSubTalk) {
       if (assistant.status !== 'loading' && !assistant.isRemoteHistory) {
         options.sink.patchMessage(session.id, assistant.id, { status: 'loading' });
       }
-      if (!liveMain.has(resolvedMessageId)) {
-        liveMain.add(resolvedMessageId);
-        if (pendingTurns.has(resolvedMessageId)) syncTurns();
-      }
+      liveMain.add(resolvedMessageId);
     }
     if (msg && !assistant.time && !assistant.isRemoteHistory) {
       const time = streamReceivedTimes.get(msg) || nowTime();
       options.sink.patchMessage(session.id, assistant.id, { time });
       assistant = { ...assistant, time };
     }
-    turnSessionIds.set(resolvedMessageId, session.id);
+    rememberTurn(resolvedMessageId, session.id);
+    const result = { session, assistant, messageId: resolvedMessageId, status, created: isNew };
+    if (!tracked) return result;
     if (!pendingTurns.has(resolvedMessageId)) {
       pendingTurns.set(resolvedMessageId, { sessionId: session.id });
       syncTurns();
@@ -1271,32 +1308,7 @@ export function createWsAgent(options: WsAgentOptions) {
     const turn = pendingTurns.get(resolvedMessageId);
     if (turn && msg && getMessageId(msg)) turn.replyAct = undefined;
     refreshNoResponseTimer();
-    return { session, assistant, messageId: resolvedMessageId };
-  }
-
-  function appendAssistantContentNow(messageId: string | null, text: string, msg?: ServerMessage) {
-    const turn = ensureAssistantMessage(messageId, msg);
-    if (!turn) return;
-    // 流式追加必须是「复制 + 替换」：原地 += 不会换引用，React 收不到更新。
-    options.sink.patchMessage(turn.session.id, turn.assistant.id, {
-      ...senderMetaPatch(msg),
-      content: `${turn.assistant.content || ''}${text || ''}`,
-      status: 'loading',
-    });
-    options.sink.touchSession(turn.session.id);
-    options.scheduleCreateSession();
-  }
-
-  function appendAssistantThinkNow(messageId: string | null, text: string, msg?: ServerMessage) {
-    const turn = ensureAssistantMessage(messageId, msg);
-    if (!turn) return;
-    options.sink.patchMessage(turn.session.id, turn.assistant.id, {
-      ...senderMetaPatch(msg),
-      think: `${turn.assistant.think || ''}${text || ''}`,
-      status: 'loading',
-    });
-    options.sink.touchSession(turn.session.id);
-    options.scheduleCreateSession();
+    return result;
   }
 
   function appendAssistantToolEvent(messageId: string | null, kind: 'tool_calls' | 'tool_result', msg: ServerMessage) {
@@ -1305,7 +1317,7 @@ export function createWsAgent(options: WsAgentOptions) {
     options.sink.patchMessage(turn.session.id, turn.assistant.id, {
       ...senderMetaPatch(msg),
       toolEvents: [...(turn.assistant.toolEvents || []), normalizeToolEvent(kind, msg, makeId, nowTime)],
-      status: 'loading',
+      status: turn.status,
     });
     options.sink.touchSession(turn.session.id);
     options.scheduleCreateSession();
@@ -1313,17 +1325,14 @@ export function createWsAgent(options: WsAgentOptions) {
 
   function appendAssistantImage(messageId: string | null, msg: ServerMessage) {
     const image = normalizeImageEvent(msg, makeId, nowTime);
-    if (!image) {
-      queueAssistantContent(messageId, '', msg);
-      return;
-    }
+    if (!image) return;
 
     const turn = ensureAssistantMessage(messageId, msg);
     if (!turn) return;
     options.sink.patchMessage(turn.session.id, turn.assistant.id, {
       ...senderMetaPatch(msg),
       images: [...(turn.assistant.images || []), image],
-      status: 'loading',
+      status: turn.status,
     });
     options.sink.touchSession(turn.session.id);
     options.scheduleCreateSession();
@@ -1353,10 +1362,17 @@ export function createWsAgent(options: WsAgentOptions) {
           item.role === 'assistant' && item.isSubTalk !== 1 && item.messageId === resolvedMessageId
         ))
         : -1;
+      // 已独立展示的推送收到迟到的 end 时，不能结束刚刚发出的用户请求。
+      if (matchIndex >= 0 && messages[matchIndex].status !== 'loading'
+        && resolvedMessageId && !pendingTurns.has(resolvedMessageId)) return;
       if (matchIndex < 0) {
+        // 空推送的未知结束 ID 不能吞掉正在等首包的用户请求。无 ID 的旧协议仍按会话收尾。
+        const explicitId = msg && getMessageId(msg);
         matchIndex = messages.findIndex((item) => (
           item.role === 'assistant' && item.isSubTalk !== 1 && item.status === 'loading'
+          && (!explicitId || item.toolEvents?.length || item.think?.trim())
         ));
+        if (explicitId && matchIndex < 0) return;
       }
 
       if (matchIndex >= 0) {
@@ -1494,6 +1510,7 @@ export function createWsAgent(options: WsAgentOptions) {
     const sessionId = (msg.sessionId || msg.session_id || '').trim();
     if (!sessionId) return;
 
+    flushPendingStreamUpdates();
     const session = findSession(sessionId);
     if (!session) return;
 
@@ -1535,9 +1552,6 @@ export function createWsAgent(options: WsAgentOptions) {
 
     if (assistant.status !== 'loading' && !stopRequest) return;
 
-    // Flush already received text before marking stopped; a delayed flush must not
-    // change this reply back to loading after the abort receipt.
-    if (assistant.messageId) flushPendingStreamUpdates(assistant.messageId);
     const statusMessage = extractAbortMessage(msg);
     // status / statusMessage 一起写：写两次会多一轮订阅通知。
     options.sink.patchMessage(session.id, assistant.id, {
@@ -1700,7 +1714,7 @@ export function createWsAgent(options: WsAgentOptions) {
     options.sink.patchMessage(turn.session.id, turn.assistant.id, {
       ...senderMetaPatch(msg),
       files: [...(turn.assistant.files || []), file],
-      status: 'loading',
+      status: turn.status,
     });
     options.sink.touchSession(turn.session.id);
     options.scheduleCreateSession();
@@ -2054,6 +2068,7 @@ function toChatAttachments(attachments: ClientAttachment[]): ChatAttachment[] {
     size: attachment.size,
     type: attachment.type,
     base64: attachment.base64,
+    ...(attachment.thumbnail ? { thumbnail: attachment.thumbnail } : {}),
   }));
 }
 
@@ -2064,6 +2079,7 @@ function toClientAttachments(attachments: ChatAttachment[]): ClientAttachment[] 
     size: attachment.size,
     type: attachment.type,
     base64: attachment.base64,
+    ...(attachment.thumbnail ? { thumbnail: attachment.thumbnail } : {}),
   }));
 }
 

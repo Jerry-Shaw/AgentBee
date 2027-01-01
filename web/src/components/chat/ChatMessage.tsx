@@ -19,6 +19,7 @@ import {
 } from '../../utils/artifacts';
 import { cn } from '../../lib/cn';
 import { useLabels } from '../../lib/useLabels';
+import { HistoryThumbnail } from './PhotoThumbnail';
 import { BeeLoader } from './BeeLoader';
 import { FoldBlock } from './FoldBlock';
 import { MarkdownView, copyText } from './MarkdownView';
@@ -165,7 +166,7 @@ function sameChatMessage(a: ChatMessageType, b: ChatMessageType): boolean {
     && sameArray(a.toolEvents, b.toolEvents, sameToolEvent)
     && sameArray(a.images, b.images, (x, y) => x === y || (x.id === y.id && x.src === y.src && x.name === y.name && x.path === y.path && x.prompt === y.prompt))
     && sameArray(a.files, b.files, (x, y) => x === y || (x.id === y.id && x.name === y.name && x.path === y.path && x.url === y.url && x.content === y.content))
-    && sameArray(a.attachments, b.attachments, (x, y) => x === y || (x.id === y.id && x.name === y.name && x.size === y.size && x.type === y.type && x.base64 === y.base64));
+    && sameArray(a.attachments, b.attachments, (x, y) => x === y || (x.id === y.id && x.name === y.name && x.size === y.size && x.type === y.type && x.thumbnail === y.thumbnail && x.base64 === y.base64));
 }
 
 export const ChatMessage = memo(function ChatMessage({
@@ -219,9 +220,11 @@ export const ChatMessage = memo(function ChatMessage({
       .map((attachment) => ({
         id: attachment.id,
         name: attachment.name,
-        src: attachment.base64!.startsWith('data:')
+        // 有缩略图时不在渲染路径拼接多 MB 的原图字符串。
+        thumbnail: attachment.thumbnail,
+        src: attachment.thumbnail || (attachment.base64!.startsWith('data:')
           ? attachment.base64!
-          : `data:${attachment.type};base64,${attachment.base64}`,
+          : `data:${attachment.type};base64,${attachment.base64}`),
         prompt: '',
         time: message.time,
       }))
@@ -317,12 +320,16 @@ export const ChatMessage = memo(function ChatMessage({
   };
 
   const previewImage = (image: ChatImage) => {
-    const mimeType = image.src.slice(5, image.src.indexOf(';')) || 'image/png';
+    const original = image.thumbnail ? message.attachments?.find((item) => item.id === image.id) : undefined;
+    const src = original?.base64
+      ? (original.base64.startsWith('data:') ? original.base64 : `data:${original.type};base64,${original.base64}`)
+      : image.src;
+    const mimeType = /^data:(image\/[^;,]+)/i.exec(src)?.[1] || 'image/png';
     onPreviewFile?.({
       id: image.id,
       name: image.name || `image-${image.id}.${mimeType.split('/').pop() || 'png'}`,
       mimeType,
-      content: image.src,
+      content: src,
       encoding: 'text',
       source: 'content',
       time: message.time,
@@ -430,15 +437,19 @@ export const ChatMessage = memo(function ChatMessage({
                     type="button"
                     onClick={() => previewImage(image)}
                     title={t.preview}
-                    className={cn('overflow-hidden rounded-sm border border-line bg-card-muted', isUser && 'h-[96px] w-[96px]', isUser && displayImages.length > 1 && 'mobile:aspect-square mobile:h-auto mobile:w-full')}
+                    className={cn('overflow-hidden rounded-sm border border-line bg-card-muted', isUser && 'h-[96px] w-[96px]', isUser && displayImages.length > 1 && 'mobile:aspect-square mobile:h-auto mobile:min-w-0 mobile:w-full')}
                   >
-                    <img
-                      src={image.src}
-                      alt={(isUser ? image.name : image.prompt) || t.imageAlt}
-                      loading="lazy"
-                      decoding="async"
-                      className={cn('block w-full object-contain', isUser ? 'h-full' : 'max-h-64')}
-                    />
+                    {isUser && !image.thumbnail && /^data:image\/(jpe?g|png|webp|heic|heif|avif);base64,/i.test(image.src) ? (
+                      <HistoryThumbnail image={image} alt={image.name || t.imageAlt} />
+                    ) : (
+                      <img
+                        src={image.thumbnail || image.src}
+                        alt={(isUser ? image.name : image.prompt) || t.imageAlt}
+                        loading="lazy"
+                        decoding="async"
+                        className={cn('block w-full object-contain', isUser ? 'h-full' : 'max-h-64')}
+                      />
+                    )}
                   </button>
                   {image.prompt?.trim() ? (
                     <figcaption className="break-words text-3xs text-fg-faint">{image.prompt}</figcaption>

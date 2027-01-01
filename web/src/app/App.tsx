@@ -49,7 +49,10 @@ export function App() {
   const sessionDeleting = useStore(controller.store, (state) => state.sessionDeleting);
   // 删除确认框由 controller 的在途请求驱动（唯一来源），App 不再另存一份。
   const deleteCandidateId = useStore(controller.store, (state) => state.sessionDeleteCandidateId);
-  const sessionsList = useStore(sessions.store, (state) => state.sessions);
+  // 流式消息会替换 sessions 数组；根组件只关心待删除会话的标题。
+  const deleteTitle = useStore(sessions.store, (state) => (
+    deleteCandidateId ? state.sessions.find((session) => session.id === deleteCandidateId)?.title : ''
+  ));
   const previewFile = useStore(controller.store, (state) => state.previewFile);
   const selectedPluginId = useStore(plugins.store, (state) => state.selectedPluginId);
 
@@ -212,10 +215,6 @@ export function App() {
     setView('chat');
   }, [controller, plugins]);
 
-  const deleteTitle = deleteCandidateId
-    ? sessionsList.find((session) => session.id === deleteCandidateId)?.title
-    : '';
-
   const header = mobile ? (
     <MobileHeader
       view={view}
@@ -262,7 +261,7 @@ export function App() {
         ) : view === 'plugins' ? (
           <PluginsView />
         ) : (
-          <div className="flex min-h-0 flex-1 flex-col">
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col">
             <ChatPane />
             <Composer />
           </div>

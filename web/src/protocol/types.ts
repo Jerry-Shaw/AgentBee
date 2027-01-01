@@ -44,6 +44,8 @@ export interface ChatMessage {
   files?: ChatFile[];
   toolEvents?: ToolEvent[];
   status?: AssistantStatus;
+  /** 仅本机发起的请求可以在尚无输出时展示等待（含 /reset）。 */
+  localRequest?: boolean;
   /** Browser-side dispatch state for user messages; it only confirms WebSocket.send() was called. */
   sendStatus?: 'sending' | 'sent' | 'failed';
   /** 服务端 abort 回执里的说明（如「已停止生成」），优先于本地 i18n 文案。 */
@@ -60,12 +62,15 @@ export interface ChatAttachment {
   size: number;
   type: string;
   base64?: string;
+  /** 仅本地展示，不进入 WebSocket 文件载荷。 */
+  thumbnail?: string;
 }
 
 export interface ChatImage {
   name?: string;
   path?: string;
   id: string;
+  thumbnail?: string;
   /** Data URL ready for an img src, built from the server base64 payload. */
   src: string;
   prompt: string;

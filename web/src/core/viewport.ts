@@ -17,48 +17,74 @@ export interface ViewportSyncOptions {
 
 export function installViewportSync(options: ViewportSyncOptions = {}): () => void {
   let frame: number | null = null;
+  let settleTimer: number | undefined;
+  const style = document.documentElement.style;
+  const ua = options.userAgent ?? navigator.userAgent;
+  const isAndroidChrome = /Android/i.test(ua) && /Chrome\//i.test(ua)
+    && !/EdgA\/|OPR\/|SamsungBrowser\//i.test(ua);
+  const isIOS = /iPhone|iPad|iPod/i.test(ua) || (/Macintosh/i.test(ua) && navigator.maxTouchPoints > 1);
+  style.setProperty('--composer-focus-lift', isAndroidChrome ? '8px' : '0px');
+  let lastHeight = -1;
+  let lastOffset = -1;
 
   function updateViewport() {
     frame = null;
     const viewport = window.visualViewport;
     if (viewport && viewport.scale !== 1) return;
-
-    const height = viewport?.height ?? window.innerHeight;
-    const offsetTop = Math.max(0, viewport?.offsetTop ?? 0);
-    // Ignore transient invalid measurements instead of collapsing the shell.
-    if (!Number.isFinite(height) || height <= 0) return;
-
-    const style = document.documentElement.style;
-    const ua = options.userAgent ?? navigator.userAgent;
-    const isAndroidChrome = /Android/i.test(ua) && /Chrome\//i.test(ua)
-      && !/EdgA\/|OPR\/|SamsungBrowser\//i.test(ua);
-    style.setProperty('--composer-focus-lift', isAndroidChrome ? '8px' : '0px');
-    style.setProperty('--app-height', `${height}px`);
-    style.setProperty('--app-offset-top', `${offsetTop}px`);
+    const height = Math.round(viewport?.height ?? window.innerHeight);
+    const offsetTop = Math.max(0, Math.round(viewport?.offsetTop ?? 0));
+    if (!Number.isFinite(height) || height <= 0 || !Number.isFinite(offsetTop)) return;
+    // Safari 在回弹、地址栏滚动时可能连续报告亚像素变化，避免反复使整棵树失效。
+    if (height !== lastHeight) {
+      lastHeight = height;
+      style.setProperty('--app-height', `${height}px`);
+    }
+    if (offsetTop !== lastOffset) {
+      lastOffset = offsetTop;
+      style.setProperty('--app-offset-top', `${offsetTop}px`);
+    }
   }
 
   function scheduleUpdate() {
     if (frame === null) frame = window.requestAnimationFrame(updateViewport);
   }
 
+  // 键盘动画结束、从相机切回时 WebKit 不总会派发最后一次 resize。
+  function resync() {
+    scheduleUpdate();
+    window.clearTimeout(settleTimer);
+    settleTimer = window.setTimeout(scheduleUpdate, 350);
+  }
+
+  function onViewportScroll() {
+    // 非编辑状态下，iOS 的页面回弹不应拖动固定外壳。
+    if (isIOS && lastOffset === 0 && !document.activeElement?.matches('input, textarea, [contenteditable]')) return;
+    scheduleUpdate();
+  }
+
   updateViewport();
   window.addEventListener('resize', scheduleUpdate);
-  window.addEventListener('pageshow', scheduleUpdate);
-  document.addEventListener('focusin', scheduleUpdate);
-  document.addEventListener('focusout', scheduleUpdate);
+  window.addEventListener('pageshow', resync);
+  window.addEventListener('focus', resync);
+  document.addEventListener('visibilitychange', resync);
+  document.addEventListener('focusin', resync);
+  document.addEventListener('focusout', resync);
   window.visualViewport?.addEventListener('resize', scheduleUpdate);
-  window.visualViewport?.addEventListener('scroll', scheduleUpdate);
+  window.visualViewport?.addEventListener('scroll', onViewportScroll, { passive: true });
 
   return () => {
     if (frame !== null) window.cancelAnimationFrame(frame);
+    window.clearTimeout(settleTimer);
     window.removeEventListener('resize', scheduleUpdate);
-    window.removeEventListener('pageshow', scheduleUpdate);
-    document.removeEventListener('focusin', scheduleUpdate);
-    document.removeEventListener('focusout', scheduleUpdate);
+    window.removeEventListener('pageshow', resync);
+    window.removeEventListener('focus', resync);
+    document.removeEventListener('visibilitychange', resync);
+    document.removeEventListener('focusin', resync);
+    document.removeEventListener('focusout', resync);
     window.visualViewport?.removeEventListener('resize', scheduleUpdate);
-    window.visualViewport?.removeEventListener('scroll', scheduleUpdate);
-    document.documentElement.style.removeProperty('--composer-focus-lift');
-    document.documentElement.style.removeProperty('--app-height');
-    document.documentElement.style.removeProperty('--app-offset-top');
+    window.visualViewport?.removeEventListener('scroll', onViewportScroll);
+    style.removeProperty('--composer-focus-lift');
+    style.removeProperty('--app-height');
+    style.removeProperty('--app-offset-top');
   };
 }

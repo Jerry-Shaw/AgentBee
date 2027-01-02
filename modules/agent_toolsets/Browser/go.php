@@ -161,6 +161,7 @@ class go extends Factory
      * @param string $wait_selector
      * @param string $wait_text
      * @param int    $timeout
+     * @param int    $ready_timeout
      *
      * @return array
      */
@@ -172,7 +173,8 @@ class go extends Factory
         string $form = 'form',
         string $wait_selector = '',
         string $wait_text = '',
-        int    $timeout = 0
+        int    $timeout = 0,
+        int    $ready_timeout = 0
     ): array
     {
         return [
@@ -186,6 +188,7 @@ class go extends Factory
                 'wait_selector' => $wait_selector,
                 'wait_text'     => $wait_text,
                 'timeout'       => $timeout,
+                'ready_timeout' => $ready_timeout,
             ],
             'handler' => handler::class,
         ];
@@ -217,10 +220,10 @@ class go extends Factory
         bool   $return_by_value = true,
         string $key = '',
         array  $modifiers = [],
-        string $event_type = 'keyDown',
+        string $event_type = '',
         string $url = '',
         string $filename = '',
-        string $format = 'jpeg',
+        string $format = 'jpg',
         int    $quality = 80,
         bool   $to_context = true,
         string $attribute = '',
@@ -228,11 +231,11 @@ class go extends Factory
         int    $timeout = 0
     ): array
     {
-        if (!in_array($format, ['jpeg', 'png'], true)) {
-            $format = 'jpeg';
+        if (!in_array($format, ['jpg', 'png'], true)) {
+            $format = 'jpg';
         }
 
-        if (!in_array($event_type, ['keyDown', 'keyUp'], true)) {
+        if ('' !== $event_type && !in_array($event_type, ['rawKeyDown', 'keyDown', 'char', 'keyUp'], true)) {
             $event_type = 'keyDown';
         }
 
